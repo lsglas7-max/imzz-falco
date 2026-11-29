@@ -198,39 +198,39 @@ file(READ "${AXIS_MOBILEGLUES_CMAKE}" AXIS_MOBILEGLUES_CMAKE_TEXT)
 # project's name when embedded by add_subdirectory(). Patch only those target
 # references in the build-tree copy so it cannot collide with AXIS's library.
 string(REPLACE "add_library(\${CMAKE_PROJECT_NAME} SHARED"
-        "add_library(mobileglues SHARED" AXIS_MOBILEGLUES_CMAKE_TEXT AXIS_MG_PATCHED)
+        "add_library(mobileglues SHARED" AXIS_MG_PATCHED "${AXIS_MOBILEGLUES_CMAKE_TEXT}")
 if(AXIS_MG_PATCHED STREQUAL AXIS_MOBILEGLUES_CMAKE_TEXT)
     message(FATAL_ERROR "MobileGlues upstream target declaration changed; refusing an unsafe patch")
 endif()
 set(AXIS_MOBILEGLUES_CMAKE_TEXT "${AXIS_MG_PATCHED}")
 string(REPLACE "target_include_directories(\${CMAKE_PROJECT_NAME} PRIVATE"
-        "target_include_directories(mobileglues PRIVATE" AXIS_MOBILEGLUES_CMAKE_TEXT AXIS_MG_PATCHED)
+        "target_include_directories(mobileglues PRIVATE" AXIS_MG_PATCHED "${AXIS_MOBILEGLUES_CMAKE_TEXT}")
 set(AXIS_MOBILEGLUES_CMAKE_TEXT "${AXIS_MG_PATCHED}")
 string(REPLACE "target_include_directories(\${CMAKE_PROJECT_NAME} PUBLIC \${CMAKE_SOURCE_DIR}/include)"
         "target_include_directories(mobileglues PUBLIC \${CMAKE_CURRENT_SOURCE_DIR}/include)"
-        AXIS_MOBILEGLUES_CMAKE_TEXT AXIS_MG_PATCHED)
+        AXIS_MG_PATCHED "${AXIS_MOBILEGLUES_CMAKE_TEXT}")
 if(AXIS_MG_PATCHED STREQUAL AXIS_MOBILEGLUES_CMAKE_TEXT)
     message(FATAL_ERROR "MobileGlues public include path changed; refusing an unsafe patch")
 endif()
 set(AXIS_MOBILEGLUES_CMAKE_TEXT "${AXIS_MG_PATCHED}")
 string(REPLACE "target_link_libraries(\${CMAKE_PROJECT_NAME}"
-        "target_link_libraries(mobileglues" AXIS_MOBILEGLUES_CMAKE_TEXT AXIS_MG_PATCHED)
+        "target_link_libraries(mobileglues" AXIS_MG_PATCHED "${AXIS_MOBILEGLUES_CMAKE_TEXT}")
 set(AXIS_MOBILEGLUES_CMAKE_TEXT "${AXIS_MG_PATCHED}")
 string(REPLACE "target_link_options(\${CMAKE_PROJECT_NAME}"
-        "target_link_options(mobileglues" AXIS_MOBILEGLUES_CMAKE_TEXT AXIS_MG_PATCHED)
+        "target_link_options(mobileglues" AXIS_MG_PATCHED "${AXIS_MOBILEGLUES_CMAKE_TEXT}")
 if(AXIS_MG_PATCHED STREQUAL AXIS_MOBILEGLUES_CMAKE_TEXT)
     message(FATAL_ERROR "MobileGlues link-options target changed; refusing an unsafe parent-target patch")
 endif()
 set(AXIS_MOBILEGLUES_CMAKE_TEXT "${AXIS_MG_PATCHED}")
 string(REPLACE "if (CMAKE_CXX_COMPILER_ID MATCHES \"GNU|Clang\" AND NOT MATCHES \"AppleClang\")"
         "if (CMAKE_CXX_COMPILER_ID MATCHES \"GNU|Clang\" AND NOT CMAKE_CXX_COMPILER_ID MATCHES \"AppleClang\")"
-        AXIS_MOBILEGLUES_CMAKE_TEXT AXIS_MG_PATCHED)
+        AXIS_MG_PATCHED "${AXIS_MOBILEGLUES_CMAKE_TEXT}")
 if(AXIS_MG_PATCHED STREQUAL AXIS_MOBILEGLUES_CMAKE_TEXT)
     message(FATAL_ERROR "MobileGlues compiler guard changed; refusing an unreviewed build-flag configuration")
 endif()
 set(AXIS_MOBILEGLUES_CMAKE_TEXT "${AXIS_MG_PATCHED}")
 string(REPLACE "set(CMAKE_ANDROID_STL_TYPE c++_static"
-        "set(CMAKE_ANDROID_STL_TYPE c++_shared" AXIS_MOBILEGLUES_CMAKE_TEXT AXIS_MG_PATCHED)
+        "set(CMAKE_ANDROID_STL_TYPE c++_shared" AXIS_MG_PATCHED "${AXIS_MOBILEGLUES_CMAKE_TEXT}")
 set(AXIS_MOBILEGLUES_CMAKE_TEXT "${AXIS_MG_PATCHED}")
 file(WRITE "${AXIS_MOBILEGLUES_CMAKE}" "${AXIS_MOBILEGLUES_CMAKE_TEXT}")
 add_subdirectory("${AXIS_MOBILEGLUES_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/mobileglues-build")
