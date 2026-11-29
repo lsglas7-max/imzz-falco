@@ -63,13 +63,24 @@ android {
 }
 
 def axisRuntimeBridgeAssets = layout.buildDirectory.dir('generated/axisRuntimeBridgeAssets')
-android.sourceSets.main.assets.srcDir(axisRuntimeBridgeAssets)
 
 tasks.register('prepareAxisRuntimeBridgeAssets', Sync) {
     dependsOn ':axis-runtime-bridge:jar'
-    from(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile })
-    into(axisRuntimeBridgeAssets.map { it.dir('runtime') })
-    rename { 'axis-runtime-bridge.jar' }
+    from(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile }) {
+        into 'runtime'
+    }
+    into(axisRuntimeBridgeAssets)
+}
+
+// AGP 9.x requires generated assets to be registered through the Variant API.
+// Do not use android.sourceSets.main.assets.srcDir(...) for task-generated output.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets.addGeneratedSourceDirectory(
+            tasks.named('prepareAxisRuntimeBridgeAssets'),
+            { task -> task.destinationDirectory }
+        )
+    }
 }
 
 tasks.named('preBuild').configure {

@@ -1,0 +1,94 @@
+plugins {
+    id 'com.android.application'
+}
+
+def axisMicrosoftClientId = (project.findProperty('axisMicrosoftClientId') ?: System.getenv('AXIS_MICROSOFT_CLIENT_ID') ?: '').toString()
+if (!axisMicrosoftClientId.isEmpty() && !(axisMicrosoftClientId ==~ /(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)) {
+    throw new GradleException('AXIS_MICROSOFT_CLIENT_ID must be a Microsoft application GUID.')
+}
+
+android {
+    namespace 'com.imzyyaxis.launcher'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.imzyyaxis.launcher'
+        minSdk 26
+        targetSdk 35
+        versionCode 32
+        versionName '1.30.0-runtime-lifecycle'
+        ndk { abiFilters 'arm64-v8a' }
+        buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_shared'
+                cppFlags '-std=c++17'
+            }
+        }
+    }
+
+    ndkVersion '28.2.13676358'
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        debug {
+            versionNameSuffix '-debug'
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+def axisRuntimeBridgeAssets = layout.buildDirectory.dir('generated/axisRuntimeBridgeAssets')
+android.sourceSets.main.assets.srcDir(axisRuntimeBridgeAssets)
+
+tasks.register('prepareAxisRuntimeBridgeAssets', Sync) {
+    dependsOn ':axis-runtime-bridge:jar'
+    from(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile })
+    into(axisRuntimeBridgeAssets.map { it.dir('runtime') })
+    rename { 'axis-runtime-bridge.jar' }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('prepareAxisRuntimeBridgeAssets')
+}
+
+tasks.register('testAxisRuntimeBridge', JavaExec) {
+    dependsOn ':axis-runtime-bridge:testClasses'
+    classpath = project(':axis-runtime-bridge').sourceSets.test.runtimeClasspath
+    mainClass = 'com.imzyyaxis.runtime.AxisRuntimeBridgeTestSuite'
+}
+
+tasks.named('check').configure {
+    dependsOn tasks.named('testAxisRuntimeBridge')
+}
+
+dependencies {
+    implementation project(':axis-runtime-bridge')
+    implementation 'com.squareup.okhttp3:okhttp:4.12.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
