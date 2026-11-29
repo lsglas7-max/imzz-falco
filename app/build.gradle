@@ -7,16 +7,6 @@ if (!axisMicrosoftClientId.isEmpty() && !(axisMicrosoftClientId ==~ /(?i)[0-9a-f
     throw new GradleException('AXIS_MICROSOFT_CLIENT_ID must be a Microsoft application GUID.')
 }
 
-def galaxyAiApiUrl = (project.findProperty('galaxyAiApiUrl') ?: System.getenv('GALAXY_AI_API_URL') ?: '').toString()
-def galaxyAiApiUrl2 = (project.findProperty('galaxyAiApiUrl2') ?: System.getenv('GALAXY_AI_API_URL_2') ?: '').toString()
-def escapeBuildConfigString = { value ->
-    value.toString()
-        .replace('\\', '\\\\')
-        .replace('"', '\\"')
-        .replace('\r', '\\r')
-        .replace('\n', '\\n')
-}
-
 android {
     namespace 'com.imzyyaxis.launcher'
     compileSdk 35
@@ -29,8 +19,6 @@ android {
         versionName '1.30.0-runtime-lifecycle'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
-        buildConfigField 'String', 'AI_API_URL', "\"${escapeBuildConfigString(galaxyAiApiUrl)}\""
-        buildConfigField 'String', 'AI_API_URL_2', "\"${escapeBuildConfigString(galaxyAiApiUrl2)}\""
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_shared'
@@ -75,23 +63,13 @@ android {
 }
 
 def axisRuntimeBridgeAssets = layout.buildDirectory.dir('generated/axisRuntimeBridgeAssets')
+android.sourceSets.main.assets.srcDir(axisRuntimeBridgeAssets)
 
 tasks.register('prepareAxisRuntimeBridgeAssets', Sync) {
     dependsOn ':axis-runtime-bridge:jar'
-    from(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile }) {
-        into 'runtime'
-    }
-    into(axisRuntimeBridgeAssets)
-}
-
-// AGP 9.x: register generated assets through the Variant API rather than srcDir().
-androidComponents {
-    onVariants(selector().all()) { variant ->
-        variant.sources.assets.addGeneratedSourceDirectory(
-            tasks.named('prepareAxisRuntimeBridgeAssets'),
-            { task -> task.destinationDirectory }
-        )
-    }
+    from(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile })
+    into(axisRuntimeBridgeAssets.map { it.dir('runtime') })
+    rename { 'axis-runtime-bridge.jar' }
 }
 
 tasks.named('preBuild').configure {
@@ -111,13 +89,6 @@ tasks.named('check').configure {
 dependencies {
     implementation project(':axis-runtime-bridge')
     implementation 'com.squareup.okhttp3:okhttp:4.12.1'
-
-    // Dependencies used by the existing Galaxy Autopilot source in this app module.
-    implementation 'androidx.activity:activity-ktx:1.10.1'
-    implementation 'androidx.appcompat:appcompat:1.7.1'
-    implementation 'androidx.core:core-ktx:1.16.0'
-    implementation 'com.google.mlkit:text-recognition:16.0.1'
-
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
