@@ -1,14 +1,11 @@
 # Termux commands — v1.30.0
 
-Download `IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-RUNTIME-LIFECYCLE-SOURCE-FIXED.zip` to `~/storage/downloads/` first. These commands use the existing repository folder `~/imzz-falco` and repository `lsglas7-max/imzz-falco`.
+Download `IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-RUNTIME-LIFECYCLE-SOURCE.zip` to `~/storage/downloads/` first. These commands use the existing repository folder `~/imzz-falco` and repository `lsglas7-max/imzz-falco`.
 
 ```bash
 cd ~/imzz-falco
-sha256sum -c ~/storage/downloads/IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-RUNTIME-LIFECYCLE-SOURCE-FIXED.zip.sha256
-unzip -o ~/storage/downloads/IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-RUNTIME-LIFECYCLE-SOURCE-FIXED.zip -d .
-python3 scripts/clean_legacy_gameturbo.py --fix
-python3 scripts/clean_format.py --fix
-python3 scripts/clean_format.py --check
+sha256sum -c ~/storage/downloads/IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-RUNTIME-LIFECYCLE-SOURCE.zip.sha256
+unzip -o ~/storage/downloads/IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-RUNTIME-LIFECYCLE-SOURCE.zip -d .
 chmod +x ./gradlew
 python scripts/verify_workflow_yaml.py .github/workflows/android.yml
 python scripts/verify_project.py

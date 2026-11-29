@@ -1,6 +1,0 @@
-<resources>
-    <string name="app_name">ASISTEN GALAXY IMZZ</string>
-    <string name="accessibility_description">Mengizinkan Galaxy Autopilot menjalankan gesture dan membaca struktur UI setelah pengguna mengaktifkannya secara manual. Kontrol dapat dihentikan kapan saja.</string>
-    <string name="cleaner_desc">@string/accessibility_description</string>
-    <string name="cleaner_summary">@string/app_name</string>
-</resources>
