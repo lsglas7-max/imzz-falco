@@ -343,7 +343,7 @@ def main() -> int:
             fail("GitHub Actions is missing the Android native dependency audit: " + marker)
     bridge_gradle = (ROOT / "axis-runtime-bridge/build.gradle").read_text(encoding="utf-8")
     app_gradle = gradle
-    if "JavaVersion.VERSION_1_8" not in bridge_gradle or "prepareAxisRuntimeBridgeAssets" not in app_gradle:
+    if "JavaVersion.VERSION_1_8" not in bridge_gradle or "PrepareAxisRuntimeBridgeAssets" not in app_gradle or "addGeneratedSourceDirectory" not in app_gradle:
         fail("Runtime bridge Java compatibility or APK asset staging task is missing")
 
     root_gradle = (ROOT / "build.gradle").read_text(encoding="utf-8")

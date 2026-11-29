@@ -1,3 +1,5 @@
+import javax.inject.Inject
+
 plugins {
     id 'com.android.application'
 }
@@ -62,18 +64,38 @@ android {
     }
 }
 
-def axisRuntimeBridgeAssets = layout.buildDirectory.dir('generated/axisRuntimeBridgeAssets')
-android.sourceSets.main.assets.srcDir(axisRuntimeBridgeAssets)
+abstract class PrepareAxisRuntimeBridgeAssets extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getBridgeJar()
 
-tasks.register('prepareAxisRuntimeBridgeAssets', Sync) {
-    dependsOn ':axis-runtime-bridge:jar'
-    from(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile })
-    into(axisRuntimeBridgeAssets.map { it.dir('runtime') })
-    rename { 'axis-runtime-bridge.jar' }
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @Inject
+    abstract FileSystemOperations getFileSystem()
+
+    @TaskAction
+    void prepare() {
+        def jarFile = bridgeJar
+        def runtimeDir = outputDir.dir('runtime')
+        fileSystem.sync { spec ->
+            spec.from(jarFile)
+            spec.into(runtimeDir)
+            spec.rename { 'axis-runtime-bridge.jar' }
+        }
+    }
 }
 
-tasks.named('preBuild').configure {
-    dependsOn tasks.named('prepareAxisRuntimeBridgeAssets')
+// AGP 9 menolak Provider di android.sourceSets.*.srcDir(); pakai Variant API.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def prepareAssets = tasks.register("prepare${variant.name.capitalize()}AxisRuntimeBridgeAssets", PrepareAxisRuntimeBridgeAssets) {
+            dependsOn ':axis-runtime-bridge:jar'
+            bridgeJar.set(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile })
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(prepareAssets, { task -> task.outputDir })
+    }
 }
 
 tasks.register('testAxisRuntimeBridge', JavaExec) {
