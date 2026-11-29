@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#08090b">
+  <title>IMZYY AXIS LAUNCHER LITE</title>
+  <link rel="stylesheet" href="axis.css">
+  <link rel="stylesheet" href="axis-premium.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+  <section class="guest-gate" id="guest-gate" aria-label="Guest profile login">
+    <div class="gate-glow gate-glow-a"></div><div class="gate-glow gate-glow-b"></div>
+    <div class="gate-card">
+      <div class="brand-lockup gate-brand"><div class="brand-mark"><span>A</span><i></i></div><div class="brand-copy"><strong>IMZYY <em>AXIS</em></strong><small>LAUNCHER LITE</small></div></div>
+      <div class="gate-eyebrow">LOCAL PLAYER PROFILE</div>
+      <h1>Enter your<br><span>own world.</span></h1>
+      <p class="gate-copy">Buat profil guest untuk menyimpan nama dan pengaturan launcher di perangkat ini.</p>
+      <label class="field-label" for="guest-username">Username</label>
+      <input id="guest-username" class="text-input gate-input" maxlength="16" autocomplete="username" placeholder="ImzyyPlayer">
+      <label class="field-label" for="guest-password">Password lokal</label>
+      <input id="guest-password" class="text-input gate-input" type="password" maxlength="128" autocomplete="current-password" placeholder="Minimal 6 karakter">
+      <div class="gate-actions"><button class="button button-primary" data-action="guest-login">Login <b>→</b></button><button class="button button-ghost" data-action="guest-register">Create guest</button></div>
+      <div class="gate-message" id="guest-message" role="status"></div>
+      <div class="gate-security"><span class="status-ring"></span> Password disimpan sebagai hash lokal dan tidak dikirim ke server.</div>
+      <div class="gate-divider"></div>
+      <div class="gate-disclaimer">Guest profile hanya identitas launcher lokal. Ini bukan akun Minecraft, tidak membuat UUID resmi, dan tidak melewati autentikasi server.</div>
+    </div>
+  </section>
+  <div class="app-shell" id="app-shell">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <div class="brand-mark"><span>A</span><i></i></div>
+        <div class="brand-copy"><strong>IMZYY <em>AXIS</em></strong><small>LAUNCHER LITE</small></div>
+      </div>
+      <div class="topbar-right">
+        <span class="build-chip"><span class="status-dot"></span> LITE BUILD</span>
+        <button class="profile-chip" data-action="navigate" data-page="settings" aria-label="Open settings"><span class="profile-avatar" id="profile-avatar">P</span><span id="profile-chip-name">Player</span><span class="chevron">⌄</span></button>
+      </div>
+    </header>
+
+    <nav class="navrail" aria-label="Main navigation">
+      <button class="nav-item active" data-action="navigate" data-page="dashboard"><span class="nav-glyph">◈</span>Overview</button>
+      <button class="nav-item" data-action="navigate" data-page="instances"><span class="nav-glyph">▦</span>Instances</button>
+      <button class="nav-item" data-action="navigate" data-page="versions"><span class="nav-glyph">⌘</span>Versions</button>
+      <button class="nav-item" data-action="navigate" data-page="java"><span class="nav-glyph">J</span>Java & Files</button>
+      <button class="nav-item" data-action="navigate" data-page="renderer"><span class="nav-glyph">◫</span>Renderer</button>
+      <button class="nav-item" data-action="navigate" data-page="multiplayer"><span class="nav-glyph">⌖</span>Multiplayer</button>
+      <button class="nav-item" data-action="navigate" data-page="mods"><span class="nav-glyph">✣</span>Mod Center</button>
+      <button class="nav-item" data-action="navigate" data-page="shaders"><span class="nav-glyph">◈</span>Shaders</button>
+      <button class="nav-item" data-action="navigate" data-page="worlds"><span class="nav-glyph">⌖</span>World Atlas</button>
+      <button class="nav-item" data-action="navigate" data-page="controls"><span class="nav-glyph">⌗</span>Controls</button>
+      <button class="nav-item" data-action="navigate" data-page="skins"><span class="nav-glyph">▧</span>Skin Studio</button>
+      <button class="nav-item" data-action="navigate" data-page="performance"><span class="nav-glyph">⌁</span>Performance</button>
+      <button class="nav-item" data-action="navigate" data-page="settings"><span class="nav-glyph">⚙</span>Settings</button>
+    </nav>
+
+    <main id="main-content" class="main-content">
+      <section class="page active" id="page-dashboard">
+        <div class="page-heading"><div><div class="eyebrow">YOUR JAVA EDITION WORKSPACE</div><h1>Build your <span>own world.</span></h1><p class="subheading">Satu tempat untuk mengelola versi, instance, mod, dan aset Minecraft Java.</p></div><div class="heading-version"><span class="tiny-label">ACTIVE PROFILE</span><strong id="heading-profile">Player</strong><small id="heading-abi">ARM64 device check pending</small></div></div>
+        <section class="hero-panel">
+          <div class="hero-grid"></div>
+          <div class="hero-content">
+            <div class="hero-kicker"><span class="live-pill"><i></i> LAUNCHER CORE</span><span class="hero-separator">/</span><span>VERSION 1.26.0 AXIS MONOCHROME EDITION</span></div>
+            <h2>Ready when<br><span>your world is.</span></h2>
+            <p>Kelola setup Minecraft Java dari satu dashboard. Status runtime ditampilkan apa adanya, bukan angka sulap.</p>
+            <div class="hero-actions"><button class="button button-primary" data-action="launch"><span>▶</span> Launch Minecraft <b>↗</b></button><button class="button button-ghost" data-action="stop-game">Stop Game</button><button class="button button-ghost" data-action="navigate" data-page="instances">Manage instances <b>→</b></button></div><div id="game-launch-output" class="game-launch-output" aria-live="polite">Minecraft belum dijalankan oleh AXIS.</div>
+            <div class="hero-footnote"><span class="status-ring"></span> Child JVM process host <strong>terhubung</strong> / native renderer masih diperlukan</div>
+          </div>
+          <div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div><div class="hero-cube"><span>AX</span><i></i></div>
+          <div class="hero-index">01 <span>/</span> AXIS</div>
+        </section>
+
+        <div class="section-line"><div><span class="eyebrow">WORKSPACE SNAPSHOT</span><h3>Your setup at a glance</h3></div><span class="updated-label" id="snapshot-updated">LOCAL DEVICE DATA</span></div>
+        <div class="metric-grid">
+          <article class="metric-card"><div class="metric-top"><span>INSTANCES</span><span class="metric-icon">▦</span></div><strong id="metric-instances">0</strong><small>Local profiles</small></article>
+          <article class="metric-card"><div class="metric-top"><span>VERSION CATALOG</span><span class="metric-icon">⌘</span></div><strong id="metric-versions">—</strong><small id="metric-versions-note">Refresh official metadata</small></article>
+          <article class="metric-card"><div class="metric-top"><span>SKIN LIBRARY</span><span class="metric-icon">▧</span></div><strong id="metric-skins">0</strong><small>PNG files stored locally</small></article>
+          <article class="metric-card"><div class="metric-top"><span>JAVA RUNTIME</span><span class="metric-icon">⌁</span></div><strong class="metric-text" id="metric-runtime">NOT READY</strong><small>Android ART ≠ Java game runtime</small></article>
+        </div>
+
+        <div class="section-line section-line-spaced"><div><span class="eyebrow">QUICK ACCESS</span><h3>Launcher modules</h3></div></div>
+        <div class="module-grid">
+          <button class="module-card" data-action="navigate" data-page="versions"><span class="module-icon violet">⌘</span><span><b>Version Center</b><small>Official Mojang metadata</small></span><i>↗</i></button>
+          <button class="module-card" data-action="navigate" data-page="mods"><span class="module-icon blue">✣</span><span><b>Mod Center</b><small>Search Modrinth projects</small></span><i>↗</i></button>
+          <button class="module-card" data-action="navigate" data-page="skins"><span class="module-icon pink">▧</span><span><b>Skin Studio</b><small>Import and manage PNG</small></span><i>↗</i></button>
+          <button class="module-card" data-action="navigate" data-page="performance"><span class="module-icon mint">⌁</span><span><b>Performance Center</b><small>Device and thermal status</small></span><i>↗</i></button>
+        </div>
+        <div class="notice-panel"><span class="notice-symbol">i</span><div><b>Engine status</b><p>Tombol Play sekarang menyiapkan spesifikasi Mojang dan memulai proses Java Android/Bionic. Sesi LAN dan online juga meneruskan alamat server ke argumen client. Agar Minecraft tampil dan kontrol bekerja, upstream LWJGL/GLFW Android, renderer native, dan binding audio tetap harus tersedia.</p></div><span class="notice-tag">PROCESS LAUNCH OPEN</span></div>
+      </section>
+
+      <section class="page" id="page-instances">
+        <div class="page-heading compact"><div><div class="eyebrow">PROFILE MANAGEMENT</div><h1>Instance <span>Manager.</span></h1><p class="subheading">Setiap instance memiliki folder dan konfigurasi lokal yang terpisah.</p></div><div class="instance-heading-actions"><button class="button button-ghost small-button" data-action="import-instance-backup">Import backup</button><div class="heading-count"><strong id="instances-count">0</strong><small>LOCAL INSTANCES</small></div></div></div>
+        <div class="content-grid instance-layout">
+          <div class="panel create-panel"><div class="panel-heading"><div><span class="eyebrow">NEW WORKSPACE</span><h3>Create instance</h3></div><span class="panel-step">01</span></div>
+            <label class="field-label" for="instance-name">Instance name</label><input id="instance-name" class="text-input" maxlength="32" placeholder="My Survival World" autocomplete="off">
+            <label class="field-label" for="instance-version">Minecraft version ID</label><div class="input-with-button"><input id="instance-version" class="text-input" maxlength="32" placeholder="e.g. 1.21.1"><button class="mini-action" data-action="navigate" data-page="versions">Browse</button></div>
+            <label class="field-label" for="instance-loader">Mod loader profile</label><select id="instance-loader" class="text-input select-input"><option value="vanilla">Vanilla</option><option value="fabric">Fabric Loader</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option><option value="curseforge">CurseForge Modpack import</option><option value="optifine">OptiFine installer import</option></select>
+            <div class="field-hint">Pilih basis instance. Loader resmi dapat disiapkan dari profil sumber; menjalankan installer Java eksternal tetap memerlukan JVM host Minecraft.</div>
+            <button class="button button-primary full-button" data-action="create-instance">Create local instance <b>＋</b></button>
+          </div>
+          <div class="panel instances-panel"><div class="panel-heading"><div><span class="eyebrow">YOUR PROFILES</span><h3>Saved instances</h3></div><span class="count-pill" id="instance-pill">0 profiles</span></div><div id="instance-list" class="instance-list"><div class="empty-state">Belum ada instance. Buat instance lokal pertama dari panel sebelah.</div></div></div>
+          <div class="panel library-panel"><div class="panel-heading"><div><span class="eyebrow">INSTANCE LIBRARY</span><h3>Install / prepare profile</h3></div><span class="panel-step">02</span></div>
+            <label class="field-label" for="library-instance">Target instance</label><select id="library-instance" class="text-input select-input"></select>
+            <label class="field-label" for="library-source">Library source</label><select id="library-source" class="text-input select-input"><option value="vanilla">Vanilla</option><option value="fabric">Fabric Loader</option><option value="forge">Forge Installer</option><option value="neoforge">NeoForge Installer</option><option value="quilt">Quilt Loader</option><option value="curseforge">CurseForge Modpack ZIP</option><option value="optifine">OptiFine Installer JAR</option></select>
+            <label class="field-label" for="library-version">Loader version override (optional)</label><input id="library-version" class="text-input" maxlength="48" placeholder="Blank = latest stable metadata">
+            <div class="field-hint">Fabric mengambil profil dari Fabric Meta. NeoForge mengambil installer resmi. CurseForge mengimpor manifest + overrides; file mod eksternal tetap memerlukan API CurseForge. OptiFine harus diimpor dari JAR resmi.</div>
+            <button class="button button-primary full-button" data-action="prepare-library">Prepare selected library <b>↓</b></button>
+            <div class="library-import-actions"><button class="button button-ghost" data-action="import-curseforge">Import CurseForge ZIP</button><button class="button button-ghost" data-action="import-optifine">Import OptiFine JAR</button></div>
+            <div id="library-status" class="field-hint standalone-hint">Belum ada aktivitas library.</div>
+          </div>
+        </div>
+        <div class="panel instance-options-panel">
+          <div class="panel-heading"><div><span class="eyebrow">PER-INSTANCE LAUNCH PROFILE</span><h3>Memory & JVM options</h3></div><span class="panel-step">03</span></div>
+          <label class="field-label" for="instance-options-target">Target instance</label><select id="instance-options-target" class="text-input select-input"></select>
+          <div class="launch-options-grid"><div><label class="field-label" for="instance-min-ram">Minimum RAM (MB)</label><input id="instance-min-ram" class="text-input" type="number" min="256" max="8192" step="128" value="512"></div><div><label class="field-label" for="instance-max-ram">Maximum RAM (MB)</label><input id="instance-max-ram" class="text-input" type="number" min="512" max="32768" step="256" value="2048"></div></div>
+          <label class="field-label" for="instance-jvm-args">Additional JVM arguments</label><textarea id="instance-jvm-args" class="text-input launch-args" rows="2" maxlength="512" placeholder="-XX:+UseG1GC -XX:MaxGCPauseMillis=80"></textarea>
+          <div class="launch-options-grid">
+            <div><label class="field-label" for="instance-fps-limit">FPS cap</label><select id="instance-fps-limit" class="text-input select-input"><option value="30">30 FPS</option><option value="45">45 FPS</option><option value="60">60 FPS</option><option value="90">90 FPS</option><option value="120">120 FPS</option><option value="144">144 FPS</option><option value="165">165 FPS</option><option value="240">240 FPS</option></select></div>
+            <div><label class="field-label" for="instance-render-scale">Render scale</label><select id="instance-render-scale" class="text-input select-input"><option value="0.50">50%</option><option value="0.60">60%</option><option value="0.70">70%</option><option value="0.75">75%</option><option value="0.80">80%</option><option value="0.90">90%</option><option value="1.00">100%</option></select></div>
+            <div><label class="field-label" for="instance-vsync">VSync</label><select id="instance-vsync" class="text-input select-input"><option value="on">On</option><option value="off">Off</option></select></div>
+          </div>
+          <div class="field-hint">FPS cap, render scale, VSync, dan renderer preference diteruskan sebagai properti JVM AXIS. EGL host diagnostik menerapkan swap interval; render scale belum mengubah framebuffer Minecraft sampai renderer native terintegrasi. Batas RAM dihitung dari memori perangkat.</div>
+          <button class="button button-primary" data-action="save-instance-options">Save launch profile</button>
+          <button class="button button-ghost" data-action="save-instance-graphics-options">Save graphics profile</button>
+        </div>
+      </section>
+
+      <section class="page" id="page-versions">
+        <div class="page-heading compact"><div><div class="eyebrow">OFFICIAL MOJANG METADATA</div><h1>Version <span>Center.</span></h1><p class="subheading">Daftar versi diambil dari manifest resmi. Menyinkronkan metadata bukan berarti menginstal game.</p></div><button class="button button-primary heading-button" data-action="refresh-versions">↻ Sync catalog</button></div>
+        <div class="catalog-toolbar panel"><div><span class="eyebrow">VERSION CATALOG</span><strong id="version-count-label">No metadata cached</strong></div><input id="version-filter" class="text-input filter-input" placeholder="Filter version ID..." autocomplete="off"><div class="filter-tabs"><button class="filter-tab active" data-action="version-filter" data-filter="release">Release</button><button class="filter-tab" data-action="version-filter" data-filter="snapshot">Snapshot</button><button class="filter-tab" data-action="version-filter" data-filter="all">All</button></div></div>
+        <div id="version-list" class="version-list"><div class="empty-state wide-empty"><div class="empty-mark">⌘</div><b>Catalog belum disinkronkan</b><p>Tekan Sync catalog untuk mengambil metadata versi dari server Mojang.</p><button class="button button-primary" data-action="refresh-versions">Sync official manifest</button></div></div>
+      </section>
+
+      <section class="page" id="page-java">
+        <div class="page-heading compact"><div><div class="eyebrow">ANDROID ARM64 RUNTIME & OFFICIAL GAME FILES</div><h1>Java <span>Core.</span></h1><p class="subheading">Pisahkan JRE Android, client JAR, libraries, dan assets agar setiap komponen tervalidasi.</p></div><span class="api-badge"><span class="status-dot"></span> ARM64 PIPELINE</span></div>
+        <div class="content-grid runtime-layout">
+          <div class="panel runtime-panel"><div class="panel-heading"><div><span class="eyebrow">JAVA RUNTIME MANAGER</span><h3>Installed runtimes</h3></div><span class="count-pill" id="runtime-count">0 packages</span></div>
+            <div id="engine-host-status" class="notice-panel"><span class="notice-symbol">N</span><div><b>Native engine inspector</b><p>Memeriksa modul ARM64 saat aplikasi dibuka.</p></div></div><div id="runtime-list" class="runtime-list"><div class="empty-state">Belum ada arsip JRE Android ARM64 yang diimpor.</div></div>
+            <button class="button button-primary full-button" data-action="import-runtime">Import Android JRE ZIP <b>＋</b></button>
+            <div class="notice-mini">Pilih arsip JRE yang memang dibangun untuk Android ARM64 / Bionic. Importer memeriksa struktur bin/java dan ELF libjvm.so. Pemeriksaan ini belum membuktikan JVM dapat berjalan sampai adapter native terpasang.</div>
+            <div class="panel-heading native-bundle-heading"><div><span class="eyebrow">MINECRAFT NATIVE BRIDGE</span><h3>Android LWJGL bundle</h3></div><span class="panel-step">ARM64</span></div>
+            <div id="native-bundle-list" class="runtime-list"><div class="empty-state">Belum ada bundle LWJGL Android/Bionic yang diimpor.</div></div>
+            <button class="button button-ghost full-button" data-action="import-lwjgl-native-bundle">Import Android LWJGL Native Bundle ZIP <b>＋</b></button>
+            <div class="notice-mini">ZIP harus berisi manifest AXIS, module JNI LWJGL sesuai versi Mojang, dan SHA-256. Tambahkan platform dependency terpisah seperti libglfw.so Android asli melalui opsi --dependency. GLFW link-stub dan native desktop tidak diterima sebagai backend Android penuh.</div>
+          </div>
+          <div class="panel game-files-panel"><div class="panel-heading"><div><span class="eyebrow">MOJANG FILE INSTALLER</span><h3>Install stable game files</h3></div><span class="panel-step">HTTPS</span></div>
+            <label class="field-label" for="game-instance">Target instance</label><select id="game-instance" class="text-input select-input"></select>
+            <label class="field-label" for="game-version">Release version ID</label><input id="game-version" class="text-input" maxlength="32" placeholder="e.g. 1.21.11" autocomplete="off">
+            <div class="field-hint">Hanya versi bertipe release dari manifest resmi Mojang. Checksum SHA-1 dan ukuran file diverifikasi sebelum dipindahkan.</div>
+            <button class="button button-primary full-button" data-action="install-game-files">Install JAR + libraries + assets <b>↓</b></button>
+            <div class="game-progress-wrap"><div class="game-progress-track"><div id="game-progress-fill" class="game-progress-fill"></div></div><div class="game-progress-meta"><span id="game-progress-label">Menunggu instalasi</span><b id="game-progress-percent">0%</b></div></div>
+          </div>
+        </div>
+        <div class="panel file-structure-panel"><div class="panel-heading"><div><span class="eyebrow">INSTANCE FILE STRUCTURE</span><h3>What gets installed</h3></div></div><div class="file-tree"><span><b>.minecraft/versions/</b><small>Version JSON + client JAR resmi</small></span><span><b>.minecraft/libraries/</b><small>Library JAR vanilla sesuai rules Linux ARM64</small></span><span><b>.minecraft/assets/indexes/</b><small>Asset index JSON</small></span><span><b>.minecraft/assets/objects/</b><small>Object assets yang diverifikasi hash</small></span></div></div>
+        <div class="notice-panel"><span class="notice-symbol">!</span><div><b>Belum bisa ditekan Play</b><p>Game files terpasang bukan berarti Minecraft siap berjalan. Android masih membutuhkan JVM process host, LWJGL/EGL/OpenAL bridge dan native renderer Android. Runtime import hanya memvalidasi struktur dasar dan arsitektur.</p></div><span class="notice-tag">NO FAKE PLAY</span></div>
+      </section>
+
+      <section class="page" id="page-renderer">
+        <div class="page-heading compact"><div><div class="eyebrow">GRAPHICS ADAPTER DETECTION</div><h1>Renderer <span>Center.</span></h1><p class="subheading">Status hardware dan adapter native ditampilkan secara terpisah.</p></div><span class="api-badge"><span class="status-dot"></span> DEVICE PROBE</span></div>
+        <div class="renderer-summary panel"><div><span class="eyebrow">DEVICE GRAPHICS</span><h3 id="renderer-device-title">Android graphics capability</h3><p id="renderer-device-summary">Mendeteksi OpenGL ES dan Vulkan melalui Android PackageManager.</p></div><div class="renderer-summary-mark">AX<span>/</span>GFX</div></div>
+        <div id="renderer-list" class="renderer-list"><div class="empty-state">Memeriksa backend grafis...</div></div>
+        <div class="panel renderer-choice-panel"><div class="panel-heading"><div><span class="eyebrow">INSTANCE PREFERENCE</span><h3>Preferred graphics backend</h3></div></div><label class="field-label" for="renderer-instance">Target instance</label><select id="renderer-instance" class="text-input select-input"></select><label class="field-label" for="renderer-choice">Renderer preference</label><select id="renderer-choice" class="text-input select-input"><option value="auto">Automatic / system default</option><option value="mobileglues">MobileGlues (OpenGL ES 3.x)</option><option value="gl4es">GL4ES</option><option value="zink">Zink via Vulkan</option><option value="virgl">VirGL</option><option value="angle">ANGLE</option><option value="vulkan">Native Vulkan capability</option></select><button class="button button-primary" data-action="save-renderer">Save preference</button><button class="button button-ghost" data-action="egl-surface-test">Run EGL / OpenAL surface test</button><div id="renderer-choice-status" class="field-hint">EGL surface test memeriksa context Android dan OpenAL; ini belum merender Minecraft. Adapter eksternal harus dipasang terpisah.</div></div>
+        <div class="notice-panel"><span class="notice-symbol">i</span><div><b>Hardware support ≠ renderer adapter</b><p>Vulkan/OpenGL ES yang didukung perangkat tidak otomatis membuat Minecraft dapat dirender. GL4ES, Zink, VirGL, MobileGlues, LWJGL dan EGL bridge harus dibangun serta diuji terpisah untuk ABI Android ini. Krypton bukan renderer: itu mod optimasi jaringan untuk Fabric dan tersedia melalui Mod Center.</p></div></div>
+      </section>
+
+      <section class="page" id="page-multiplayer">
+        <div class="page-heading compact"><div><div class="eyebrow">LAN + ONLINE ROOM NETWORK</div><h1>Multiplayer <span>Hub.</span></h1><p class="subheading">Invite LAN satu Wi-Fi dan invite online lintas jaringan dengan rendezvous serta TCP relay terenkripsi.</p></div><span class="api-badge"><span class="status-dot"></span> AXIS INVITE</span></div>
+        <div class="panel invite-panel">
+          <div class="panel-heading"><div><span class="eyebrow">LAN INVITE · SAME WI-FI</span><h3>Create or join a local room</h3></div><span class="panel-step">01</span></div>
+          <div class="invite-grid">
+            <div><label class="field-label" for="invite-game-port">Minecraft LAN server port</label><input id="invite-game-port" class="text-input" maxlength="5" type="number" min="1" max="65535" value="25565"><button class="button button-primary full-button" data-action="start-lan-invite">Create LAN invite</button><p class="field-hint">Host harus lebih dulu membuka world ke LAN atau menjalankan server. AXIS akan mengecek listener TCP lokal sebelum membuat kode.</p></div>
+            <div><label class="field-label" for="lan-invite-code">LAN invite code</label><input id="lan-invite-code" class="text-input" maxlength="12" placeholder="AX-XXXXXX" autocapitalize="characters"><button class="button button-ghost full-button" data-action="join-lan-invite">Find LAN room</button><p class="field-hint">Pencarian broadcast UDP hanya berlaku di subnet/jaringan lokal yang sama.</p></div>
+          </div>
+          <div id="lan-invite-status" class="invite-result" aria-live="polite">LAN room belum dibuat atau dicari.</div>
+        </div>
+        <div class="panel invite-panel">
+          <div class="panel-heading"><div><span class="eyebrow">ONLINE INVITE · DIFFERENT NETWORKS</span><h3>Internet room + TCP relay</h3></div><span class="panel-step">02</span></div>
+          <label class="field-label" for="invite-relay-url">AXIS relay service URL</label><input id="invite-relay-url" class="text-input" maxlength="250" placeholder="https://your-axis-relay.onrender.com" autocapitalize="none" autocomplete="url">
+          <button class="button button-ghost" data-action="save-invite-relay">Save relay URL</button>
+          <div class="invite-grid invite-grid-spaced">
+            <div><label class="field-label" for="online-invite-port">Local Minecraft server port</label><input id="online-invite-port" class="text-input" maxlength="5" type="number" min="1" max="65535" value="25565"><button class="button button-primary full-button" data-action="start-online-invite">Create online invite</button><p class="field-hint">Host phone membuka koneksi WSS keluar ke relay. Port game tidak perlu diekspos langsung ke internet.</p></div>
+            <div><label class="field-label" for="online-invite-code">Online invite code</label><input id="online-invite-code" class="text-input" maxlength="12" placeholder="AX-XXXXXXXX" autocapitalize="characters"><label class="field-label" for="online-invite-user">Player name</label><input id="online-invite-user" class="text-input" maxlength="16" placeholder="GuestPlayer"><button class="button button-ghost full-button" data-action="join-online-invite">Join online room</button></div>
+          </div>
+          <div id="online-invite-status" class="invite-result" aria-live="polite">Online relay belum dikonfigurasi. Deploy service relay satu kali, lalu masukkan URL HTTPS di atas.</div>
+          <button class="button button-ghost" data-action="stop-invite-session">Stop invite / tunnel</button>
+        </div>
+        <div class="content-grid multiplayer-layout">
+          <div class="panel server-add-panel"><div class="panel-heading"><div><span class="eyebrow">SERVER DIRECTORY</span><h3>Add server</h3></div><span class="panel-step">03</span></div>
+            <label class="field-label" for="server-name">Server name</label><input id="server-name" class="text-input" maxlength="32" placeholder="My Community Server">
+            <label class="field-label" for="server-host">Server address</label><input id="server-host" class="text-input" maxlength="253" placeholder="play.example.net" autocapitalize="none" autocomplete="off">
+            <label class="field-label" for="server-port">Port</label><input id="server-port" class="text-input" maxlength="5" type="number" min="1" max="65535" value="25565">
+            <button class="button button-primary full-button" data-action="add-server">Save server <b>＋</b></button>
+          </div>
+          <div class="panel server-list-panel"><div class="panel-heading"><div><span class="eyebrow">SAVED DESTINATIONS</span><h3>My servers</h3></div><span class="count-pill" id="server-count">0 servers</span></div><div id="server-list" class="server-list"><div class="empty-state">Belum ada bookmark server.</div></div></div>
+        </div>
+        <div class="notice-panel"><span class="notice-symbol">!</span><div><b>Invite address now hands off to the Minecraft JVM process</b><p>Setelah LAN/online room berhasil ditemukan, tombol Launch Minecraft & Join meneruskan host dan port ke argumen client. Ini membuka jalur proses JVM dan join handoff, tetapi keberhasilan gameplay tetap membutuhkan native LWJGL/GLFW Android, renderer kompatibel, dan library audio yang benar-benar tersedia di perangkat. Profil offline hanya cocok untuk server offline-mode; server online-mode tetap membutuhkan sesi Microsoft/Minecraft Java resmi. Invite code tidak melewati autentikasi server.</p></div><span class="notice-tag">NATIVE BACKEND REQUIRED</span></div>
+      </section>
+
+      <section class="page" id="page-mods">
+        <div class="page-heading compact"><div><div class="eyebrow">COMMUNITY MOD DISCOVERY</div><h1>Mod <span>Center.</span></h1><p class="subheading">Cari proyek mod release di katalog Modrinth, pasang dependency wajib, atau impor JAR/ZIP dan modpack MRPACK ke instance.</p></div><div class="api-badge"><span class="status-dot"></span> MODRINTH API</div></div>
+        <div class="panel search-panel"><div class="search-row"><input id="mod-query" class="text-input search-input" placeholder="Search Sodium, Lithium, FerriteCore..." autocomplete="off"><button class="button button-primary" data-action="search-mods">Search mods <b>⌕</b></button></div><div class="search-options"><label>Target instance<select id="mod-instance" class="text-input select-input"></select></label><label>Loader filter<select id="mod-loader" class="text-input select-input"><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option></select></label><span class="field-hint">Pencarian online saat ini memakai katalog Modrinth. ZIP lokal hanya menerima JAR; MRPACK mengikuti manifest Modrinth dan wajib cocok dengan versi/loader instance.</span></div></div>
+        <div class="mod-results-heading"><div><span class="eyebrow">DISCOVER</span><h3 id="mod-results-title">Popular performance projects</h3></div><span class="updated-label">FILES FROM MODRINTH</span></div>
+        <div id="mod-results" class="mod-results"><div class="empty-state wide-empty"><div class="empty-mark">✣</div><b>Search the Modrinth catalog</b><p>Masukkan nama mod lalu cari. Koneksi internet diperlukan.</p></div></div>
+        <div class="panel asset-import-panel">
+          <div class="panel-heading"><div><span class="eyebrow">LOCAL MOD LIBRARY</span><h3>Install into this instance</h3></div><span class="panel-step">IMPORT</span></div>
+          <div class="field-hint">Target mengikuti instance yang dipilih pada filter pencarian di atas.</div>
+          <div class="library-import-actions">
+            <button class="button button-primary" data-action="import-mod-package">Import .JAR / .ZIP</button>
+            <button class="button button-ghost" data-action="import-mrpack">Import .MRPACK</button>
+          </div>
+          <div class="field-hint">Folder mods/ dibuat otomatis untuk setiap instance. ZIP harus berisi file mod JAR yang valid. MRPACK mengunduh file dari manifest resmi dan memeriksa SHA-1/SHA-512. Mod adalah kode pihak ketiga; gunakan file dari pembuat/sumber yang dipercaya.</div>
+          <div class="asset-section-heading"><b>Installed mods</b><span class="count-pill" id="installed-mod-count">0 files</span></div>
+          <div id="installed-mod-list" class="asset-file-list"><div class="empty-state">Pilih instance untuk melihat isi folder mods/.</div></div>
+        </div>
+        <div class="notice-panel"><span class="notice-symbol">!</span><div><b>Compatibility matters</b><p>Versi Minecraft, mod loader, dependency wajib, dan metadata rilis diperiksa. Krypton adalah mod optimasi jaringan Fabric, bukan renderer grafis. Pemasangan berhasil tidak menjamin mod bebas konflik atau game bisa diluncurkan pada runtime yang belum tersedia.</p><button class="button button-ghost small-button" data-action="search-krypton">Find Krypton on Modrinth</button></div></div>
+      </section>
+
+      <section class="page" id="page-shaders">
+        <div class="page-heading compact"><div><div class="eyebrow">SHADERPACK DISCOVERY</div><h1>Shader <span>Studio.</span></h1><p class="subheading">Cari shaderpack Modrinth yang mencantumkan dukungan versi Minecraft instance.</p></div><span class="api-badge"><span class="status-dot"></span> MODRINTH SHADERS</span></div>
+        <div class="panel search-panel">
+          <label class="field-label" for="shader-instance">Target instance</label><select id="shader-instance" class="text-input select-input"></select>
+          <div class="search-row shader-search-row"><input id="shader-query" class="text-input search-input" placeholder="Search Complementary, BSL, MakeUp..." autocomplete="off"><button class="button button-primary" data-action="search-shaders">Search shaders <b>⌕</b></button></div>
+          <div class="search-options"><label class="shader-toggle"><input id="shader-optimize-toggle" type="checkbox"><span class="toggle-visual"></span><span><b>Lightweight options profile</b><small>Backup options.txt, lower render distance and particles, use Fast graphics, and cap FPS at 60.</small></span></label></div>
+          <div class="field-hint">Toggle ini mengubah opsi Minecraft umum, bukan preset internal semua shaderpack. Pengaturan shader seperti shadow resolution hanya dapat diubah oleh shaderpack/renderer yang mendukungnya.</div>
+        </div>
+        <div class="asset-section-heading"><b>Shader search results</b><span class="updated-label">RELEASES + GAME VERSION FILTER</span></div>
+        <div id="shader-results" class="mod-results"><div class="empty-state wide-empty"><b>Find a shaderpack</b><p>Masukkan kata pencarian untuk mengambil shaderpack yang sesuai versi instance.</p></div></div>
+        <div class="asset-section-heading"><b>Installed shaderpacks</b><span class="count-pill" id="installed-shader-count">0 files</span></div>
+        <div id="installed-shader-list" class="asset-file-list"><div class="empty-state">Pilih instance untuk melihat folder shaderpacks/.</div></div>
+      </section>
+
+      <section class="page" id="page-worlds">
+        <div class="page-heading compact"><div><div class="eyebrow">LOCAL JAVA WORLD INDEX</div><h1>World <span>Atlas.</span></h1><p class="subheading">Telusuri spawn, struktur, biome, mob hostile tersimpan, dan base dari save Java Edition di instance.</p></div><span class="api-badge"><span class="status-dot"></span> OFFLINE SAVE SCAN</span></div>
+        <div class="panel world-toolbar">
+          <div class="world-toolbar-grid"><div><label class="field-label" for="world-instance">Target instance</label><select id="world-instance" class="text-input select-input"></select></div><div><label class="field-label" for="world-select">World save</label><select id="world-select" class="text-input select-input"></select></div><div class="world-toolbar-action"><button class="button button-primary" data-action="scan-world">Scan world data</button></div></div>
+          <div class="notice-mini" id="world-scan-status">Pilih instance dan world untuk membaca level.dat serta file region .mca. Scan berjalan secara offline dan tidak mengubah chunk Minecraft.</div>
+        </div>
+        <div class="world-summary-grid">
+          <article class="metric-card"><div class="metric-top"><span>WORLD</span><span class="metric-icon">▦</span></div><strong class="metric-text" id="world-meta-name">—</strong><small id="world-meta-version">Pilih world save</small></article>
+          <article class="metric-card"><div class="metric-top"><span>SPAWN POINT</span><span class="metric-icon">⌖</span></div><strong class="metric-text" id="world-spawn-coords">—</strong><small id="world-spawn-source">Belum dibaca</small></article>
+          <article class="metric-card"><div class="metric-top"><span>STRUCTURES</span><span class="metric-icon">⌂</span></div><strong id="world-structure-count">0</strong><small>Detected starts</small></article>
+          <article class="metric-card"><div class="metric-top"><span>BIOMES / HOSTILES</span><span class="metric-icon">◈</span></div><strong id="world-biome-hostile-count">0 / 0</strong><small>Stored chunk data</small></article>
+        </div>
+        <div class="world-explorer-grid">
+          <div class="panel world-results-panel">
+            <div class="panel-heading"><div><span class="eyebrow">WORLD DISCOVERY</span><h3>Find a location</h3></div><span class="count-pill" id="world-result-count">0 results</span></div>
+            <div class="world-search-row"><input id="world-search" class="text-input" maxlength="64" placeholder="Cari village, desert, zombie, atau nama base..."><select id="world-kind-filter" class="text-input select-input"><option value="all">All types</option><option value="spawn">Spawn</option><option value="structure">Structures</option><option value="biome">Biomes</option><option value="hostile">Hostile mobs</option><option value="base">Saved bases</option></select></div>
+            <div id="world-results" class="world-result-list"><div class="empty-state">Pilih world lalu tekan Scan world data.</div></div>
+            <div id="world-scan-details" class="field-hint standalone-hint">Struktur dan mob hanya dapat ditampilkan jika datanya sudah tersimpan dalam file world. Jumlah hasil dapat dibatasi agar scan tetap aman untuk perangkat Android.</div>
+          </div>
+          <div class="world-side-column">
+            <div class="panel world-teleport-panel">
+              <div class="panel-heading"><div><span class="eyebrow">COORDINATE TOOLS</span><h3>Teleport target</h3></div><span class="panel-step">01</span></div>
+              <div class="world-coordinate-grid"><div><label class="field-label" for="world-tp-x">X</label><input id="world-tp-x" class="text-input" type="number" step="1" value="0"></div><div><label class="field-label" for="world-tp-y">Y</label><input id="world-tp-y" class="text-input" type="number" step="1" value="64"></div><div><label class="field-label" for="world-tp-z">Z</label><input id="world-tp-z" class="text-input" type="number" step="1" value="0"></div></div>
+              <label class="field-label" for="world-tp-dimension">Target dimension</label><select id="world-tp-dimension" class="text-input select-input"><option value="minecraft:overworld">Overworld</option><option value="minecraft:the_nether">Nether</option><option value="minecraft:the_end">The End</option></select>
+              <div class="world-teleport-actions"><button class="button button-ghost" data-action="copy-teleport-command">Copy teleport command</button><button class="button button-primary" data-action="send-teleport-command">Send to game</button></div>
+              <div class="notice-mini" id="world-teleport-status">Teleport langsung membutuhkan Minecraft runtime aktif. Server multiplayer juga harus mengizinkan command /tp untuk akun pemain.</div>
+            </div>
+            <div class="panel world-base-panel">
+              <div class="panel-heading"><div><span class="eyebrow">PERSONAL WAYPOINTS</span><h3>Save a base</h3></div><span class="panel-step">02</span></div>
+              <label class="field-label" for="world-base-name">Base name</label><input id="world-base-name" class="text-input" maxlength="48" placeholder="Imzyy Base">
+              <div class="world-coordinate-grid"><div><label class="field-label" for="world-base-x">X</label><input id="world-base-x" class="text-input" type="number" step="1" value="0"></div><div><label class="field-label" for="world-base-y">Y</label><input id="world-base-y" class="text-input" type="number" step="1" value="64"></div><div><label class="field-label" for="world-base-z">Z</label><input id="world-base-z" class="text-input" type="number" step="1" value="0"></div></div>
+              <label class="field-label" for="world-base-dimension">Base dimension</label><select id="world-base-dimension" class="text-input select-input"><option value="minecraft:overworld">Overworld</option><option value="minecraft:the_nether">Nether</option><option value="minecraft:the_end">The End</option></select>
+              <button class="button button-primary full-button" data-action="save-world-base">Save base location</button>
+              <label class="field-label world-base-search-label" for="world-base-search">Search saved bases</label><input id="world-base-search" class="text-input" maxlength="48" placeholder="Search: Imzyy Base">
+              <div id="world-base-list" class="world-base-list"><div class="empty-state compact-empty">Belum ada base yang disimpan.</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="notice-panel world-atlas-note"><span class="notice-symbol">i</span><div><b>World scan vs live game</b><p>World Atlas membaca data save offline. Mob hanya yang tersimpan ke disk, biome adalah sampel chunk, dan struktur bergantung pada data struktur yang masih ada. Saat ini tombol teleport menyiapkan perintah dan dapat menyalinnya; pengiriman langsung menunggu Minecraft runtime AXIS aktif. Tidak ada bypass permission server.</p></div><span class="notice-tag">WORLD DATA</span></div>
+      </section>
+
+      <section class="page" id="page-controls">
+        <div class="page-heading compact"><div><div class="eyebrow">AXIS TOUCH INPUT STUDIO</div><h1>Control <span>Forge.</span></h1><p class="subheading">Atur posisi, ukuran, tombol khusus, kombinasi aksi, dan mouse virtual per instance.</p></div><span class="api-badge"><span class="status-dot"></span> LAYOUT EDITOR</span></div>
+        <div class="controls-toolbar panel">
+          <div class="controls-toolbar-main"><label class="field-label" for="control-instance">Target instance</label><select id="control-instance" class="text-input select-input"></select></div>
+          <div class="controls-toolbar-actions">
+            <button class="button button-ghost small-button" data-action="toggle-control-edit" id="control-edit-toggle">Edit layout: OFF</button>
+            <button class="button button-ghost small-button" data-action="reset-controls">Reset default</button>
+            <button class="button button-primary small-button" data-action="save-controls">Save layout</button>
+          </div>
+        </div>
+        <div class="controls-workspace">
+          <div class="panel controls-stage-panel">
+            <div class="panel-heading"><div><span class="eyebrow">TOUCH SCREEN PREVIEW</span><h3>Game control canvas</h3></div><span class="renderer-badge" id="control-edit-state">PLAY PREVIEW</span></div>
+            <div class="axis-game-stage" id="axis-game-stage" aria-label="Interactive game controls preview">
+              <div class="axis-stage-sky"></div><div class="axis-stage-horizon"></div><div class="axis-stage-floor"></div>
+              <div class="axis-stage-crosshair"><i></i><b></b></div>
+              <div class="axis-stage-hint">AXIS GAME VIEW · TOUCH PREVIEW</div>
+              <div class="axis-control-layer" id="axis-control-layer"></div>
+              <div class="axis-mouse-pad" id="control-mouse-pad"><span>DRAG TO MOVE VIRTUAL MOUSE</span></div>
+              <div class="axis-mouse-cursor" id="control-mouse-cursor" aria-label="Virtual mouse cursor"><i></i></div>
+            </div>
+            <div class="control-stage-footer"><span><i class="control-state-dot"></i><span id="control-input-status">Editor preview aktif. Gameplay input menunggu native game host AXIS.</span></span><small>Drag tombol hanya saat Edit layout aktif.</small></div>
+          </div>
+          <div class="controls-side-column">
+            <div class="panel control-create-panel">
+              <div class="panel-heading"><div><span class="eyebrow">CUSTOM BUTTON</span><h3>Add your own key</h3></div><span class="panel-step">01</span></div>
+              <label class="field-label" for="control-new-label">Nama tombol</label><input id="control-new-label" class="text-input" maxlength="12" value="C" placeholder="Contoh: C">
+              <label class="field-label" for="control-new-key">Keyboard / mouse action</label><input id="control-new-key" class="text-input" maxlength="16" value="C" placeholder="C, SPACE, SHIFT, MOUSE_LEFT">
+              <button class="button button-primary full-button" data-action="add-custom-control">＋ Add custom button</button>
+            </div>
+            <div class="panel control-inspector-panel">
+              <div class="panel-heading"><div><span class="eyebrow">SELECTED BUTTON</span><h3>Button inspector</h3></div><span class="panel-step">02</span></div>
+              <div id="control-no-selection" class="empty-state compact-empty">Pilih tombol pada preview untuk mengubah pengaturannya.</div>
+              <div id="control-inspector" hidden>
+                <label class="field-label" for="control-selected-label">Label</label><input id="control-selected-label" class="text-input" maxlength="12">
+                <label class="field-label" for="control-selected-key">Key / action</label><input id="control-selected-key" class="text-input" maxlength="16">
+                <label class="field-label" for="control-selected-mode">Activation mode</label><select id="control-selected-mode" class="text-input select-input"><option value="tap">Tap · tekan sekali</option><option value="hold">Hold · aktif selama ditahan</option><option value="toggle">Toggle · tahan sampai dimatikan</option></select>
+                <div class="control-size-grid"><div><label class="field-label" for="control-selected-size">Button size</label><input id="control-selected-size" class="text-input" type="range" min="36" max="100" value="60"></div><div class="control-size-value" id="control-selected-size-value">60 px</div></div>
+                <button class="button button-danger full-button" data-action="delete-selected-control">Remove selected button</button>
+              </div>
+            </div>
+            <div class="panel control-combo-panel">
+              <div class="panel-heading"><div><span class="eyebrow">BUTTON COMBINATION</span><h3>Build a combo</h3></div><span class="panel-step">03</span></div>
+              <p class="field-hint control-combo-help">Pilih tombol khusus, lalu tambahkan aksi berurutan. Contoh tombol C menjalankan Shift lalu C.</p>
+              <label class="field-label" for="control-step-type">Action type</label><select id="control-step-type" class="text-input select-input"><option value="key">Keyboard key</option><option value="mouse">Mouse button</option><option value="wait">Delay</option></select>
+              <label class="field-label" for="control-step-value">Key / duration (ms)</label><input id="control-step-value" class="text-input" maxlength="16" value="SHIFT" placeholder="SHIFT or 120">
+              <button class="button button-ghost full-button" data-action="add-control-step">＋ Add action to selected button</button>
+              <div id="control-combo-list" class="control-combo-list"><div class="empty-state compact-empty">Belum ada kombinasi pada tombol terpilih.</div></div>
+            </div>
+            <div class="panel control-mouse-panel">
+              <div class="panel-heading"><div><span class="eyebrow">BUILT-IN MOUSE</span><h3>Virtual mouse</h3></div><span class="renderer-badge">INCLUDED</span></div>
+              <label class="shader-toggle control-mouse-toggle"><input id="control-mouse-enabled" type="checkbox" checked><span class="toggle-visual"></span><span><b>Enable virtual mouse</b><small>Gerakkan pointer lewat area mouse pada preview dan gunakan tombol klik kiri/kanan.</small></span></label>
+              <div class="control-mouse-actions"><button class="mini-action" data-action="mouse-click-left">Left click</button><button class="mini-action" data-action="mouse-click-right">Right click</button><button class="mini-action" data-action="mouse-scroll">Scroll</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel control-data-panel">
+          <div class="asset-section-heading"><b>AXIS layout data</b><span class="count-pill" id="control-button-count">0 buttons</span></div>
+          <div class="control-data-actions"><button class="button button-ghost small-button" data-action="export-controls">Export AXIS JSON</button><button class="button button-ghost small-button" data-action="import-controls-local">Import AXIS JSON</button><button class="button button-ghost small-button" data-action="import-control-layout">Import other launcher JSON</button></div>
+          <input id="control-local-import" type="file" accept=".json,application/json" hidden>
+          <textarea id="control-export-json" class="text-input control-export-json" rows="5" readonly spellcheck="false" aria-label="AXIS control JSON export"></textarea>
+          <div class="notice-mini">Layout disimpan lokal per instance dan mendukung tombol tap, hold, toggle, posisi bebas, ukuran, macro berurutan, serta mouse virtual. Import launcher lain tetap menyimpan file sumber; format spesifik launcher lain tidak otomatis dikonversi menjadi layout AXIS.</div>
+          <div class="asset-section-heading"><b>Imported layouts</b><span class="count-pill" id="control-layout-count">0 files</span></div>
+          <div id="control-layout-list" class="asset-file-list"><div class="empty-state">Belum ada layout kontrol yang diimpor.</div></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-skins">
+        <div class="page-heading compact"><div><div class="eyebrow">CHARACTER CUSTOMIZATION</div><h1>Skin <span>Studio.</span></h1><p class="subheading">Bangun koleksi skin lokal dengan validasi file PNG.</p></div><button class="button button-primary heading-button" data-action="import-skin">＋ Import skin</button></div>
+        <div class="skin-intro panel"><div class="skin-art"><div class="skin-head"></div><div class="skin-body"></div><div class="skin-arms"></div><div class="skin-legs"></div></div><div><span class="eyebrow">LOCAL CHARACTER LIBRARY</span><h3>Your look, your world.</h3><p>Impor skin PNG 64×64, 64×32, 128×128, atau 128×64. File disimpan di penyimpanan privat aplikasi.</p><button class="button button-ghost" data-action="import-skin">Choose PNG file <b>↗</b></button></div></div>
+        <div class="section-line"><div><span class="eyebrow">SAVED ASSETS</span><h3>Skin collection</h3></div><span class="count-pill" id="skin-count-label">0 skins</span></div>
+        <div id="skin-list" class="skin-list"><div class="empty-state wide-empty"><div class="empty-mark">▧</div><b>No skin files yet</b><p>Skin yang berhasil divalidasi akan muncul di sini.</p></div></div>
+        <div class="field-hint standalone-hint">Preview 3D, model Classic/Slim, animasi karakter, dan sinkronisasi akun resmi belum tersedia.</div>
+      </section>
+
+      <section class="page" id="page-performance">
+        <div class="page-heading compact"><div><div class="eyebrow">DEVICE TELEMETRY</div><h1>Performance <span>Center.</span></h1><p class="subheading">Informasi yang tersedia melalui Android API. Tidak ada angka FPS atau suhu yang dikarang.</p></div><span class="api-badge"><span class="status-dot"></span> DEVICE SNAPSHOT</span></div>
+        <div class="metric-grid performance-metrics"><article class="metric-card"><div class="metric-top"><span>CPU CORES</span><span class="metric-icon">⌁</span></div><strong id="perf-cores">—</strong><small>Logical processors reported</small></article><article class="metric-card"><div class="metric-top"><span>AVAILABLE RAM</span><span class="metric-icon">▤</span></div><strong id="perf-ram">—</strong><small id="perf-ram-total">Android memory info</small></article><article class="metric-card"><div class="metric-top"><span>THERMAL STATUS</span><span class="metric-icon">◌</span></div><strong class="metric-text" id="perf-thermal">—</strong><small>Android thermal service</small></article><article class="metric-card"><div class="metric-top"><span>GAME FPS</span><span class="metric-icon">⌗</span></div><strong class="metric-text">N/A</strong><small>Game runtime not connected</small></article></div>
+        <div class="content-grid performance-layout"><div class="panel"><div class="panel-heading"><div><span class="eyebrow">CONFIGURATION PROFILE</span><h3>Performance presets</h3></div></div><div class="preset-list"><button class="preset-option" data-action="set-preset" data-preset="Battery Saver"><span class="preset-icon">◒</span><span><b>Battery Saver</b><small>Lower-power configuration profile</small></span><i>→</i></button><button class="preset-option active" data-action="set-preset" data-preset="Balanced"><span class="preset-icon">◈</span><span><b>Balanced</b><small>Default saved profile</small></span><i>→</i></button><button class="preset-option" data-action="set-preset" data-preset="Performance"><span class="preset-icon">⌁</span><span><b>Performance</b><small>Higher-performance configuration profile</small></span><i>→</i></button><button class="preset-option" data-action="set-preset" data-preset="Extreme Performance"><span class="preset-icon">✧</span><span><b>Extreme Performance</b><small>Saved profile, not a system overclock</small></span><i>→</i></button><button class="preset-option" data-action="set-preset" data-preset="Custom"><span class="preset-icon">⚙</span><span><b>Custom</b><small>Manual profile placeholder</small></span><i>→</i></button></div><div class="field-hint">Preset saat ini disimpan sebagai konfigurasi launcher. Pengubahan JVM, render distance, FPS cap, dan resolusi game memerlukan runtime Minecraft.</div></div>
+          <div class="panel device-panel"><div class="panel-heading"><div><span class="eyebrow">DEVICE REPORT</span><h3 id="device-name">Android device</h3></div><span class="panel-step">LIVE</span></div><div class="device-row"><span>Android version</span><b id="device-android">—</b></div><div class="device-row"><span>ABI</span><b id="device-abi">—</b></div><div class="device-row"><span>Total memory</span><b id="device-total-ram">—</b></div><div class="device-row"><span>GPU info</span><b id="device-gpu">Not exposed</b></div><div class="device-row"><span>Runtime</span><b>Android ART</b></div><div class="notice-mini">Android ART adalah runtime aplikasi Android, bukan pengganti runtime Java desktop untuk Minecraft.</div></div></div>
+        <div class="module-grid secondary-modules"><div class="module-card static-card"><span class="module-icon violet">◫</span><span><b>Renderer Center</b><small>MobileGlues / GL4ES / Zink / VirGL adapters not bundled</small></span><span class="coming-tag">NOT READY</span></div><div class="module-card static-card"><span class="module-icon blue">⌖</span><span><b>Control Center</b><small>Custom touch layout + virtual mouse preview</small></span><span class="coming-tag">EDITOR READY</span></div><div class="module-card static-card"><span class="module-icon pink">◎</span><span><b>Multiplayer Center</b><small>LAN discovery + online TCP relay + join handoff</small></span><span class="coming-tag">TRANSPORT READY</span></div></div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="page-heading compact"><div><div class="eyebrow">PREFERENCES & UTILITIES</div><h1>Launcher <span>Settings.</span></h1><p class="subheading">Pengaturan lokal, cache, dan ekspor diagnostik.</p></div></div>
+        <div class="settings-grid"><div class="panel settings-panel"><div class="panel-heading"><div><span class="eyebrow">LOCAL PLAYER</span><h3>Profile preferences</h3></div></div><label class="field-label" for="profile-name-input">Display name</label><div class="input-with-button"><input id="profile-name-input" class="text-input" maxlength="24" placeholder="Player"><button class="mini-action" data-action="save-profile">Save</button></div><div class="field-hint">Nama display launcher. Username guest dan password login tetap tersimpan sebagai hash lokal.</div><div class="setting-action"><span><b>Sign out guest profile</b><small>Lock this local launcher profile</small></span><button class="button button-ghost small-button" data-action="guest-logout">Sign out</button></div></div>
+          <div class="panel settings-panel"><div class="panel-heading"><div><span class="eyebrow">MAINTENANCE</span><h3>Storage & diagnostics</h3></div></div><div class="setting-action"><span><b>Clear launcher cache</b><small>Manifest cache and temporary launcher data</small></span><button class="button button-ghost small-button" data-action="clear-cache">Clear cache</button></div><div class="setting-action"><span><b>Copy diagnostics</b><small>Device details and recent launcher logs</small></span><button class="button button-ghost small-button" data-action="copy-diagnostics">Copy report</button></div></div>
+          <div class="panel settings-panel wide-setting"><div class="panel-heading"><div><span class="eyebrow">INTEGRATION STATUS</span><h3>Connected services</h3></div></div><div class="service-row"><span><i class="service-dot connected"></i> Mojang version manifest</span><b>Available on request</b></div><div class="service-row"><span><i class="service-dot connected"></i> Modrinth API</span><b>Available on request</b></div><div class="service-row"><span><i class="service-dot" id="microsoft-service-dot"></i> Microsoft / Xbox / Minecraft auth</span><b id="microsoft-account-status">Not configured</b></div><div class="setting-action"><span><b id="microsoft-account-name">No Microsoft account</b><small id="microsoft-account-hint">Device-code sign-in stores tokens encrypted on this Android device.</small></span><div><button class="button button-ghost small-button" data-action="microsoft-login" id="microsoft-login-button">Sign in</button><button class="button button-ghost small-button" data-action="microsoft-logout" id="microsoft-logout-button">Sign out</button></div></div><div class="notice-mini" id="microsoft-device-code" hidden></div><div class="service-row"><span><i class="service-dot connected"></i> Android JRE archive importer</span><b>Structure validation</b></div><div class="service-row"><span><i class="service-dot connected"></i> Mojang game files</span><b>JAR + libs + assets installer</b></div><div class="service-row"><span><i class="service-dot disconnected"></i> Upstream LWJGL / Android native ABI</span><b>Not integrated</b></div><div class="service-row"><span><i class="service-dot disconnected"></i> Minecraft multiplayer join</span><b>Requires authenticated game session</b></div></div></div>
+        <div class="footer-note">IMZYY AXIS LAUNCHER LITE <span>•</span> 1.26.0 <span>•</span> Monochrome Glass Edition</div>
+      </section>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+  <script src="axis.js"></script>
+</body>
+</html>

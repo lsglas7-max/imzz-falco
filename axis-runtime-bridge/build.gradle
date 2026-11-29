@@ -1,0 +1,19 @@
+plugins {
+    id 'java-library'
+}
+
+group = 'com.imzyyaxis'
+version = '1.30.0'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+jar {
+    archiveBaseName = 'axis-runtime-bridge'
+    manifest {
+        attributes('Implementation-Title': 'IMZYY AXIS Runtime Bridge',
+                   'Implementation-Version': project.version)
+    }
+}

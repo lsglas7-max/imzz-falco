@@ -1,7 +1,10 @@
-.build/
 .gradle/
+build/
+app/build/
 local.properties
-output/
 *.iml
 .idea/
 .DS_Store
+__pycache__/
+*.py[cod]
+/tests/axis_input_router_test

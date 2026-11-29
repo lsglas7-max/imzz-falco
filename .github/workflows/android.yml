@@ -1,85 +1,367 @@
-name: Android Build
+name: Build IMZYY AXIS Launcher Lite v1.30.0 APK
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: axis-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  verify-and-build:
+    name: Verify source and build Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dfile.encoding=UTF-8
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
-      # v4 no longer requests Google's removed "tools" SDK package.
-      - name: Set up Android SDK
+      - name: Set up Node.js for invite relay tests
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Set up Android SDK and install the pinned toolchain
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools'
+          packages: 'platforms;android-35 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1'
 
-      - name: Install Android SDK platform and build tools
+      - name: Verify Android SDK toolchain
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
+          test -x "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          test -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake"
+          "$ANDROID_HOME/cmake/3.22.1/bin/cmake" --version
+          sdkmanager --list_installed | grep -E 'platforms;android-35|build-tools;36.0.0|ndk;28.2.13676358|cmake;3.22.1'
 
-      - name: Set up Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+      - name: Verify LAN and online invite relay
+        working-directory: services/axis-invite-relay
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+          node --check server.js
+          node --check test/relay.test.js
+          npm test
 
-      - name: Verify project files
+      - name: Verify native input router behavior
+        run: |
+          g++ --version
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iapp/src/main/cpp tests/axis_input_router_test.cpp -o /tmp/axis-input-router-test
+          /tmp/axis-input-router-test
+
+      - name: Compile child-JVM bridge for Java 8 compatibility
+        run: |
+          mkdir -p /tmp/axis-bridge-java8
+          javac --release 8 -Xlint:all,-options -Werror -d /tmp/axis-bridge-java8 \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisRuntimeBridge.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglEventConsumer.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglEventSink.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisTouchController.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGlfwAndroidBackend.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisAndroidGameLoop.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisOpenALAudioHost.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapter.java
+          javap -verbose -classpath /tmp/axis-bridge-java8 com.imzyyaxis.runtime.AxisRuntimeBridge | grep -F "major version: 52"
+
+      - name: Smoke test Java to JNI to native input queue and child JVM event consumer
+        run: |
+          mkdir -p /tmp/axis-jni-smoke/classes
+          g++ -std=c++17 -Wall -Wextra -Wformat=2 -Wshadow -Werror -fPIC -shared -pthread \
+            -Itests/jni-stubs -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -Iapp/src/main/cpp \
+            app/src/main/cpp/axisengine.cpp app/src/main/cpp/axis_process_host.cpp \
+            app/src/main/cpp/axis_input_ipc.cpp app/src/main/cpp/axis_openal_host.cpp \
+            tests/jni-stubs/AL/openal_test_stub.cpp -o /tmp/axis-jni-smoke/libaxisengine.so
+          javac --release 17 -d /tmp/axis-jni-smoke/classes \
+            tests/jni-stubs/org/json/JSONException.java \
+            tests/jni-stubs/org/json/JSONObject.java \
+            tests/jni-stubs/org/json/JSONArray.java \
+            tests/jni-stubs/android/view/Surface.java \
+            app/src/main/java/git/artdeell/mojoexec/MojoExec.java \
+            app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFWCursor.java \
+            app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFW.java \
+            app/src/main/java/com/imzyyaxis/launcher/AxisNativeEngine.java \
+            app/src/main/java/com/imzyyaxis/launcher/AxisGameInputHostPort.java \
+            app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisRuntimeBridge.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglEventConsumer.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglEventSink.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisTouchController.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGlfwAndroidBackend.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisAndroidGameLoop.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisOpenALAudioHost.java \
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapter.java \
+            axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisLwjglEventConsumerTest.java \
+            axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisTouchControllerTest.java \
+            axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisAndroidGameLoopTest.java \
+            axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisInputIpcChildSmokeTest.java \
+            axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapterTest.java \
+            axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisRuntimeBridgeTestSuite.java \
+            tests/AxisNativeEngineJniSmokeTest.java \
+            tests/AxisJvmHostLaunchSpecTest.java
+          java -cp /tmp/axis-jni-smoke/classes com.imzyyaxis.launcher.AxisJvmHostLaunchSpecTest
+          java -cp /tmp/axis-jni-smoke/classes com.imzyyaxis.runtime.AxisLwjglEventConsumerTest
+          java -cp /tmp/axis-jni-smoke/classes com.imzyyaxis.runtime.AxisTouchControllerTest
+          java -cp /tmp/axis-jni-smoke/classes com.imzyyaxis.runtime.AxisAndroidGameLoopTest
+          java -cp /tmp/axis-jni-smoke/classes com.imzyyaxis.runtime.AxisLwjglOpenALAdapterTest
+          java -Djava.library.path=/tmp/axis-jni-smoke -cp /tmp/axis-jni-smoke/classes \
+            com.imzyyaxis.launcher.AxisNativeEngineJniSmokeTest
+
+      - name: Verify source formatting and structure
+        run: |
+          python3 scripts/clean_format.py --check
+          python3 scripts/verify_workflow_yaml.py .github/workflows/android.yml
+          python3 scripts/verify_gradle_bootstrap.py
+          python3 scripts/verify_project.py
+          python3 scripts/verify_engine_components.py
+          python3 -m unittest tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py -v
+          python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/verify_engine_components.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py
+          node --check app/src/main/assets/axis.js
+          test -s app/src/main/assets/axis-premium.css
+          grep -q 'href="axis-premium.css"' app/src/main/assets/index.html
+          grep -q 'prefers-reduced-motion' app/src/main/assets/axis-premium.css
+          bash -n gradlew
+          git diff --check
+          test -f app/src/main/cpp/CMakeLists.txt
+          test -s app/src/main/java/com/imzyyaxis/launcher/MinecraftRuntimeProfile.java
+          test -s app/src/test/java/com/imzyyaxis/launcher/MinecraftRuntimeProfileTest.java
+          test -s app/src/main/java/com/imzyyaxis/launcher/AxisGameInputHostPort.java
+          test -s app/src/main/java/com/imzyyaxis/launcher/AxisTouchControlsView.java
+          test -s axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisTouchController.java
+          test -s docs/TOUCH_INPUT_IMPLEMENTATION.md
+          test -s axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisTouchControllerTest.java
+          test -s app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java
+          test -s app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
+          grep -q 'quickPlayMultiplayer' app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
+          grep -q 'minecraftJvmProcessLaunch' app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java
+          grep -q 'launchMinecraftToServer' app/src/main/java/com/imzyyaxis/launcher/MainActivity.java
+          grep -q 'stopMinecraft' app/src/main/java/com/imzyyaxis/launcher/MainActivity.java
+          grep -q 'launch-join-game' app/src/main/assets/axis.js
+          grep -q 'axis.launch.rendererPreference' app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
+          grep -q 'axis.launch.fpsLimit' app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
+          grep -q 'axis.launch.renderScale' app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
+          grep -q 'eglSwapInterval' app/src/main/java/com/imzyyaxis/launcher/AxisEglContextHost.java
+          test -s docs/THIRD_PARTY.md
+          test -s docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md
+          test -s docs/LOCAL_VALIDATION_V1_29.0.md
+          test -s native-stack/STACK_LOCK.json
+          test -s scripts/verify_engine_components.py
+          test -s tests/test_engine_component_integration.py
+          test -s app/src/main/cpp/mojoexec-compat/paths.h
+          test -s app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFWCursor.java
+          test -s tests/jni-stubs/android/view/Surface.java
+          test -s app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFW.java
+          test -s app/src/main/java/git/artdeell/mojoexec/MojoExec.java
+          test -s app/src/main/assets/third_party_licenses/GLFW-ZLIB.txt
+          test -s app/src/main/assets/third_party_licenses/MOJOEXEC-MIT.txt
+          test -s tests/ui_contract_v1_16.json
+          test -s app/src/test/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilderTest.java
+          test -s tests/AxisJvmHostLaunchSpecTest.java
+          test -s app/src/main/cpp/axis_input_router.hpp
+          test -s app/src/main/cpp/axis_vulkan_probe.cpp
+          test -s axis-desktop/build.gradle
+          test -s axis-desktop/src/main/java/com/imzyyaxis/desktop/AxisDesktopRuntime.java
+          test -s axis-desktop/src/main/java/com/imzyyaxis/desktop/DesktopNativeExtractor.java
+          test -s axis-desktop/src/test/java/com/imzyyaxis/desktop/AxisDesktopRuntimeTest.java
+          test -s axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapter.java
+          test -s axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapterTest.java
+          test -s app/src/main/java/com/imzyyaxis/launcher/AxisGameRuntimeService.java
+          test -s app/src/main/res/drawable/ic_stat_axis.xml
+          grep -q 'LAUNCHER BY IMZYY' app/src/main/java/com/imzyyaxis/launcher/AxisGameRuntimeService.java
+          grep -q 'FOREGROUND_SERVICE_SPECIAL_USE' app/src/main/AndroidManifest.xml
+          grep -q 'PROPERTY_SPECIAL_USE_FGS_SUBTYPE' app/src/main/AndroidManifest.xml
+          test -s app/src/main/cpp/axis_process_host.cpp
+          test -s app/src/main/cpp/axis_input_ipc.cpp
+          test -s axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisRuntimeBridge.java
+          test -s axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglEventConsumer.java
+          test -s axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglEventSink.java
+          test -s axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisInputIpcChildSmokeTest.java
+          test -s tests/axis_input_router_test.cpp
+
+      - name: Verify pinned Gradle toolchain
         shell: bash
         run: |
           set -euo pipefail
-          test -f settings.gradle.kts
-          test -f build.gradle.kts
-          test -f app/build.gradle.kts
-          test -d app/src/main
           java -version
-          gradle --version
-          sdkmanager --list_installed
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --version 2>&1 | tee "$RUNNER_TEMP/axis-gradle-wrapper.log"
 
-      - name: Build debug APK (save full log)
+      - name: Compile Java tests, lint and package debug APK
+        id: gradle-build
+        shell: bash
         env:
-          GALAXY_AI_API_URL: ${{ vars.GALAXY_AI_API_URL }}
-          GALAXY_AI_API_URL_2: ${{ vars.GALAXY_AI_API_URL_2 }}
+          AXIS_MICROSOFT_CLIENT_ID: ${{ secrets.AXIS_MICROSOFT_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --max-workers=2 --stacktrace --warning-mode=all --console=plain clean :app:testAxisRuntimeBridge :axis-desktop:test :axis-desktop:jar testDebugUnitTest lintDebug assembleDebug 2>&1 | tee "$RUNNER_TEMP/axis-gradle-build.log"
+
+      - name: Upload Gradle diagnostics even when a build step fails
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-build-diagnostics
+          path: |
+            ${{ runner.temp }}/axis-gradle-build.log
+            ${{ runner.temp }}/axis-gradle-wrapper.log
+            app/build/reports/
+            app/build/outputs/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Verify APK package, version, native ABI and application ID
         shell: bash
         run: |
-          set +e
-          gradle --no-daemon --stacktrace --warning-mode all assembleDebug \\
-            -PgalaxyAiApiUrl="$GALAXY_AI_API_URL" \\
-            -PgalaxyAiApiUrl2="$GALAXY_AI_API_URL_2" 2>&1 | tee build.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            echo "Gradle build failed with exit code $status"
-            echo "===== LAST 250 LINES OF build.log ====="
-            tail -n 250 build.log
-            exit "$status"
-          fi
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
+          test -n "$GL4ES_REVISION"
+          grep -Eq '^tag=v1\.1\.6$' "$GL4ES_REVISION"
+          grep -Eq '^commit=[0-9a-f]{40}$' "$GL4ES_REVISION"
+          MOBILEGLUES_REVISION=$(find app/.cxx -name axis-mobileglues-source-revision.txt -type f -print -quit)
+          test -n "$MOBILEGLUES_REVISION"
+          grep -Fx 'commit=18b34b07966bf25d62135549f5fd272ad21b8680' "$MOBILEGLUES_REVISION"
+          MOJOEXEC_REVISION=$(find app/.cxx -name axis-mojoexec-source-revision.txt -type f -print -quit)
+          test -n "$MOJOEXEC_REVISION"
+          grep -Fx 'commit=9ec4b836e93900135bad823eaac16ebc81cf6b98' "$MOJOEXEC_REVISION"
+          GLFW_REVISION=$(find app/.cxx -name axis-android-glfw-source-revision.txt -type f -print -quit)
+          test -n "$GLFW_REVISION"
+          grep -Fx 'commit=7a6c6ceb51f20cd0db84dec2914ac1a0237051f6' "$GLFW_REVISION"
+          test "$(unzip -l "$APK" | grep -c 'classes.dex')" -ge 1
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libaxisengine.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libopenal.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libGL.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libmobileglues.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libglfw.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libmojoexec.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/liblinkerhook.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libfopenhook.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libc++_shared.so"
+          unzip -Z1 "$APK" | grep -Fx "assets/runtime/axis-runtime-bridge.jar"
+          unzip -Z1 "$APK" | grep -Fx "assets/axis-premium.css"
+          unzip -p "$APK" "lib/arm64-v8a/libaxisengine.so" > /tmp/libaxisengine.so
+          unzip -p "$APK" "lib/arm64-v8a/libopenal.so" > /tmp/libopenal.so
+          unzip -p "$APK" "lib/arm64-v8a/libmobileglues.so" > /tmp/libmobileglues.so
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d /tmp/libaxisengine.so | grep -F 'libopenal.so'
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only /tmp/libaxisengine.so | grep -F 'Java_com_imzyyaxis_runtime_AxisRuntimeBridge_nativeOpenAudio'
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only /tmp/libaxisengine.so | grep -F 'Java_com_imzyyaxis_runtime_AxisRuntimeBridge_nativeAudioStatus'
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only /tmp/libaxisengine.so | grep -F 'Java_com_imzyyaxis_launcher_AxisNativeEngine_nativeProbeVulkan'
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only /tmp/libaxisengine.so | grep -F 'axisengine_input_ipc_is_listening'
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only /tmp/libaxisengine.so | grep -F 'axisengine_input_ipc_is_connected'
+          unzip -p "$APK" "assets/runtime/axis-runtime-bridge.jar" > /tmp/axis-runtime-bridge.jar
+          jar tf /tmp/axis-runtime-bridge.jar | grep -Fx "com/imzyyaxis/runtime/AxisLwjglEventConsumer.class"
+          jar tf /tmp/axis-runtime-bridge.jar | grep -Fx "com/imzyyaxis/runtime/AxisTouchController.class"
+          jar tf /tmp/axis-runtime-bridge.jar | grep -Fx "com/imzyyaxis/runtime/AxisRuntimeBridge.class"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
+          echo "$BADGING" | grep -F "package: name='com.imzyyaxis.launcher'"
+          echo "$BADGING" | grep -F "versionCode='32'"
+          echo "$BADGING" | grep -F "versionName='1.30.0-runtime-lifecycle-debug'"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.POST_NOTIFICATIONS'
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml | grep -E '(com\.imzyyaxis\.launcher\.)?AxisGameRuntimeService'
+          for DEX in $(unzip -Z1 "$APK" | grep -E '^classes([0-9]+)?\.dex$'); do
+            unzip -p "$APK" "$DEX" | strings | grep -F 'LAUNCHER BY IMZYY' && break
+          done
 
-      - name: Upload debug APK
-        if: success()
-        uses: actions/upload-artifact@v4
+      - name: Verify standalone AXIS desktop backend JAR
+        run: |
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.30.0.jar"
+          test -s "$DESKTOP_JAR"
+          jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/AxisDesktopRuntime.class"
+          jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopPlatform.class"
+          jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopNativeExtractor.class"
+
+      - name: Audit every packaged ARM64 ELF and its Bionic dependency closure
+        run: |
+          python3 scripts/audit_android_native_stack.py \
+            --apk app/build/outputs/apk/debug/app-debug.apk \
+            --readelf "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            --output app/build/outputs/axis-release-evidence/native-stack-audit.json
+
+      - name: Generate APK and native SHA-256 provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          EVIDENCE="app/build/outputs/axis-release-evidence"
+          TMP_DIR="$(mktemp -d)"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.30.0.jar"
+          GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
+          MOBILEGLUES_REVISION=$(find app/.cxx -name axis-mobileglues-source-revision.txt -type f -print -quit)
+          MOJOEXEC_REVISION=$(find app/.cxx -name axis-mojoexec-source-revision.txt -type f -print -quit)
+          GLFW_REVISION=$(find app/.cxx -name axis-android-glfw-source-revision.txt -type f -print -quit)
+          test -n "$GL4ES_REVISION"
+          test -n "$MOBILEGLUES_REVISION"
+          test -n "$MOJOEXEC_REVISION"
+          test -n "$GLFW_REVISION"
+          test -s "$DESKTOP_JAR"
+          mkdir -p "$EVIDENCE"
+          printf '%s\n' \
+            'AXIS version: 1.30.0-runtime-lifecycle (versionCode 32)' \
+            'Native ABI audit: all packaged ARM64 ELF objects and DT_NEEDED dependencies checked by llvm-readelf' \
+            'ABI: arm64-v8a' \
+            'AGP: 9.5.0' \
+            'Gradle: 9.9.3' \
+            'NDK: 28.2.13676358' \
+            'CMake: 3.22.1' \
+            'JDK: 17' \
+            'OpenAL Soft: 1.24.3 @ dc7d7054a5b4f3bec1dc23a42fd616a0847af948' \
+            'GL4ES: v1.1.6 @ ptitSeb/gl4es (Android GLES2 legacy compatibility build)' \
+            'MobileGlues: 18b34b07966bf25d62135549f5fd272ad21b8680 (Android GLES3 compatibility source build)' \
+            'MojoExec: 9ec4b836e93900135bad823eaac16ebc81cf6b98 (Android EGL/Vulkan namespace and driver loader helpers)' \
+            'Android GLFW: 7a6c6ceb51f20cd0db84dec2914ac1a0237051f6 (GLFW 3.5 Android ANativeWindow/EGL/Vulkan/input backend)' \
+            > "$EVIDENCE/provenance.txt"
+          cat "$GL4ES_REVISION" >> "$EVIDENCE/provenance.txt"
+          cat "$MOBILEGLUES_REVISION" >> "$EVIDENCE/provenance.txt"
+          cat "$MOJOEXEC_REVISION" >> "$EVIDENCE/provenance.txt"
+          cat "$GLFW_REVISION" >> "$EVIDENCE/provenance.txt"
+          for ENTRY in \
+            'lib/arm64-v8a/libaxisengine.so' \
+            'lib/arm64-v8a/libopenal.so' \
+            'lib/arm64-v8a/libGL.so' \
+            'lib/arm64-v8a/libmobileglues.so' \
+            'lib/arm64-v8a/libglfw.so' \
+            'lib/arm64-v8a/libmojoexec.so' \
+            'lib/arm64-v8a/liblinkerhook.so' \
+            'lib/arm64-v8a/libfopenhook.so' \
+            'lib/arm64-v8a/libc++_shared.so' \
+            'assets/runtime/axis-runtime-bridge.jar'; do
+            unzip -p "$APK" "$ENTRY" > "$TMP_DIR/$(basename "$ENTRY")"
+          done
+          (cd "$TMP_DIR" && sha256sum ./*) > "$EVIDENCE/native-sha256.txt"
+          sha256sum "$DESKTOP_JAR" > "$EVIDENCE/axis-desktop-runtime-sha256.txt"
+          sha256sum "$APK" > "$EVIDENCE/apk-sha256.txt"
+          cat "$EVIDENCE/provenance.txt"
+          cat "$EVIDENCE/native-sha256.txt"
+          cat "$EVIDENCE/apk-sha256.txt"
+
+      - name: Upload debug APK and provenance artifact
+        uses: actions/upload-artifact@v7
         with:
-          name: galaxy-autopilot-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-debug-APK
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            axis-desktop/build/libs/axis-desktop-1.30.0.jar
+            app/build/outputs/axis-release-evidence/
           if-no-files-found: error
-
-      - name: Upload build log for diagnosis
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: galaxy-autopilot-build-log
-          path: build.log
-          if-no-files-found: ignore
+          retention-days: 14
