@@ -17,11 +17,14 @@ final class AxisTouchControlsView extends View {
     private final float density;
 
     AxisTouchControlsView(Context context) {
+        this(context, (type, code, x, y, value, pointerId) ->
+                AxisNativeEngine.dispatchGameInput(type, code, x, y, value, pointerId).optBoolean("ok", false));
+    }
+
+    AxisTouchControlsView(Context context, AxisTouchController.InputSink inputSink) {
         super(context);
         density = context.getResources().getDisplayMetrics().density;
-        controller = new AxisTouchController((type, code, x, y, value, pointerId) -> {
-            return AxisNativeEngine.dispatchGameInput(type, code, x, y, value, pointerId).optBoolean("ok", false);
-        });
+        controller = new AxisTouchController(inputSink);
         setClickable(true);
         setFocusable(true);
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);

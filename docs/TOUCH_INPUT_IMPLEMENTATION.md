@@ -1,6 +1,6 @@
-# Touch input implementation — current status v1.30.0
+# Touch input implementation — current status v1.32.0
 
-The Android overlay and AXIS IPC/event mapping remain a diagnostic implementation in v1.30.0. Process lifetime and notification handling are now managed by the AXIS foreground runtime service, but that does not attach input to Minecraft rendering. The native status now distinguishes the launcher queue from an accepted child-JVM IPC connection, but an accepted socket still does not prove that Minecraft GLFW consumes the events. They are not attached to the Minecraft-owned GLFW window. v1.29.0 deliberately reports `minecraftGameLifecycleIntegrated=false` and does not describe in-game touch as complete. See `docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md` for the remaining GLFW/Surface/EGL/render-thread requirements.
+v1.32.0 adds an Android `AxisGameSurfaceActivity` in the dedicated `:axis_game` process. It owns the visible `SurfaceView`, passes the same Android `Surface` into the pinned GLFW Android adapter, and dispatches touch, key, mouse, scroll and text events to that adapter while the embedded JLI JVM runs in the same process. AXIS still reports in-game controls as unverified until the exact LWJGL JNI bundle builds in CI, Minecraft creates its GLFW window, and a physical device confirms movement/camera/audio. The previous diagnostic Surface mode remains available separately.
 
 # AXIS multi-touch input implementation — v1.26.0
 

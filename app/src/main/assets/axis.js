@@ -967,8 +967,18 @@
     } else if (event === 'runtimeImport') {
       const result = payload || {};
       const message = result.message || 'Import runtime selesai.';
+      if ($('#runtime-progress-fill')) $('#runtime-progress-fill').style.width = result.ok ? '100%' : '0%';
+      if ($('#runtime-progress-percent')) $('#runtime-progress-percent').textContent = result.ok ? '100%' : '0%';
+      if ($('#runtime-progress-label')) $('#runtime-progress-label').textContent = message;
       toast(message);
       renderRuntimes();
+    } else if (event === 'runtimeDownloadProgress') {
+      const total = Number(payload && payload.total || 0);
+      const downloaded = Number(payload && payload.downloaded || 0);
+      const percent = total > 0 ? Math.max(0, Math.min(99, Math.round(downloaded * 100 / total))) : 0;
+      if ($('#runtime-progress-fill')) $('#runtime-progress-fill').style.width = percent + '%';
+      if ($('#runtime-progress-percent')) $('#runtime-progress-percent').textContent = total > 0 ? percent + '%' : '…';
+      if ($('#runtime-progress-label')) $('#runtime-progress-label').textContent = (payload && payload.message) || 'Mengunduh Java 21 Android ARM64...';
     } else if (event === 'nativeBundleImport') {
       const result = payload || {};
       toast(result.message || (result.ok ? 'Native bundle imported.' : 'Native bundle import failed.'));
@@ -1123,6 +1133,12 @@
       toast('Pilih instance tujuan, lalu mulai instalasi file resmi.');
     } else if (action === 'import-runtime') {
       call('requestRuntimeImport');
+    } else if (action === 'download-java21') {
+      if (!window.confirm('Unduh runtime Java 21 Android ARM64 sekitar 27 MB dari distribusi OpenJDK Amethyst? SHA-256 akan diverifikasi sebelum diekstrak.')) return;
+      if ($('#runtime-progress-fill')) $('#runtime-progress-fill').style.width = '0%';
+      if ($('#runtime-progress-percent')) $('#runtime-progress-percent').textContent = '0%';
+      if ($('#runtime-progress-label')) $('#runtime-progress-label').textContent = 'Menghubungkan ke distribusi OpenJDK...';
+      call('downloadRecommendedJava21');
     } else if (action === 'import-lwjgl-native-bundle') {
       call('requestLwjglNativeBundleImport');
     } else if (action === 'install-game-files') {

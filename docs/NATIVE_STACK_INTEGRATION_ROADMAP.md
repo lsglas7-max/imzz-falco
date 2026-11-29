@@ -1,8 +1,8 @@
-# AXIS Android native integration gates — v1.30.0
+# AXIS Android native integration gates — v1.32.0
 
 ## Current release verdict
 
-v1.30.0 extends the selective v1.29.0 native-component integration and child-process lifecycle, but is not a completed Minecraft game stack. AXIS now source-pins MojoExec and the MojoLauncher Android GLFW fork in its Android CMake build, with project-owned Java/JNI declarations. It imports only those low-level modules; AXIS retains its own interface, profiles and launcher services, and does not import the other launcher's application. v1.30.0 adds the `LAUNCHER BY IMZYY` foreground runtime notification, PID/session tracking, managed stop/reap behavior and an exec-failure handshake. It does not add the missing Minecraft-owned Surface/GLFW runtime handoff.
+v1.32.0 adds an embedded JLI game process, a dedicated Android Surface Activity, the pinned Android GLFW/MojoExec source builds, and an ARM64 Android/Bionic LWJGL 3.3.3 bundle build path. It is not yet a device-certified Minecraft game stack. AXIS source-pins MojoExec and the MojoLauncher Android GLFW fork, and adds a hash-pinned Android/Bionic Java 21 ARM64 JRE download plus secure ZIP/TAR.XZ runtime import. It also carries forward the `LAUNCHER BY IMZYY` foreground notification, PID/session tracking, managed stop/reap behavior and exec-failure handshake. Only low-level components and the separately distributed JRE package are used; AXIS retains its own interface, profiles and launcher services and does not import another launcher's app. The new JRE bootstrap does not add the missing Minecraft-owned Surface/GLFW runtime handoff or prove the game can render.
 
 The new source builds target `libmojoexec.so`, `liblinkerhook.so`, `libfopenhook.so` and `libglfw.so`. MojoExec provides Android linker namespace and EGL/Vulkan driver-loading helpers; the GLFW fork provides the Android GLFW C API backend, including `ANativeWindow`, Android input queue, EGL and Vulkan surface support. The Java declarations in AXIS match the native JNI contract. The upstream project itself identifies GLFW as zlib-licensed and MojoExec as MIT-licensed.
 
@@ -13,7 +13,7 @@ The AXIS UI remains unchanged. No Amethyst or FlameLauncher application or engin
 ## Current in-tree paths
 
 - Mojang metadata installation downloads the official client JAR, permitted Maven artifacts, asset index and asset objects, checking the published SHA-1 values.
-- Runtime import validates an ARM64 `bin/java` executable with the Android/Bionic interpreter `/system/bin/linker64` and a `libjvm.so` exporting `JNI_CreateJavaVM`. The runtime is supplied to AXIS as an archive; the import check does not itself prove that the JVM executes on a phone.
+- The recommended Java 21 ARM64 package is downloaded only after user action and SHA-256 verified before extraction. Runtime import validates an ARM64 `bin/java` executable with the Android/Bionic interpreter `/system/bin/linker64` and a `libjvm.so` exporting `JNI_CreateJavaVM`. The runtime is supplied to AXIS as an archive; the import check does not itself prove that the JVM executes on a phone.
 - MojoExec and Android GLFW are pinned and configured as source builds in `app/src/main/cpp/CMakeLists.txt`; see `native-stack/STACK_LOCK.json` for the immutable commit pins.
 - OpenAL Soft, GL4ES and MobileGlues retain pinned source-build definitions. The current OpenAL JNI methods are AXIS diagnostics, not the LWJGL OpenAL Java/JNI implementation.
 - The Android overlay maps multitouch joystick/action/camera gestures into AXIS native IPC. The child-JVM event consumer translates the queue into GLFW-shaped callback records, but the separate Minecraft process does not yet own the new Android GLFW Surface or poll its event queue. See `TOUCH_INPUT_IMPLEMENTATION.md`.

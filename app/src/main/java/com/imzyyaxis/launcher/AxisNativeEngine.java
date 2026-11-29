@@ -1,5 +1,7 @@
 package com.imzyyaxis.launcher;
 
+import android.view.Surface;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -111,6 +113,32 @@ final class AxisNativeEngine {
         return LOADED ? nativeReleaseAllGameInput() : 0;
     }
 
+    static int launchEmbeddedJvm(String jliPath, String runtimeRoot, String workDir,
+            String nativePath, String logPath, String inputSocket, String renderer, String[] arguments) {
+        if (!LOADED || jliPath == null || runtimeRoot == null || workDir == null
+                || nativePath == null || logPath == null || inputSocket == null || arguments == null) return -1000;
+        try {
+            return nativeLaunchEmbeddedJvm(jliPath, runtimeRoot, workDir, nativePath,
+                    logPath, inputSocket, renderer == null ? "auto" : renderer, arguments);
+        } catch (RuntimeException exception) {
+            return -5;
+        }
+    }
+
+    static boolean setGameSurface(Surface surface) {
+        return LOADED && surface != null && nativeSetGameSurface(surface);
+    }
+
+    static void clearGameSurface() {
+        if (LOADED) nativeClearGameSurface();
+    }
+
+    static JSONObject getGameSurfaceStatus() {
+        if (!LOADED) return error("native_bridge_unavailable", LOAD_ERROR);
+        try { return new JSONObject(nativeGetGameSurfaceStatus()); }
+        catch (Exception exception) { return error("native_surface_status_failed", exception.getMessage()); }
+    }
+
     static int spawnJvmProcess(String linker, String javaBinary, String runtimeHome,
             String workingDirectory, String nativeLibraryPath, String logPath,
             String inputSocketPath, String[] arguments) {
@@ -176,6 +204,12 @@ final class AxisNativeEngine {
     private static native String nativePollGameInput(int maxEvents);
     private static native boolean nativeIsGameInputConnected();
     private static native boolean nativeDispatchGameInput(String type, String code, int x, int y, float value, int pointerId);
+    private static native int nativeLaunchEmbeddedJvm(String jliPath, String runtimeRoot,
+            String workDir, String nativePath, String logPath, String inputSocket,
+            String renderer, String[] arguments);
+    private static native boolean nativeSetGameSurface(Surface surface);
+    private static native void nativeClearGameSurface();
+    private static native String nativeGetGameSurfaceStatus();
     private static native int nativeSpawnJvmProcess(String linker, String javaBinary, String runtimeHome,
             String workingDirectory, String nativeLibraryPath, String logPath, String inputSocketPath,
             String[] arguments);

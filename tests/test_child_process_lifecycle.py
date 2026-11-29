@@ -34,14 +34,14 @@ class ChildProcessLifecycleTests(unittest.TestCase):
         for marker in (
             'ACTION_START', 'ACTION_PROCESS_STARTED', 'ACTION_STOP', 'ACTION_FINISH',
             'KEY_PARENT_PID', 'KEY_STOP_REQUESTED', 'KEY_PROCESS_ID', 'ACTION_STOP.equals(action)',
-            'AxisJvmHost.signalProcessWithEscalation(processId)', 'stopForeground(true)',
+            'signalGameSurfaceProcess(this, processId)', 'Process.sendSignal(processId, 15)', 'stopForeground(true)',
         ):
             self.assertIn(marker, self.service)
 
     def test_backend_connects_child_lifecycle_to_notification_service(self):
         for marker in (
             'AxisGameRuntimeService.start(context)',
-            'AxisGameRuntimeService.processStarted(context, session.processId',
+            'AxisGameRuntimeService.processStarted(context, gamePid',
             'AxisGameRuntimeService.requestStop(context)',
             'AxisGameRuntimeService.finish(context)',
             'AxisGameRuntimeService.isActive(context)',
@@ -53,7 +53,8 @@ class ChildProcessLifecycleTests(unittest.TestCase):
         self.assertIn('if (gameLaunchActive || AxisGameRuntimeService.isActive(context))', shutdown)
         self.assertIn('io.shutdown();', shutdown)
         self.assertNotIn('jvmHost.stopActive(false)', shutdown)
-        self.assertIn('jvmHost.waitForExit(session)', self.backend)
+        self.assertIn('AxisEmbeddedGameHost.awaitExit(launched.status, launchedPid', self.backend)
+        self.assertIn('ANDROID_JLI_EMBEDDED_GAME_PROCESS', self.backend)
         jvm_host = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java").read_text(encoding="utf-8")
         self.assertIn('STOP_ESCALATOR.schedule(', jvm_host)
         self.assertIn('FORCE_STOP_DELAY_MS, TimeUnit.MILLISECONDS', jvm_host)
@@ -65,13 +66,28 @@ class ChildProcessLifecycleTests(unittest.TestCase):
         on_destroy = self.activity.split('protected void onDestroy()', 1)[1].split('public final class AxisJavascriptBridge', 1)[0]
         self.assertIn('backend.shutdown();', on_destroy)
         self.assertNotIn('AxisNativeEngine.detachGameHost();', on_destroy)
-        self.assertIn('AxisNativeEngine.detachGameHost();', self.backend)
+        game_surface = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java").read_text(encoding="utf-8")
+        self.assertIn('AxisNativeEngine.detachGameHost();', game_surface)
+        self.assertIn('android:process=":axis_game"', self.manifest)
 
     def test_activity_requests_notification_permission_only_for_game_launch(self):
         self.assertIn('requestGameNotificationPermission()', self.activity)
         self.assertIn('android.Manifest.permission.POST_NOTIFICATIONS', self.activity)
         self.assertIn('requestGameNotificationPermission();\n            return backend.launchMinecraft();', self.activity)
         self.assertIn('requestGameNotificationPermission();\n            return backend.launchMinecraftToServer(serverAddress);', self.activity)
+
+    def test_embedded_jli_process_owns_surface_and_native_glfw(self):
+        game_surface = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java").read_text(encoding="utf-8")
+        native_jli = (ROOT / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text(encoding="utf-8")
+        surface_bridge = (ROOT / "app/src/main/cpp/axis_surface_bridge.cpp").read_text(encoding="utf-8")
+        self.assertIn('GLFW.nativeSurfaceCreated(surface)', game_surface)
+        self.assertIn('MojoExec.prepareEgl(', game_surface)
+        self.assertIn('AxisNativeEngine.launchEmbeddedJvm(', game_surface)
+        self.assertIn('GLFW.sendKeyEvent(', game_surface)
+        self.assertIn('GLFW.sendMouseEvent(', game_surface)
+        self.assertIn('GLFW.sendScrollEvent(', game_surface)
+        self.assertIn('dlsym(gJliHandle, "JLI_Launch")', native_jli)
+        self.assertIn('ANativeWindow_fromSurface(env, surface)', surface_bridge)
 
     def test_native_exec_failure_is_reported_before_child_pid_is_returned(self):
         for marker in ('pipe(execPipe)', 'FD_CLOEXEC', 'childReportExecFailure', 'read(execPipe[0]', 'execve(', 'PR_SET_PDEATHSIG, SIGKILL'):

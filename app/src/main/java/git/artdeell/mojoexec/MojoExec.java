@@ -4,8 +4,8 @@ package git.artdeell.mojoexec;
  * Java/JNI contract for the pinned MojoExec Android helper.
  *
  * Loading is explicit so the launcher does not change EGL/Vulkan behavior merely
- * by starting. The game runtime must call these methods from the process that
- * owns its graphics stack; this release does not yet route them into the child JVM.
+ * by starting. The dedicated AXIS Game Surface process initializes the helper
+ * before invoking the embedded JLI host; renderer startup remains device-verified.
  */
 public final class MojoExec {
     private static volatile boolean loaded;

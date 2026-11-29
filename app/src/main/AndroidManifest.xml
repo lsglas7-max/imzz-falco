@@ -20,10 +20,11 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps a user-started local Minecraft Java child process and its runtime session active while the launcher Activity is not visible." />
+                android:value="Keeps a user-started AXIS embedded Minecraft JVM game process active while the launcher Activity is not visible." />
         </service>
         <activity
             android:name=".AxisGameSurfaceActivity"
+            android:process=":axis_game"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode"
             android:exported="false"
             android:screenOrientation="landscape" />

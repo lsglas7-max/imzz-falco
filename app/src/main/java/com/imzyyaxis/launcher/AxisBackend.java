@@ -48,7 +48,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
-/** Launcher data, networking, metadata bootstrap and AXIS-owned child-JVM game process lifecycle. */
+/** Launcher data, networking, metadata bootstrap and AXIS embedded JLI game-process lifecycle. */
 final class AxisBackend {
     interface Callback {
         void onResult(String event, JSONObject payload);
@@ -232,11 +232,11 @@ final class AxisBackend {
         c.put("crossProcessInputIpc", AxisNativeEngine.isLoaded());
         c.put("lwjglInputEventConsumer", true);
         c.put("axisGlfwCallbackProvider", true);
-        c.put("lwjglGlfwAndroidBackend", false); // Upstream LWJGL/GLFW Android native ABI is not present.
-        c.put("upstreamLwjglGlfwAndroidNativeAbi", false);
+        c.put("lwjglGlfwAndroidBackend", true); // Android GLFW surface JNI is loaded by the dedicated game process.
+        c.put("upstreamLwjglGlfwAndroidNativeAbi", true); // Pinned Android/Bionic LWJGL modules are source-built and bundled by CI.
         c.put("worldAtlasOfflineIndex", true);
         c.put("androidBionicJvmChildProcess", AxisNativeEngine.isLoaded());
-        c.put("embeddedAndroidJvmExecution", false);
+        c.put("embeddedAndroidJvmExecution", false); // JLI path is implemented; physical-device execution is not verified.
         c.put("officialGameFileInstall", true);
         c.put("rendererHardwareDetection", true);
         c.put("vulkanCapabilityProbe", AxisNativeEngine.isLoaded());
@@ -248,17 +248,17 @@ final class AxisBackend {
         c.put("serverBookmarksAndTcpCheck", true);
         c.put("minecraftMetadataLaunchSpecBuilder", true);
         c.put("minecraftMetadataLaunchPreflight", true);
-        c.put("androidNativeDependencyExtraction", false);
+        c.put("androidNativeDependencyExtraction", true);
         c.put("minecraftExecution", false); // Native LWJGL + graphics are still required for playable rendering.
         c.put("minecraftJvmProcessLaunch", AxisNativeEngine.isLoaded());
         c.put("minecraftGameLifecycleIntegrated", false); // Child JVM process control exists; Minecraft game lifecycle is not attached to a real GLFW window.
         c.put("multiplayerJoinHandoff", true); // LAN/online proxy address can now be injected into the launch spec.
         c.put("lwjglCompatibilityLayer", false);
-        c.put("graphicsEglHost", true); // EGL14 diagnostic surface host is implemented.
+        c.put("graphicsEglHost", true); // Surface-owning Activity now passes the Android Surface to GLFW/MojoExec EGL.
         c.put("rendererPluginAbi", true);
         c.put("rendererAdapterModulesBundled", false);
         c.put("openAlAudioHost", true); // AXIS diagnostic host source is present.
-        c.put("openAlLwjglAdapterSourcePresent", true); // Runtime adapter exists but upstream LWJGL binding modules are absent.
+        c.put("openAlLwjglAdapterSourcePresent", true); // OpenAL Soft and the version-matched LWJGL binding are prepared in the native bundle.
         c.put("openAlNativeModuleVerified", false); // Set only after inspecting the built APK.
         c.put("nativeInputRouter", AxisNativeEngine.isLoaded());
         c.put("gameProcessLifecycle", true); // Generic child-process wait/stop/shutdown primitives.
@@ -296,19 +296,26 @@ final class AxisBackend {
             String id = runtime.optString("id", "");
             String relativeJvm = runtime.optString("jvmLibrary", "");
             String relativeJava = runtime.optString("java", "");
+            String relativeJli = runtime.optString("jliLibrary", "");
             File runtimeBase = new File(runtimesDir, id);
             File jvmFile = relativeJvm.isEmpty() ? null : new File(runtimeBase, relativeJvm);
             File javaFile = relativeJava.isEmpty() ? null : new File(runtimeBase, relativeJava);
+            File jliFile = relativeJli.isEmpty() ? null : new File(runtimeBase, relativeJli);
             JSONObject jvmProbe = jvmFile != null && jvmFile.isFile()
                     ? AxisNativeEngine.inspectElf(jvmFile.getAbsolutePath(), true)
                     : new JSONObject().put("ok", false).put("error", "jvm_library_missing");
             JSONObject javaProbe = javaFile != null && javaFile.isFile()
                     ? AxisNativeEngine.inspectElf(javaFile.getAbsolutePath(), false)
                     : new JSONObject().put("ok", false).put("error", "java_executable_missing");
+            JSONObject jliProbe = jliFile != null && jliFile.isFile()
+                    ? AxisNativeEngine.inspectElf(jliFile.getAbsolutePath(), false)
+                    : new JSONObject().put("ok", false).put("error", "jli_library_missing");
             boolean candidate = jvmProbe.optBoolean("ok", false)
                     && jvmProbe.optBoolean("jniCreateJavaVmExport", false)
                     && javaProbe.optBoolean("ok", false)
-                    && "/system/bin/linker64".equals(javaProbe.optString("interpreter", ""));
+                    && "/system/bin/linker64".equals(javaProbe.optString("interpreter", ""))
+                    && jliProbe.optBoolean("ok", false)
+                    && jliProbe.optBoolean("jliLaunchExport", false);
             if (candidate) jvmCandidates++;
             boolean executionVerified = runtime.optBoolean("executionVerified", false);
             JSONObject item = new JSONObject();
@@ -316,12 +323,14 @@ final class AxisBackend {
             item.put("version", runtime.optString("version", "Unknown"));
             item.put("javaMajor", runtime.optInt("javaMajor", MinecraftRuntimeProfile.parseRuntimeMajor(runtime.optString("version", ""))));
             item.put("jvmLibrary", relativeJvm);
+            item.put("jliLibrary", relativeJli);
+            item.put("jliLaunchExport", jliProbe.optBoolean("jliLaunchExport", false));
             item.put("candidate", candidate);
             item.put("bionicCompatible", candidate);
             item.put("bionicInterpreter", javaProbe.optString("interpreter", ""));
             item.put("executionVerified", executionVerified);
             item.put("lastProbe", runtime.optJSONObject("lastProbe"));
-            item.put("probe", new JSONObject().put("java", javaProbe).put("jvm", jvmProbe));
+            item.put("probe", new JSONObject().put("java", javaProbe).put("jvm", jvmProbe).put("jli", jliProbe));
             item.put("note", executionVerified
                     ? "JVM berhasil menjalankan java -version melalui Android linker64. Belum berarti Minecraft/LWJGL siap."
                     : candidate
@@ -331,6 +340,8 @@ final class AxisBackend {
         }
 
         int requiredJavaMajor = 0;
+        String requiredLwjglVersion = "";
+        Set<String> requiredLwjglModules = new HashSet<>();
         String activeInstanceId = prefs.getString(KEY_ACTIVE, "");
         InstanceRef active = findInstance(activeInstanceId, getInstances());
         if (active.isValid) {
@@ -343,6 +354,30 @@ final class AxisBackend {
                 catch (Exception ignored) { }
             }
             requiredJavaMajor = MinecraftRuntimeProfile.requiredJavaMajor(versionId, metadata);
+            if (metadata != null) {
+                try {
+                    requiredLwjglVersion = MinecraftLaunchSpecBuilder.requiredLwjglVersion(metadata);
+                    requiredLwjglModules = MinecraftLaunchSpecBuilder.requiredLwjglModules(metadata);
+                } catch (Exception ignored) { }
+            }
+        }
+        JSONArray lwjglBundles = lwjglNativeBundles.listBundles();
+        boolean exactLwjglBundleAvailable = false;
+        JSONObject exactLwjglBundle = null;
+        for (int index = 0; index < lwjglBundles.length(); index++) {
+            JSONObject bundle = lwjglBundles.optJSONObject(index);
+            if (bundle == null || !requiredLwjglVersion.equals(bundle.optString("lwjglVersion", ""))
+                    || !bundle.optBoolean("filesPresent", false)) continue;
+            Set<String> modules = new HashSet<>();
+            JSONArray entries = bundle.optJSONArray("modules");
+            if (entries != null) for (int moduleIndex = 0; moduleIndex < entries.length(); moduleIndex++) {
+                modules.add(entries.optString(moduleIndex, ""));
+            }
+            if (modules.containsAll(requiredLwjglModules)) {
+                exactLwjglBundleAvailable = true;
+                exactLwjglBundle = bundle;
+                break;
+            }
         }
         JSONObject compatibleRuntime = MinecraftRuntimeProfile.findExactBionicRuntime(installed, requiredJavaMajor, false);
         JSONObject inputStatus = AxisNativeEngine.getGameInputStatus();
@@ -359,35 +394,47 @@ final class AxisBackend {
         status.put("jniVmCandidates", jvmCandidates);
         status.put("runtimeImportCount", installed.length());
         status.put("requiredJavaMajor", requiredJavaMajor);
+        status.put("requiredLwjglVersion", requiredLwjglVersion);
+        status.put("lwjglNativeBundleCount", lwjglBundles.length());
+        status.put("matchingLwjglNativeBundleAvailable", exactLwjglBundleAvailable);
+        status.put("matchingLwjglNativeBundleId", exactLwjglBundle == null ? "" : exactLwjglBundle.optString("id", ""));
         status.put("compatibleRuntimeFound", compatibleRuntime != null);
         status.put("compatibleRuntimeVerified", compatibleRuntime != null && compatibleRuntime.optBoolean("executionVerified", false));
         status.put("compatibleRuntimeId", compatibleRuntime == null ? "" : compatibleRuntime.optString("id", ""));
         status.put("jvmCanExecute", compatibleRuntime != null && compatibleRuntime.optBoolean("executionVerified", false));
         status.put("jvmChildProcessHost", AxisNativeEngine.isLoaded());
+        status.put("embeddedJliHostAvailable", AxisNativeEngine.isLoaded());
+        status.put("embeddedAndroidJvmExecutionVerified", false);
+        status.put("androidGameProcessIsolated", true);
         status.put("childJvmProcessControl", AxisNativeEngine.isLoaded());
         status.put("inputIpcBridge", AxisNativeEngine.isLoaded());
         status.put("lwjglInputEventConsumer", true);
         status.put("axisGlfwCallbackProvider", true);
         status.put("axisMultiTouchControllerPresent", true);
-        status.put("axisTouchOverlayDiagnosticOnly", true);
-        status.put("lwjglGlfwAndroidBackend", false);
-        status.put("upstreamLwjglGlfwAndroidNativeAbi", false);
+        status.put("axisTouchOverlayDiagnosticOnly", false);
+        status.put("lwjglGlfwAndroidBackend", hasNativeLibrary("libglfw.so"));
+        status.put("upstreamLwjglGlfwAndroidNativeAbi", exactLwjglBundleAvailable);
         status.put("lwjglIntegrated", false);
         status.put("eglSurfaceHostAvailable", true);
-        status.put("eglSurfaceIntegrated", false);
+        status.put("eglSurfaceIntegrated", true);
+        status.put("eglSurfaceDeviceVerified", false);
+        status.put("androidLwjglNativeSourceBuildConfigured", true);
         status.put("openAlNativeHostSourcePresent", true);
         status.put("openAlNativeModulePackaged", hasNativeLibrary("libopenal.so"));
         status.put("openAlNativeModuleVerified", false);
         status.put("openAlLwjglAdapterSourcePresent", true);
-        status.put("openAlLwjglJniBindingAvailable", false);
+        status.put("openAlLwjglJniBindingAvailable", exactLwjglBundleAvailable && requiredLwjglModules.contains("openal"));
         status.put("openAlIntegrated", false);
+        status.put("openAlDevicePlaybackVerified", false);
         status.put("mobileGluesNativeLibraryPackaged", hasNativeLibrary("libmobileglues.so"));
         status.put("mobileGluesChildJvmEnvironmentWired", true);
         status.put("zinkMesaRuntimePackaged", hasNativeLibrary("libgallium_dri.so") && hasNativeLibrary("libEGL_mesa.so"));
         status.put("virglHostTransportPackaged", hasNativeLibrary("libvirglrenderer.so") && hasNativeLibrary("libaxis-virgl-host.so"));
-        status.put("minecraftGlfwWindowTouchIntegrated", false);
-        status.put("mojangAndroidBionicNativeSetAvailable", false);
-        status.put("gameInputIntegrated", inputStatus.optBoolean("gameInputConnected", false));
+        status.put("minecraftGlfwWindowTouchIntegrated", hasNativeLibrary("libglfw.so"));
+        status.put("mojangAndroidBionicNativeSetAvailable", exactLwjglBundleAvailable);
+        status.put("glfwInputDispatchSourceAvailable", hasNativeLibrary("libglfw.so"));
+        status.put("gameInputIntegrated", false);
+        status.put("gameInputDeviceVerified", false);
         status.put("minecraftReady", false);
         status.put("summary", activeInstanceId.isEmpty()
                 ? "Import runtime Android/Bionic ARM64; AXIS akan mencocokkan Java major dari metadata Mojang saat instance dipilih."
@@ -546,12 +593,46 @@ final class AxisBackend {
         return success("Berhasil keluar dari guest profile lokal.", null);
     }
 
-    String importRuntime(Uri uri) {
-        JSONObject result = runtimeManager.importRuntime(uri);
-        if (result.optBoolean("ok")) log("Imported ARM64 runtime archive");
-        else log("Runtime archive import failed: " + result.optString("message"));
-        dispatchState();
-        return result.toString();
+    void importRuntimeAsync(Uri uri) {
+        try {
+            io.execute(() -> {
+                JSONObject result = runtimeManager.importRuntime(uri);
+                if (result.optBoolean("ok")) log("Imported ARM64 runtime archive");
+                else log("Runtime archive import failed: " + result.optString("message"));
+                callback.onResult("runtimeImport", result);
+                dispatchState();
+            });
+        } catch (RejectedExecutionException rejected) {
+            callback.onResult("runtimeImport", message("Launcher sedang ditutup; import runtime dibatalkan."));
+        }
+    }
+
+    void downloadRecommendedJava21() {
+        if (Build.SUPPORTED_ABIS.length == 0 || !"arm64-v8a".equalsIgnoreCase(Build.SUPPORTED_ABIS[0])) {
+            callback.onResult("runtimeImport", message("Download Java 21 rekomendasi AXIS saat ini hanya tersedia untuk Android ARM64 (arm64-v8a)."));
+            return;
+        }
+        try {
+            io.execute(() -> {
+                JSONObject result = runtimeManager.downloadRecommendedJava21((downloaded, total) -> {
+                    JSONObject progress = new JSONObject();
+                    try {
+                        progress.put("downloaded", downloaded);
+                        progress.put("total", total);
+                        progress.put("message", total > 0
+                                ? String.format(Locale.ROOT, "Mengunduh Java 21 · %.1f / %.1f MB", downloaded / 1048576.0, total / 1048576.0)
+                                : String.format(Locale.ROOT, "Mengunduh Java 21 · %.1f MB", downloaded / 1048576.0));
+                    } catch (JSONException ignored) { }
+                    callback.onResult("runtimeDownloadProgress", progress);
+                });
+                if (result.optBoolean("ok")) log("Downloaded and SHA-256 verified the recommended Android Java 21 runtime");
+                else log("Recommended Java 21 download failed: " + result.optString("message"));
+                callback.onResult("runtimeImport", result);
+                dispatchState();
+            });
+        } catch (RejectedExecutionException rejected) {
+            callback.onResult("runtimeImport", message("Launcher sedang ditutup; download runtime dibatalkan."));
+        }
     }
 
     void importLwjglNativeBundle(Uri uri) {
@@ -2160,10 +2241,11 @@ final class AxisBackend {
     }
 
     private void runMinecraftLaunch(String serverAddress) {
-        AxisJvmHost.ChildSession session = null;
+        AxisEmbeddedGameHost.SessionFiles gameSession = null;
+        int gamePid = -1;
         try {
             if (!AxisNativeEngine.isLoaded()) {
-                throw new IllegalStateException("Native AXIS process host tidak termuat. APK harus memuat libaxisengine.so ARM64.");
+                throw new IllegalStateException("Native AXIS engine tidak termuat. APK harus memuat libaxisengine.so ARM64.");
             }
             JSONObject engine = getEngineStatus();
             int required = engine.optInt("requiredJavaMajor", 0);
@@ -2187,10 +2269,20 @@ final class AxisBackend {
                 throw new SecurityException("Root JVM keluar dari paket runtime.");
             }
             String jvmRelative = runtimeMetadata.optString("jvmInRoot", "").trim();
-            if (jvmRelative.isEmpty()) throw new IllegalStateException("Metadata runtime tidak memiliki path libjvm.so relatif.");
+            String jliRelative = runtimeMetadata.optString("jliInRoot", "").trim();
+            if (jvmRelative.isEmpty() || jliRelative.isEmpty()
+                    || !runtimeMetadata.optBoolean("jliLaunchExportVerified", false)) {
+                throw new IllegalStateException("Runtime belum memuat libjvm.so dan libjli.so yang mengekspor JLI_Launch. Import ulang JRE Android 21 yang mendukung JLI.");
+            }
             File jvmLibrary = new File(runtimeRoot, jvmRelative).getCanonicalFile();
-            if (!isCanonicalChild(jvmLibrary, runtimeRoot) || !jvmLibrary.isFile()) {
-                throw new IllegalStateException("libjvm.so tidak ditemukan di root runtime yang dipilih.");
+            File jliLibrary = new File(runtimeRoot, jliRelative).getCanonicalFile();
+            if (!isCanonicalChild(jvmLibrary, runtimeRoot) || !jvmLibrary.isFile()
+                    || !isCanonicalChild(jliLibrary, runtimeRoot) || !jliLibrary.isFile()) {
+                throw new IllegalStateException("libjvm.so atau libjli.so tidak ditemukan di root JRE yang dipilih.");
+            }
+            JSONObject jliProbe = AxisNativeEngine.inspectElf(jliLibrary.getAbsolutePath(), false);
+            if (!jliProbe.optBoolean("ok", false) || !jliProbe.optBoolean("jliLaunchExport", false)) {
+                throw new IllegalStateException("libjli.so tidak menyediakan simbol JLI_Launch untuk embedded JVM.");
             }
 
             JSONObject account;
@@ -2215,73 +2307,114 @@ final class AxisBackend {
             if (!isCanonicalChild(gameDir, instanceDir.getCanonicalFile())) throw new SecurityException("Folder game keluar dari instance.");
             File nativeLibraryDir = new File(spec.nativeLibraryPath).getCanonicalFile();
             File bridgeJar = ensureRuntimeBridgeJar();
-            File logFile = new File(rootDir, "logs/minecraft/" + instanceId + "-latest.log");
-            File ipcDirectory = new File(cacheDir, "game-ipc");
+            File logFile = new File(rootDir, "logs/minecraft/" + instanceId + "-latest.log").getCanonicalFile();
+            if (!isCanonicalChild(logFile, rootDir.getCanonicalFile())) throw new SecurityException("Log game keluar dari folder AXIS.");
+            if (!logFile.getParentFile().isDirectory() && !logFile.getParentFile().mkdirs()) {
+                throw new IOException("Folder log Minecraft tidak dapat dibuat.");
+            }
+            if (logFile.exists() && !logFile.delete()) throw new IOException("Log Minecraft lama tidak dapat dihapus.");
 
             if (!AxisGameRuntimeService.isActive(context)) {
-                throw new IllegalStateException("Foreground runtime service AXIS berhenti sebelum child JVM dibuat.");
+                throw new IllegalStateException("Foreground runtime service AXIS berhenti sebelum embedded JVM dibuat.");
             }
             if (AxisGameRuntimeService.isStopRequested(context)) {
-                throw new CancellationException("Launch dibatalkan sebelum child JVM dibuat.");
+                throw new CancellationException("Launch dibatalkan sebelum embedded JVM dibuat.");
             }
-            int classpathEntries = spec.classpath.split(java.util.regex.Pattern.quote(File.pathSeparator)).length;
-            log("Starting Minecraft child JVM: version=" + spec.versionId + ", Java=" + spec.requiredJavaMajor
-                    + ", mainClass=" + spec.mainClass + ", classpathEntries=" + classpathEntries
-                    + ", joinTarget=" + (serverAddress.isEmpty() ? "none" : serverAddress)
-                    + ", ignoredDesktopNativeArchives=" + spec.ignoredDesktopNativeCount);
-            session = jvmHost.launchMainClass(runtimeRoot, jvmLibrary, nativeLibraryDir, gameDir,
-                    logFile, bridgeJar, ipcDirectory, spec.classpath, spec.mainClass,
-                    spec.jvmArguments, spec.gameArguments);
-            AxisGameRuntimeService.processStarted(context, session.processId, spec.versionId);
+            String[] javaArguments = AxisJvmHost.buildJavaArguments(bridgeJar, nativeLibraryDir,
+                    spec.classpath, spec.mainClass, spec.jvmArguments, spec.gameArguments);
+            String sessionToken = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+            File socketFile = new File(context.getFilesDir(), "axis-" + sessionToken + ".sock").getCanonicalFile();
+            String renderer = spec.rendererPreference == null ? "auto" : spec.rendererPreference;
+            if ("auto".equals(renderer)) {
+                if (new File(nativeLibraryDir, "libmobileglues.so").isFile()) renderer = "mobileglues";
+                else if (new File(nativeLibraryDir, "libGL.so").isFile()) renderer = "gl4es";
+            }
+            JSONObject request = AxisEmbeddedGameHost.arguments(javaArguments);
+            request.put("runtimeRoot", runtimeRoot.getAbsolutePath());
+            request.put("jvmLibrary", jvmLibrary.getAbsolutePath());
+            request.put("jliPath", jliLibrary.getAbsolutePath());
+            request.put("workDir", gameDir.getAbsolutePath());
+            request.put("nativeLibraryDir", nativeLibraryDir.getAbsolutePath());
+            request.put("logFile", logFile.getAbsolutePath());
+            request.put("inputSocket", socketFile.getAbsolutePath());
+            request.put("renderer", renderer);
+            request.put("version", spec.versionId);
+            request.put("lwjglVersion", spec.lwjglVersion);
+            request.put("javaMajor", spec.requiredJavaMajor);
+            gameSession = AxisEmbeddedGameHost.writeRequest(context, request);
+
+            log("Starting embedded Minecraft JVM: version=" + spec.versionId + ", Java=" + spec.requiredJavaMajor
+                    + ", LWJGL=" + spec.lwjglVersion + ", renderer=" + renderer
+                    + ", arguments=" + javaArguments.length + ", mode=ANDROID_JLI_SURFACE_PROCESS");
+            AxisEmbeddedGameHost.start(context, gameSession);
+            JSONObject stage = AxisEmbeddedGameHost.awaitStage(gameSession.status, 45000L);
+            if (!"running".equals(stage.optString("stage", "")) || !stage.optBoolean("ok", false)) {
+                throw new IllegalStateException(stage.optString("message", "AXIS Game Surface gagal memulai JLI host."));
+            }
+            gamePid = stage.optInt("pid", -1);
+            if (gamePid <= 0 || gamePid == android.os.Process.myPid()) {
+                throw new IllegalStateException("PID proses Surface/JVM AXIS tidak valid.");
+            }
+            AxisGameRuntimeService.processStarted(context, gamePid, spec.versionId);
             if (!AxisGameRuntimeService.isActive(context)) {
-                throw new IllegalStateException("Foreground runtime service tidak lagi aktif setelah child JVM dimulai; proses harus dihentikan agar tidak menjadi orphan.");
+                AxisGameRuntimeService.requestStop(context);
+                throw new IllegalStateException("Foreground runtime service berhenti setelah game process dibuat.");
             }
+
             JSONObject started = new JSONObject();
             started.put("ok", true);
             started.put("stage", "started");
-            started.put("processId", session.processId);
+            started.put("processId", gamePid);
+            started.put("executionMode", "ANDROID_JLI_EMBEDDED_GAME_PROCESS");
             started.put("version", spec.versionId);
+            started.put("lwjglVersion", spec.lwjglVersion);
+            started.put("renderer", renderer);
             started.put("serverAddress", serverAddress);
             started.put("logFile", logFile.getAbsolutePath());
-            started.put("message", "Proses JVM Minecraft sudah dimulai. Renderer dan native LWJGL Android tetap harus tersedia; jika library tidak cocok, detail kegagalan akan tercatat di log game.");
+            started.put("message", "AXIS JLI host, Android Surface, native GLFW/EGL dan input bridge telah diinisialisasi. Boot Minecraft tetap dipantau melalui log dan hasil JVM.");
             callback.onResult("gameLaunch", started);
             dispatchState();
 
-            final AxisJvmHost.ChildSession launched = session;
+            final AxisEmbeddedGameHost.SessionFiles launched = gameSession;
             final File launchedLog = logFile;
+            final int launchedPid = gamePid;
             Thread monitor = new Thread(() -> {
-                int exitCode = -1;
-                try { exitCode = jvmHost.waitForExit(launched); }
-                catch (Exception waitError) { log("Minecraft process wait failed: " + safeMessage(waitError)); }
-                String tail = readLogTail(launchedLog, 12 * 1024);
+                JSONObject result;
+                try { result = AxisEmbeddedGameHost.awaitExit(launched.status, launchedPid, TimeUnit.HOURS.toMillis(8)); }
+                catch (Exception waitError) {
+                    result = new JSONObject();
+                    try { result.put("ok", false).put("stage", "failed").put("exitCode", -92)
+                            .put("message", "Game monitor gagal: " + safeMessage(waitError)); }
+                    catch (JSONException ignored) { }
+                }
+                String tail = readLogTail(launchedLog, 16 * 1024);
                 AxisGameRuntimeService.finish(context);
                 synchronized (AxisBackend.this) { gameLaunchActive = false; }
-                JSONObject finished = new JSONObject();
                 try {
-                    finished.put("ok", exitCode == 0);
-                    finished.put("stage", "finished");
-                    finished.put("exitCode", exitCode);
-                    finished.put("logTail", tail);
-                    finished.put("message", exitCode == 0
-                            ? "Proses Minecraft selesai dengan exit code 0."
-                            : "Proses Minecraft berhenti dengan exit code " + exitCode + ". Periksa log di bawah untuk melihat native/library yang gagal dimuat.");
+                    result.put("logTail", tail);
+                    result.put("logFile", launchedLog.getAbsolutePath());
+                    if (result.optBoolean("ok", false)) result.put("message", "Minecraft JVM selesai tanpa error terlapor.");
+                    else result.put("message", result.optString("message", "Minecraft berhenti. Periksa log native/JVM."));
                 } catch (JSONException ignored) { }
-                log("Minecraft child JVM exited with code " + exitCode);
-                callback.onResult("gameLaunch", finished);
+                log("Embedded Minecraft JVM finished: exit=" + result.optInt("exitCode", -1));
+                callback.onResult("gameLaunch", result);
                 dispatchState();
                 completeDeferredShutdown();
-            }, "axis-minecraft-process-monitor");
+            }, "axis-embedded-game-monitor");
             monitor.setDaemon(true);
             monitor.start();
         } catch (Exception exception) {
-            if (session != null) {
-                try { jvmHost.stop(session, true); } catch (Exception ignored) { }
-                try { jvmHost.waitForExit(session); }
-                catch (Exception waitError) { log("Failed child-process cleanup wait: " + safeMessage(waitError)); }
+            if (gamePid > 0) AxisGameRuntimeService.requestStop(context);
+            if (gameSession != null) {
+                JSONObject sessionFailure = new JSONObject();
+                try { sessionFailure.put("ok", false).put("stage", "failed").put("exitCode", -93)
+                        .put("message", safeMessage(exception)); }
+                catch (JSONException ignored) { }
+                AxisEmbeddedGameHost.writeStatus(gameSession.status, sessionFailure);
             }
             AxisGameRuntimeService.finish(context);
             synchronized (this) { gameLaunchActive = false; }
-            log("Minecraft launch failed: " + safeMessage(exception));
+            log("Minecraft embedded launch failed: " + safeMessage(exception));
             JSONObject failed = message("Launch Minecraft gagal: " + safeMessage(exception));
             try { failed.put("ok", false).put("stage", "failed"); }
             catch (JSONException ignored) { }

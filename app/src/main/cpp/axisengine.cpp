@@ -68,6 +68,7 @@ std::string inspectElf(const char* path, bool requireJvmSymbol) {
     }
 
     bool exportsCreateVm = false;
+    bool exportsJliLaunch = false;
     bool sectionTableValid = header.e_shentsize == sizeof(Elf64_Shdr)
             && header.e_shnum > 0 && header.e_shnum <= 8192;
     if (sectionTableValid) {
@@ -91,12 +92,11 @@ std::string inspectElf(const char* path, bool requireJvmSymbol) {
                     const char* name = stringTable.data() + symbol.st_name;
                     const size_t remaining = stringTable.size() - symbol.st_name;
                     if (std::memchr(name, '\0', remaining) == nullptr) continue;
-                    if (std::strcmp(name, "JNI_CreateJavaVM") == 0) {
-                        exportsCreateVm = true;
-                        break;
-                    }
+                    if (std::strcmp(name, "JNI_CreateJavaVM") == 0) exportsCreateVm = true;
+                    if (std::strcmp(name, "JLI_Launch") == 0) exportsJliLaunch = true;
+                    if (exportsCreateVm && exportsJliLaunch) break;
                 }
-                if (exportsCreateVm) break;
+                if (exportsCreateVm && exportsJliLaunch) break;
             }
         }
     }
@@ -105,7 +105,8 @@ std::string inspectElf(const char* path, bool requireJvmSymbol) {
     std::string json = "{\"ok\":true,\"elf64\":true,\"architecture\":\"aarch64\",\"fileSize\":"
             + std::to_string(fileSize) + ",\"interpreter\":\"" + escapeJson(interpreter.c_str())
             + "\",\"jniCreateJavaVmExport\":"
-            + (exportsCreateVm ? "true" : "false") + ",\"symbolTableReadable\":"
+            + (exportsCreateVm ? "true" : "false") + ",\"jliLaunchExport\":"
+            + (exportsJliLaunch ? "true" : "false") + ",\"symbolTableReadable\":"
             + (sectionTableValid ? "true" : "false");
     if (requireJvmSymbol && !exportsCreateVm) json += ",\"warning\":\"JNI_CreateJavaVM export not found in readable dynamic symbol table\"";
     json += "}";

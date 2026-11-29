@@ -1,27 +1,29 @@
-# IMZYY AXIS LAUNCHER LITE — v1.30.0 Runtime Lifecycle
+# IMZYY AXIS LAUNCHER LITE — v1.32.0 Android Game Engine Integration
 
-AXIS keeps its own launcher interface and selected native engine components. This release adds an AXIS-branded Android foreground notification and hardens the lifetime of its separate Bionic child-JVM process.
+AXIS tetap menjadi launcher milik Imzyy. Rilis source ini menambahkan bootstrap runtime Java Android/Bionic, host JLI dalam proses game khusus, pengikatan Android Surface/ANativeWindow, persiapan EGL melalui MojoExec, input GLFW Android, dan jalur build native LWJGL 3.3.3 ARM64.
 
-## What's new in v1.30.0
+## What's new in v1.32.0
 
-- Adds the persistent Android foreground notification **LAUNCHER BY IMZYY** while a user-started Minecraft runtime is preparing or running.
-- Adds a notification action to stop the game, sends a graceful stop signal first, and escalates to a forced stop after five seconds if the child does not exit.
-- Prevents `MainActivity.onDestroy()` from detaching the native input host while a child JVM is intentionally kept alive by the foreground service.
-- Defers backend resource shutdown until the child process monitor confirms exit and the service reports the runtime finished.
-- Adds a close-on-exec pipe handshake to the native process launcher. A child `chdir`, stdio-duplication, linker or `execve` failure is now returned synchronously instead of being reported as a successful PID.
-- Requests Android 13+ notification permission when the user starts Minecraft; game launch remains possible if notification permission is denied, subject to Android's foreground-service behavior.
-- Bumps Android app version to `1.30.0-runtime-lifecycle` / versionCode 32 and aligns CI, desktop/runtime module metadata and provenance checks.
+- Android Activity `:axis_game` owns the game `SurfaceView`, native `ANativeWindow` reference, GLFW Android adapter, EGL bootstrap and embedded JLI invocation in one process.
+- Runtime validation now requires ARM64 `libjvm.so`, `libjli.so`, and the exported `JLI_Launch` symbol before launch.
+- Minecraft arguments are passed to `JLI_Launch`; the former separate `linker64` child JVM launch path is no longer used by the game-launch flow.
+- Touch, keyboard, mouse buttons, cursor and scroll events are routed to the Android GLFW adapter from the game process.
+- AXIS builds Android/Bionic LWJGL 3.3.3 native modules from an immutable source commit in GitHub Actions, validates ELF64/AArch64 and packages per-file SHA-256 metadata. The app auto-imports this bundle only when Minecraft metadata declares the exact matching LWJGL version.
+- MobileGlues/GL4ES renderer selection and OpenAL Soft/OpenSL environment are prepared for the embedded JVM.
+- Native stack provenance, CI checks and source-level regression tests are updated to v1.32.0.
 
-## Existing selected native components
+## Important verification status
 
-AXIS still selectively uses MojoExec and the Android GLFW source component pinned in `native-stack/STACK_LOCK.json`. The other launcher's UI, account and instance manager are not imported. The Axis interface and branding remain unchanged.
+This release contains the source integration and CI build recipe; it is **not a device-certified playable Minecraft build**. The current environment cannot download the pinned Gradle distribution or provide Android SDK/NDK, so a local APK build could not be completed. The JRE import, Android/Bionic LWJGL cross-build, JLI invocation, LWJGL JNI loading, EGL/GLFW window creation, OpenAL playback and Minecraft 1.21 boot still require successful GitHub Actions APK output and physical-device testing. AXIS keeps gameplay/native execution capabilities fail-closed until those runtime checks pass.
 
-## Important runtime boundary
+## Build and test
 
-This release improves process lifetime and failure reporting; it does **not** complete the Minecraft rendering stack. The child Minecraft JVM still does not share the Activity's `Surface`/`ANativeWindow`, and version-matched LWJGL 2/3 Android JNI, LWJGL OpenAL integration, Mesa Zink, VirGL/QEMU transport and the complete Mojang Android/Bionic native set remain incomplete. A foreground notification is not evidence that Minecraft is playable.
+Run the offline source tests with:
 
-See `docs/RUNTIME_PROCESS_LIFECYCLE_V1_30.0.md`, `docs/LOCAL_VALIDATION_V1_30.0.md`, `docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md` and `native-stack/STACK_LOCK.json` for boundaries and test results.
+```bash
+python3 -m unittest tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py -v
+```
 
-## Build
+The GitHub Actions workflow checks out the pinned Android/Bionic LWJGL source, builds the ARM64 native bundle, runs source/JNI/native tests, then builds the Android APK with the pinned Android SDK, NDK, CMake and Gradle toolchain.
 
-Use `docs/TERMUX_GITHUB_COMMANDS.md` to push the source to the existing `lsglas7-max/imzz-falco` repository, then run **Build IMZYY AXIS Launcher Lite v1.30.0 APK** in GitHub Actions. The ZIP contains source, not a prebuilt APK. The editing environment does not have Android SDK/NDK or network access to download the pinned Gradle distribution, so no hosted Actions result or device test is claimed.
+Use `docs/TERMUX_GITHUB_COMMANDS.md` to push the source to the configured GitHub repository and run the **Build IMZYY AXIS Launcher Lite v1.32.0 APK** workflow. This archive contains source, not a prebuilt APK.

@@ -56,15 +56,23 @@ final class AndroidLwjglNativeBundleManager {
     }
 
     JSONObject importBundle(Uri source) {
+        try {
+            ContentResolver resolver = context.getContentResolver();
+            InputStream raw = resolver.openInputStream(source);
+            if (raw == null) throw new IllegalArgumentException("File bundle tidak dapat dibuka.");
+            return importBundleStream(raw);
+        } catch (Exception exception) {
+            return failure("Import native LWJGL gagal: " + safeMessage(exception));
+        }
+    }
+
+    private JSONObject importBundleStream(InputStream raw) {
         File staging = new File(bundleRoot, ".import-" + UUID.randomUUID().toString().replace("-", ""));
         Set<String> extracted = new HashSet<>();
         long expanded = 0L;
         long compressed = 0L;
         int entries = 0;
         try {
-            ContentResolver resolver = context.getContentResolver();
-            InputStream raw = resolver.openInputStream(source);
-            if (raw == null) throw new IllegalArgumentException("File bundle tidak dapat dibuka.");
             CountingInputStream counted = new CountingInputStream(raw, MAX_ARCHIVE_BYTES);
             if (!staging.mkdirs()) throw new IllegalStateException("Folder staging bundle tidak dapat dibuat.");
             try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(counted))) {
@@ -281,6 +289,7 @@ final class AndroidLwjglNativeBundleManager {
         if (requiredModules == null || !requiredModules.containsAll(requiredModules(lwjglMajor))) {
             throw new IllegalArgumentException("Daftar modul wajib LWJGL dari metadata Mojang tidak lengkap.");
         }
+        if (lwjglMajor == 3 && "3.3.3".equals(lwjglVersion)) ensureBundledLwjgl333();
         JSONObject bundle = findCompatibleBundle(lwjglMajor, lwjglVersion, requiredModules);
         if (bundle == null) {
             throw new IllegalStateException("Native bundle Android/Bionic ARM64 untuk LWJGL " + lwjglVersion
@@ -305,6 +314,19 @@ final class AndroidLwjglNativeBundleManager {
         File marker = new File(output, ".axis-native-bundle-id");
         writeText(marker, id + "\nlwjglMajor=" + lwjglMajor + "\nlwjglVersion=" + lwjglVersion + "\n");
         return output;
+    }
+
+    private void ensureBundledLwjgl333() throws Exception {
+        if (findCompatibleBundle(3, "3.3.3", requiredModules(3)) != null) return;
+        try (InputStream builtin = context.getAssets().open("runtime/axis-lwjgl-android-3.3.3-arm64.zip")) {
+            JSONObject result = importBundleStream(builtin);
+            if (!result.optBoolean("ok", false)) {
+                throw new IllegalStateException(result.optString("message", "Bundle LWJGL Android bawaan gagal divalidasi."));
+            }
+        } catch (java.io.FileNotFoundException notPackaged) {
+            // Local source builds may not have run the pinned CI LWJGL cross-build yet.
+            // The manual bundle importer remains available in that case.
+        }
     }
 
     private JSONObject findCompatibleBundle(int major, String version, Set<String> required) throws Exception {

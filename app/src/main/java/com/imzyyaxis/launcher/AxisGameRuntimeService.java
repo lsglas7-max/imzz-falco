@@ -10,10 +10,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.IBinder;
 import android.os.Process;
 
-/** Keeps an AXIS-owned Minecraft child JVM alive while the launcher Activity is not visible. */
+/** Keeps the dedicated AXIS Minecraft Surface/JLI process alive while the launcher Activity is not visible. */
 public final class AxisGameRuntimeService extends Service {
     private static final String CHANNEL_ID = "axis_game_runtime";
     private static final int NOTIFICATION_ID = 1301;
@@ -56,7 +58,7 @@ public final class AxisGameRuntimeService extends Service {
         state.edit().putInt(KEY_PROCESS_ID, processId).putString(KEY_VERSION, safeVersion(version)).commit();
         boolean delivered = send(app, ACTION_PROCESS_STARTED, processId, version);
         if (!delivered && state.getBoolean(KEY_STOP_REQUESTED, false)) {
-            AxisJvmHost.signalProcessWithEscalation(processId);
+            signalGameSurfaceProcess(app, processId);
         }
     }
 
@@ -68,7 +70,7 @@ public final class AxisGameRuntimeService extends Service {
         int processId = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_PROCESS_ID, -1);
         boolean delivered = send(app, ACTION_STOP, -1, "");
         if (!delivered && processId > 0) {
-            return AxisJvmHost.signalProcessWithEscalation(processId);
+            return signalGameSurfaceProcess(app, processId);
         }
         return delivered || processId <= 0;
     }
@@ -181,10 +183,32 @@ public final class AxisGameRuntimeService extends Service {
 
     private void signalStop(int processId) {
         AxisNativeEngine.releaseAllGameInput();
-        boolean delivered = AxisJvmHost.signalProcessWithEscalation(processId);
+        boolean delivered = signalGameSurfaceProcess(this, processId);
         updateNotification(delivered
                 ? "Permintaan berhenti dikirim ke Minecraft. Menunggu proses ditutup..."
-                : "Menunggu proses Minecraft menyelesaikan shutdown...");
+                : "Menghentikan proses game AXIS...");
+    }
+
+    private static boolean signalGameSurfaceProcess(Context context, int processId) {
+        if (processId <= 0 || processId == Process.myPid()) return false;
+        boolean delivered = false;
+        try {
+            Intent stop = new Intent(context, AxisGameSurfaceActivity.class)
+                    .setAction(AxisGameSurfaceActivity.ACTION_GAME_STOP)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            context.startActivity(stop);
+            delivered = true;
+        } catch (RuntimeException ignored) { }
+        final boolean requestDelivered = delivered;
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (new java.io.File("/proc/" + processId).exists()) {
+                try { Process.sendSignal(processId, 15); } catch (RuntimeException ignored) { }
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    if (new java.io.File("/proc/" + processId).exists()) Process.killProcess(processId);
+                }, 2500L);
+            }
+        }, requestDelivered ? 5000L : 0L);
+        return true;
     }
 
     private String notificationText() {

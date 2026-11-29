@@ -266,6 +266,8 @@ endif()
 
 add_library(axisengine SHARED
         axisengine.cpp
+        axis_embedded_jvm.cpp
+        axis_surface_bridge.cpp
         axis_process_host.cpp
         axis_input_ipc.cpp
         axis_openal_host.cpp

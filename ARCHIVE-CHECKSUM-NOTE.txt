@@ -1,0 +1,8 @@
+AXIS v1.32.0 source archive integrity
+
+SOURCE-FILES.sha256 is embedded in this archive and contains SHA-256 values for every project file.
+Run: sha256sum -c SOURCE-FILES.sha256
+Or run: ./scripts/verify_source_checksums.sh
+
+The final ZIP container hash is supplied in the detached .zip.sha256 file next to the ZIP.
+That detached hash must remain outside this archive: inserting the final ZIP hash into the ZIP would change the ZIP bytes and invalidate the hash.

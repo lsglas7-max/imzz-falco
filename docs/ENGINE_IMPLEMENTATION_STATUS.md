@@ -1,6 +1,16 @@
-# Engine implementation status — v1.30.0
+# Engine implementation status — v1.32.0 (historical v1.31.0 notes retained)
 
-## v1.30.0 process lifecycle and branded notification
+## v1.31.0 Android Java 21 runtime bootstrap
+
+- Added a built-in downloader for the ARM64 Android/Bionic Java 21 JRE distributed for Amethyst. The exact GitHub release asset URL and SHA-256 are pinned in `RuntimeArchiveManager`; the installer rejects a checksum mismatch before extraction.
+- Added manual ZIP and TAR.XZ runtime import. TAR extraction preserves executable bits and supports safe in-root relative symbolic links and existing-file hard links while rejecting absolute paths, traversal, special files, duplicate file paths, oversized entries and excessive archive/entry sizes.
+- Added runtime validation for ELF64 little-endian AArch64 `bin/java`, `/system/bin/linker64`, `libjvm.so` and `JNI_CreateJavaVM`, plus Java major-version validation for the recommended archive.
+- Added asynchronous download/import and progress updates to Java Core. The UI identifies the selected source, reports the checksum-verified package, and does not equate a successful import with a ready game.
+- Runtime metadata remains `executionVerified=false` and `launchReady=false`. Device-level `java -version`/Test JVM and a functioning Minecraft LWJGL/GLFW/Surface/EGL bridge are still required.
+- No Amethyst launcher UI, account manager, instance manager or application engine was imported; only its separately distributed Android OpenJDK runtime archive is used as an optional runtime source.
+- Bumped app version to `1.31.0-android-jre-bootstrap` / versionCode 33 and aligned workflow/module metadata.
+
+## v1.31.0 process lifecycle and branded notification (carried forward)
 
 - Added the AXIS foreground runtime service and notification: `LAUNCHER BY IMZYY`.
 - Added Android 13+ POST_NOTIFICATIONS request behavior and Android 14+ `specialUse` foreground-service declaration.
@@ -8,13 +18,12 @@
 - Prevented `MainActivity.onDestroy()` from detaching game input or ending the child session while the foreground service is active.
 - Deferred executor/input shutdown until the process monitor sees the child exit.
 - Added a CLOEXEC pipe handshake around `fork`/`execve` so pre-exec failures return their errno before a PID is accepted.
-- Bumped app version to `1.30.0-runtime-lifecycle` / versionCode 32 and updated module metadata and CI assertions.
 
 ## Remaining Minecraft engine limitations
 
-The v1.30.0 work strengthens process supervision; it does not finish the Minecraft Android engine. Version-matched LWJGL 2/3 Android JNI modules, an actual Minecraft-owned GLFW/Surface/EGL handoff, LWJGL OpenAL bindings, Mesa Zink, VirGL/QEMU transport, and a complete Mojang Android/Bionic native set remain outstanding. The current launcher still does not prove Minecraft can render a playable world or receive touch controls in-game.
+The v1.31.0 changes add a missing Java runtime distribution and carry forward process-lifecycle improvements; they do not finish the Minecraft Android engine. The separate child JVM still does not share the Activity's `Surface`/`ANativeWindow`. Version-matched LWJGL 2/3 Android Java/JNI modules, the actual GLFW/Surface/EGL handoff inside the Minecraft process, LWJGL OpenAL bindings, a complete Mojang Android/Bionic native dependency set, and tested in-game touch/input remain outstanding. Zink/Mesa and VirGL/QEMU are optional renderer directions, not prerequisites that this release pretends to have delivered. The launcher must continue to report Play as blocked until the relevant runtime and device gates pass.
 
-The prior v1.29.0 native-component selection history and audit remain in `docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md` and `docs/LOCAL_VALIDATION_V1_29.0.md`. The new process lifecycle details are in `docs/RUNTIME_PROCESS_LIFECYCLE_V1_30.0.md`.
+The prior v1.29.0 native-component selection history and audit remain in `docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md` and `docs/LOCAL_VALIDATION_V1_29.0.md`. The v1.30.0 process-lifecycle details are in `docs/RUNTIME_PROCESS_LIFECYCLE_V1_30.0.md`.
 
 ---
 
@@ -153,3 +162,14 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 - This adds a real bundle installation path; it does not include the LWJGL Android binaries themselves. The build tool packages only already-built native outputs. ELF and checksum validation do not prove JNI exports, runtime `dlopen`, window ownership, EGL interoperability, or Minecraft gameplay.
 - Zink remains dependent on a real Mesa Gallium/Zink Android build and a compatible Vulkan implementation. VirGL remains dependent on QEMU guest/host virtio-GPU transport; it is not enabled as a local phone renderer.
 - Version aligned to `1.26.0-platform-dependency-bundle` / versionCode 27.
+
+## v1.32.0 embedded Android game engine integration
+
+- Added a dedicated `AxisGameSurfaceActivity` Android process (`:axis_game`) which owns the game `SurfaceView`, obtains and tracks `ANativeWindow`, hosts the embedded JLI VM, and sends touch, key, mouse, scroll and text input to the pinned Android GLFW adapter in the same process.
+- Added `AxisEmbeddedGameHost` session request/status files with canonical-path checks, strict request-size and argument limits, atomic writes, startup/exit monitoring and explicit failure reporting.
+- Added `JLI_Launch` loading from the Android Java runtime `libjli.so`, with `libjvm.so` preloaded, fixed environment variables, renderer selection, OpenAL Soft OpenSL configuration, log redirection and single-VM-per-process enforcement. The former separate `linker64` JVM launch path is no longer used for this game-launch flow.
+- Added pinned MojoExec and Android GLFW CMake source integrations. The Android Activity passes its actual `Surface` to the GLFW adapter; `AxisNativeEngine` separately retains an `ANativeWindow` reference for lifecycle/size validation.
+- Added an immutable-source CI cross-build recipe for Android/Bionic LWJGL 3.3.3 ARM64 modules (`core`, `glfw`, `opengl`, `openal` and supported extras), per-file SHA-256 packaging, APK asset embedding, exact Mojang LWJGL-version matching and verified auto-import.
+- The build also carries MobileGlues/GL4ES selection, OpenAL Soft `libopenal.so`, OpenSL environment setup and direct GLFW touch/keyboard/mouse event forwarding.
+- Release metadata is `1.32.0-android-game-engine` / versionCode 34.
+- Offline validation results are recorded in `docs/LOCAL_VALIDATION_V1_32.0.md`. Android NDK build, hosted APK build and physical-device Minecraft gameplay remain unverified and must not be represented as complete.

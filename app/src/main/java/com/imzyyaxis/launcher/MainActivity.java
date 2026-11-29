@@ -125,8 +125,8 @@ public final class MainActivity extends Activity {
     private void requestRuntimePicker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/zip");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/x-xz", "application/x-compressed-tar", "application/octet-stream"});
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             startActivityForResult(intent, REQUEST_RUNTIME);
@@ -233,9 +233,7 @@ public final class MainActivity extends Activity {
                 dispatch("notice", parseJson(result));
                 dispatch("state", backend.getInitialData());
             } else if (requestCode == REQUEST_RUNTIME) {
-                String result = backend.importRuntime(data.getData());
-                dispatch("runtimeImport", parseJson(result));
-                dispatch("state", backend.getInitialData());
+                backend.importRuntimeAsync(data.getData());
             } else if (requestCode == REQUEST_LWJGL_BUNDLE) {
                 backend.importLwjglNativeBundle(data.getData());
             } else if (requestCode == REQUEST_CURSEFORGE) {
@@ -509,6 +507,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void requestRuntimeImport() {
             runOnUiThread(MainActivity.this::requestRuntimePicker);
+        }
+
+        @JavascriptInterface
+        public void downloadRecommendedJava21() {
+            backend.downloadRecommendedJava21();
         }
 
         @JavascriptInterface

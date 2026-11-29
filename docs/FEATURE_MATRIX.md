@@ -1,24 +1,25 @@
-# Feature matrix — v1.30.0
+# Feature matrix — v1.32.0
 
 | Area | Status | Evidence and boundary |
 |---|---|---|
 | Axis Launcher UI | retained | Existing Axis HTML/CSS/JS and Android app shell are retained; no other launcher's UI is copied. |
-| ARM64/Bionic child JVM | source implemented; device execution unverified | Current game host uses `/system/bin/linker64` and a separate child process; no in-process JVM migration is included in this release. |
-| MojoExec | source-pinned/build-configured | CMake pins upstream Android helper and creates `libmojoexec.so`, `liblinkerhook.so`, and `libfopenhook.so`; the matching JNI declaration class is in the app source. Hosted CI/APK/device validation remains pending. |
-| Android GLFW native platform | source-pinned/build-configured | CMake pins MojoLauncher GLFW fork with `GLFW_BUILD_ANDROID=ON`, X11/Wayland off, shared `libglfw.so`, with a matching Java callback declaration class in the app source. It is not yet consumed by Minecraft's child JVM. |
+| Android Java 21 ARM64 JRE bootstrap | source implemented; device download/execution unverified | Built-in download pins the Amethyst Android OpenJDK 21 ARM64 archive and SHA-256; ZIP/TAR.XZ imports are size/path/ELF checked. Import is not a successful Test JVM or game launch. |
+| ARM64/Bionic embedded JLI JVM | source implemented; device execution unverified | A dedicated Android `:axis_game` process loads `libjvm.so` and `libjli.so`, then calls `JLI_Launch` in the same process that owns the game Surface. A physical-device JVM boot is still required. |
+| MojoExec | pinned source and CMake build path; game bootstrap wired | `AxisGameSurfaceActivity` loads the native helper, supplies native library/display information, and prepares the selected EGL renderer path. Android NDK build and device EGL validation are pending. |
+| Android GLFW native platform | pinned source and CMake build path; Surface/input adapter wired | The dedicated game Activity passes its Android `Surface` to the GLFW Android adapter and forwards touch, keys, mouse, scroll and text while JLI runs in that same process. The LWJGL JNI window ABI and physical rendering still need verification. |
 | LWJGL 2 Android/Bionic | **not integrated** | Android-patched Java bindings and `liblwjgl` ARM64/Bionic modules are still missing. |
-| LWJGL 3 Android/Bionic | **not integrated** | Android-patched Java bindings and version-matched native modules are still missing. `libglfw.so` alone is not `liblwjgl_glfw.so`. |
-| Minecraft window / touch | **not game-integrated** | Axis overlay/IPC exists. Parent Activity Surface is not shared with the separately launched child JVM and there is no verified LWJGL window/event connection. |
+| LWJGL 3 Android/Bionic | pinned CI cross-build and auto-import path implemented; device load unverified | CI builds ARM64 modules from immutable AngelAuraMC LWJGL 3.3.3 source, packages per-file SHA-256, embeds the bundle into the APK and auto-imports only when Mojang metadata reports exact version 3.3.3. |
+| Minecraft window / touch | source integration wired; device gameplay unverified | A dedicated `:axis_game` Activity owns the Surface, native ANativeWindow and embedded JLI VM; touch/keyboard/mouse events go to the Android GLFW adapter. The actual Minecraft world window and camera controls must be tested on device. |
 | GL4ES | source build definition | Android GLES2 compatibility library; Minecraft consumption unverified. |
 | MobileGlues | source build definition | Android GLES3 compatibility library; Minecraft consumption unverified. |
 | Zink/Vulkan | **not integrated** | MojoExec supplies custom Vulkan-driver loading helpers; Mesa Gallium Zink and a compatible Vulkan runtime are not built. |
 | VirGL | **not integrated** | No QEMU guest/virtio-GPU transport exists. |
-| OpenAL Soft | source build definition and AXIS diagnostics | Not equivalent to LWJGL OpenAL JNI. |
-| LWJGL OpenAL | **not integrated** | Version-matched Android Java/JNI module remains missing. |
+| OpenAL Soft | source build definition and JLI audio environment wired | `libopenal.so` is built for Android/OpenSL and loaded beside the matching LWJGL OpenAL JNI module. Actual Minecraft playback/shutdown remains a device test. |
+| LWJGL OpenAL | included in pinned LWJGL 3.3.3 Android bundle build path; device audio unverified | CI expects `liblwjgl_openal.so` in the version-matched ARM64 bundle and the JLI host exports `ALSOFT_DRIVERS=opensl`. |
 | Mojang Android/Bionic natives | **incomplete** | Desktop native classifiers are not Android libraries; complete per-library Android/Bionic replacements remain absent. |
 | FPS/VSync/render scale | saved preference / helper only | Minecraft's actual render loop does not consume these values. |
 | Multiplayer | launch handoff only | No successful in-game Android Minecraft server join has been demonstrated. |
-| GitHub Actions | workflow configured; hosted result unknown | Workflow will fetch pinned upstream commits, build native modules, audit APK dependency closure and upload provenance. No hosted run was executed here. |
+| GitHub Actions | workflow configured; hosted result unknown | Workflow will fetch pinned upstream commits, build native modules, audit APK dependency closure and upload provenance. The hosted run is configured but has not been executed from this local workspace. |
 | Android ARM64 Minecraft gameplay | **not verified** | No device-side world render, audio, touch, server join or long-session test was performed. |
 
 Terminology: source-pinned is not the same as built; built is not packaged; packaged is not loaded; loaded is not game-integrated; and game-integrated is not device-tested.

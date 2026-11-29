@@ -139,8 +139,10 @@
         <div class="content-grid runtime-layout">
           <div class="panel runtime-panel"><div class="panel-heading"><div><span class="eyebrow">JAVA RUNTIME MANAGER</span><h3>Installed runtimes</h3></div><span class="count-pill" id="runtime-count">0 packages</span></div>
             <div id="engine-host-status" class="notice-panel"><span class="notice-symbol">N</span><div><b>Native engine inspector</b><p>Memeriksa modul ARM64 saat aplikasi dibuka.</p></div></div><div id="runtime-list" class="runtime-list"><div class="empty-state">Belum ada arsip JRE Android ARM64 yang diimpor.</div></div>
-            <button class="button button-primary full-button" data-action="import-runtime">Import Android JRE ZIP <b>＋</b></button>
-            <div class="notice-mini">Pilih arsip JRE yang memang dibangun untuk Android ARM64 / Bionic. Importer memeriksa struktur bin/java dan ELF libjvm.so. Pemeriksaan ini belum membuktikan JVM dapat berjalan sampai adapter native terpasang.</div>
+            <button class="button button-primary full-button" data-action="download-java21">Download Java 21 Android ARM64 <b>↓</b></button>
+            <div class="game-progress-wrap runtime-progress-wrap"><div class="game-progress-track"><div id="runtime-progress-fill" class="game-progress-fill"></div></div><div class="game-progress-meta"><span id="runtime-progress-label">Runtime installer siap</span><b id="runtime-progress-percent">0%</b></div></div>
+            <button class="button button-ghost full-button" data-action="import-runtime">Import Android JRE ZIP / TAR.XZ <b>＋</b></button>
+            <div class="notice-mini">Java 21 diunduh dari distribusi OpenJDK Android ARM64 yang dipakai Amethyst. AXIS memverifikasi SHA-256 paket, mengekstrak TAR.XZ dengan pembatasan path/ukuran, lalu memeriksa ELF Bionic dan libjvm.so. Test JVM tetap wajib dilakukan di perangkat.</div>
             <div class="panel-heading native-bundle-heading"><div><span class="eyebrow">MINECRAFT NATIVE BRIDGE</span><h3>Android LWJGL bundle</h3></div><span class="panel-step">ARM64</span></div>
             <div id="native-bundle-list" class="runtime-list"><div class="empty-state">Belum ada bundle LWJGL Android/Bionic yang diimpor.</div></div>
             <button class="button button-ghost full-button" data-action="import-lwjgl-native-bundle">Import Android LWJGL Native Bundle ZIP <b>＋</b></button>
@@ -155,7 +157,7 @@
           </div>
         </div>
         <div class="panel file-structure-panel"><div class="panel-heading"><div><span class="eyebrow">INSTANCE FILE STRUCTURE</span><h3>What gets installed</h3></div></div><div class="file-tree"><span><b>.minecraft/versions/</b><small>Version JSON + client JAR resmi</small></span><span><b>.minecraft/libraries/</b><small>Library JAR vanilla sesuai rules Linux ARM64</small></span><span><b>.minecraft/assets/indexes/</b><small>Asset index JSON</small></span><span><b>.minecraft/assets/objects/</b><small>Object assets yang diverifikasi hash</small></span></div></div>
-        <div class="notice-panel"><span class="notice-symbol">!</span><div><b>Belum bisa ditekan Play</b><p>Game files terpasang bukan berarti Minecraft siap berjalan. Android masih membutuhkan JVM process host, LWJGL/EGL/OpenAL bridge dan native renderer Android. Runtime import hanya memvalidasi struktur dasar dan arsitektur.</p></div><span class="notice-tag">NO FAKE PLAY</span></div>
+        <div class="notice-panel"><span class="notice-symbol">!</span><div><b>Play menunggu integrasi engine Android</b><p>Download Java 21 hanya menyiapkan satu komponen. Sebelum Minecraft 1.21 benar-benar bisa dimainkan, AXIS masih harus menghubungkan JVM dengan LWJGL Android yang cocok, Surface/GLFW/EGL dalam proses game, renderer, audio, dan input. File Mojang yang sudah terpasang tetap aman; mengunduh game files saja tidak membuat game siap dimainkan.</p></div><span class="notice-tag">ENGINE GATE ACTIVE</span></div>
       </section>
 
       <section class="page" id="page-renderer">

@@ -6,8 +6,9 @@ import java.nio.ByteBuffer;
 
 /**
  * Java/JNI surface and input contract for AXIS's pinned Android GLFW fork.
- * This is a small native binding adapter, not the LWJGL org.lwjgl.glfw module.
- * The current child-JVM process model does not yet host this class or its Surface.
+ * This is AXIS's Android Surface/input adapter around the pinned GLFW Android
+ * platform library. Minecraft's org.lwjgl.glfw JNI module is packaged separately;
+ * successful loading of this adapter does not itself prove LWJGL initialized.
  */
 public final class GLFW {
     public interface Callbacks {

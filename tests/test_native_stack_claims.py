@@ -58,8 +58,8 @@ class NativeStackClaimTests(unittest.TestCase):
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "32")
-        self.assertEqual(version_name.group(1), "1.30.0-runtime-lifecycle")
+        self.assertEqual(version_code.group(1), "34")
+        self.assertEqual(version_name.group(1), "1.32.0-android-game-engine")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")

@@ -1,4 +1,4 @@
-# Architecture — v1.30.0
+# Architecture — v1.32.0
 
 AXIS remains the launcher application and user interface. It selectively adopts two low-level native components from MojoLauncher rather than importing a second launcher application: MojoExec for Android driver/namespace loading, and a GLFW Android platform fork for native window/input/surface handling. The UI, app identity, instance model, metadata/bootstrap, launcher services and process orchestration remain AXIS-owned.
 
@@ -8,15 +8,17 @@ AXIS remains the launcher application and user interface. It selectively adopts 
 
 The `MojoLauncher/glfw` Android fork is fetched at `7a6c6ceb51f20cd0db84dec2914ac1a0237051f6`. CMake explicitly enables Android and disables desktop X11/Wayland/example/test/doc targets. It builds the upstream GLFW C API with Android sources for `ANativeWindow`, Android input queue, EGL and Vulkan window surfaces. AXIS includes the corresponding Java JNI callback contract in its own app source.
 
-Neither dependency imports the MojoLauncher app, UI, account system, instance browser or launcher logic. The `docs/THIRD_PARTY.md` file records source URLs and licences; `native-stack/STACK_LOCK.json` records immutable source pins.
+Neither dependency imports the MojoLauncher app, UI, account system, instance browser or launcher logic. v1.32.0 separately allows the user to download a pinned Android/Bionic Java 21 ARM64 JRE archive from the distribution referenced by Amethyst; no Amethyst application or launcher engine code is imported. The `docs/THIRD_PARTY.md` file records source URLs and licences; `native-stack/STACK_LOCK.json` records immutable source pins and the runtime archive SHA-256.
 
-## Runtime and window ownership boundary
+## Runtime and window ownership
 
-AXIS still starts Minecraft through a separate `/system/bin/linker64` child process. A Java `Surface` and its `ANativeWindow` pointer belong to the Android launcher process and cannot be presumed to exist in the child process. Consequently, compiling `libglfw.so` does not automatically hand the game a window. The missing integration step is a compatible process model and version-matched LWJGL 2/3 Android Java/JNI module that lets Minecraft's own GLFW calls use the AXIS-owned Android Surface, poll the real GLFW event queue and share its EGL/Vulkan context. The existing AXIS input socket remains an internal input transport, not proof of GLFW input delivery.
+Minecraft now launches through an embedded `JLI_Launch` call inside the dedicated Android `:axis_game` process. `AxisGameSurfaceActivity` owns the visible `SurfaceView`, obtains a retained `ANativeWindow` reference through AXIS JNI, and passes that exact Android `Surface` to the pinned GLFW Android adapter before starting the JLI VM. This avoids trying to transfer an Activity-owned Surface pointer into an unrelated `/system/bin/linker64` child process. The native launcher enforces one embedded JVM launch per process because the VM cannot safely be recreated after shutdown.
 
-## Renderer and audio boundary
+`AxisEmbeddedGameHost` uses private, bounded, atomically-written request/status files to hand the launch specification from the main launcher process into the dedicated game Activity. The game process validates the session, prepares native library paths and renderer variables, attaches the input host, and calls `JLI_Launch`. The Surface, GLFW Android adapter and JVM therefore share the same process lifetime. Touch, keyboard, mouse, scroll and text events are forwarded to the GLFW Android adapter while the game Activity is in the foreground. The direct Minecraft `glfwInit`/window creation path and real world rendering still require the matching native build and a physical-device test.
 
-GL4ES and MobileGlues retain their existing source-build definitions. MojoExec can assist with loading custom Vulkan drivers, but the Mesa Gallium Zink runtime is not built here. VirGL requires a QEMU guest and virtio-GPU transport and is not a direct local GLES renderer. OpenAL Soft is compiled separately, but LWJGL's `org.lwjgl.openal` Java/native pair remains absent. Mojang desktop native archives are still excluded from Android; each required Android/Bionic module needs a compatible ARM64 build and JNI export set.
+## Renderer and audio
+
+MojoExec is loaded in the game process, and the selected MobileGlues or GL4ES path is prepared before JLI starts. The GLFW Android fork owns its Android native window/EGL lifecycle. Mesa Gallium Zink is not built here; VirGL still requires a QEMU guest and virtio-GPU transport and is not a direct local GLES renderer. OpenAL Soft is built separately for Android/OpenSL, and the pinned LWJGL 3.3.3 Android/Bionic build path includes the matching `liblwjgl_openal.so` module in the exact-version bundle. Minecraft audio playback, renderer frame output and game-loop stability remain device verification gates. Mojang desktop native archives are still excluded from Android; any additional native needs a compatible ARM64/Bionic build and JNI exports.
 
 ## Build and verification
 
@@ -24,4 +26,4 @@ The GitHub Actions pipeline uses JDK 17, Android NDK 28.2.13676358 and CMake 3.2
 
 ## Game process lifetime and notification
 
-The Android application starts `AxisGameRuntimeService` before the child-JVM launch preflight. The foreground notification is branded `LAUNCHER BY IMZYY`, tracks the launched PID, and offers a stop action. `MainActivity.onDestroy()` no longer detaches the native input host while the session is active; `AxisBackend` defers final executor/input cleanup until `waitpid` returns. The process host uses a close-on-exec status pipe to distinguish a successful `execve` from a child setup/exec failure. See `docs/RUNTIME_PROCESS_LIFECYCLE_V1_30.0.md`.
+The Android application starts `AxisGameRuntimeService` before the embedded JLI launch preflight. The foreground notification remains branded `LAUNCHER BY IMZYY` and tracks the dedicated `:axis_game` process PID. Stop requests are delivered to `AxisGameSurfaceActivity`, which first sends Escape through GLFW and then follows a bounded process-termination fallback if the VM does not exit. The launcher process monitors the game session status file and closes the notification after completion. See `docs/LOCAL_VALIDATION_V1_32.0.md` for the local test/device-test boundary.
