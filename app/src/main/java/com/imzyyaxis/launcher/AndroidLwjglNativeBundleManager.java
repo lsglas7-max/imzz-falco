@@ -453,7 +453,7 @@ final class AndroidLwjglNativeBundleManager {
         return new LinkedHashSet<>(Arrays.asList("core", "lwjgl2-gl", "lwjgl2-input"));
     }
 
-    private static Set<String> nativeBundleRequiredModules(int major, Set<String> metadataModules) {
+    static Set<String> nativeBundleRequiredModules(int major, Set<String> metadataModules) {
         Set<String> result = new LinkedHashSet<>(metadataModules);
         if (major == 3) {
             // These are platform libraries, not LWJGL JNI module roles:

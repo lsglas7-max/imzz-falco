@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "projectVersion": "1.35.0-ci-format-exclusion",
+  "projectVersion": "1.35.1-native-module-fix",
   "targetAbi": [
     "arm64-v8a"
   ],
@@ -222,7 +222,7 @@
       "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages core, OpenGL and additional available JNI module DSOs into an AXIS manifest with per-file SHA-256; Android GLFW (libglfw.so) and OpenAL Soft (libopenal.so) are built separately by APK CMake and are not LWJGL bundle module roles. The app auto-imports the embedded bundle only when Minecraft metadata declares exactly LWJGL 3.3.3. This is not an assertion that native dlopen or Minecraft rendering/audio have passed on a device."
     }
   ],
-  "versionCode": 37,
+  "versionCode": 38,
   "runtimeDistributions": [
     {
       "id": "android-openjdk-21-arm64",
@@ -239,7 +239,7 @@
     }
   ],
   "build": {
-    "launcher": "1.35.0-ci-format-exclusion",
-    "versionCode": 37
+    "launcher": "1.35.1-native-module-fix",
+    "versionCode": 38
   }
 }

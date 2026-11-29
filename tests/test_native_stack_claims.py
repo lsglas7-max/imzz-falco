@@ -35,6 +35,15 @@ class NativeStackClaimTests(unittest.TestCase):
         self.assertIn("Preferensi grafis disimpan.", self.backend)
         self.assertIn("autoPerformanceEnabled", self.backend)
 
+    def test_glfw_metadata_role_is_kept_but_not_required_as_lwjgl_jni(self):
+        builder = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java").read_text(encoding="utf-8")
+        manager = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AndroidLwjglNativeBundleManager.java").read_text(encoding="utf-8")
+        self.assertIn("modules.add(role)", builder)
+        self.assertNotIn('if (major == 3 && "glfw".equals(role)) continue;', builder)
+        policy = manager.split("static Set<String> nativeBundleRequiredModules", 1)[1].split("private static String cleanModule", 1)[0]
+        self.assertIn('result.remove("glfw")', policy)
+        self.assertIn('result.remove("openal")', policy)
+
     def test_android_lwjgl_build_does_not_require_nonexistent_glfw_jni(self):
         script = (ROOT / "scripts/build_android_lwjgl_bundle.sh").read_text(encoding="utf-8")
         self.assertIn('for MODULE in opengl', script)
@@ -110,8 +119,8 @@ class NativeStackClaimTests(unittest.TestCase):
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "37")
-        self.assertEqual(version_name.group(1), "1.35.0-ci-format-exclusion")
+        self.assertEqual(version_code.group(1), "38")
+        self.assertEqual(version_name.group(1), "1.35.1-native-module-fix")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")

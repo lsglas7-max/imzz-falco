@@ -1,10 +1,10 @@
-# Termux commands — v1.35.0
+# Termux commands — v1.35.1
 
-Download `IMZYY-AXIS-LAUNCHER-LITE-v1.35.0-CI-THIRDPARTY-FORMAT-FIX-SOURCE.zip` and its `.zip.sha256` sidecar to `~/storage/downloads/` first. These commands use `~/imzz-falco` and repository `lsglas7-max/imzz-falco`.
+Download `IMZYY-AXIS-LAUNCHER-LITE-v1.35.1-NATIVE-MODULE-FIX-SOURCE.zip` and its `.zip.sha256` sidecar to `~/storage/downloads/` first. These commands use `~/imzz-falco` and repository `lsglas7-max/imzz-falco`.
 
 ```bash
 cd ~/imzz-falco
-ZIP="$HOME/storage/downloads/IMZYY-AXIS-LAUNCHER-LITE-v1.35.0-CI-THIRDPARTY-FORMAT-FIX-SOURCE.zip"
+ZIP="$HOME/storage/downloads/IMZYY-AXIS-LAUNCHER-LITE-v1.35.1-NATIVE-MODULE-FIX-SOURCE.zip"
 (cd "$(dirname "$ZIP")" && sha256sum -c "$(basename "$ZIP").sha256")
 unzip -Z1 "$ZIP" | sort > "$TMPDIR/zip.txt"
 git ls-files | sort > "$TMPDIR/repo.txt"
@@ -20,7 +20,7 @@ python3 scripts/verify_engine_components.py
 git diff --check
 git status --short
 git add -A
-git commit -m "Fix CI formatter excluding upstream LWJGL source"
+git commit -m "Fix LWJGL logical module mapping and retain platform GLFW split"
 git push https://github.com/lsglas7-max/imzz-falco.git HEAD
 ```
 

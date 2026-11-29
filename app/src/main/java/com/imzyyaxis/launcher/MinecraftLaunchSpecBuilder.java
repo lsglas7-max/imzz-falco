@@ -299,8 +299,10 @@ final class MinecraftLaunchSpecBuilder {
                 String role = null;
                 if ("lwjgl".equals(artifact)) role = "core";
                 else if (major == 3 && artifact.startsWith("lwjgl-")) role = artifact.substring("lwjgl-".length());
-                // The platform GLFW stub replaces the desktop LWJGL GLFW native module.
-                if (major == 3 && "glfw".equals(role)) continue;
+                // Keep every Mojang-declared LWJGL artifact as a logical module.
+                // AndroidLwjglNativeBundleManager separately filters GLFW/OpenAL
+                // from the JNI bundle requirements because AXIS supplies Android
+                // libglfw.so and libopenal.so as platform libraries.
                 if (role != null && role.matches("[a-z0-9_-]{1,32}")) modules.add(role);
             }
         }

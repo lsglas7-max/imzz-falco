@@ -1,8 +1,12 @@
-# IMZYY AXIS LAUNCHER LITE — v1.35.0 CI Format Exclusion
+# IMZYY AXIS LAUNCHER LITE — v1.35.1 Native Module Fix
 
 AXIS is Imzyy’s Minecraft launcher project. This source release carries forward the Java runtime management, Minecraft instance/file installation, Android/Bionic native build pipeline, Skin Studio and per-instance automatic graphics profile work from v1.34.0.
 
-## What's new in v1.35.0
+## What's new in v1.35.1
+
+- Fixed the Android LWJGL module-resolution regression found in the hosted Gradle diagnostic: Mojang's `org.lwjgl:lwjgl-glfw` coordinate remains in the logical module set instead of being dropped.
+- The native bundle manager still removes `glfw` and `openal` from the required LWJGL JNI bundle roles because AXIS provides Android `libglfw.so` and OpenAL Soft `libopenal.so` as separate platform libraries. No desktop `liblwjgl_glfw.so` or nonexistent `liblwjgl_openal.so` is made mandatory.
+- Added an Android unit regression test proving that logical GLFW/OpenAL modules are preserved while they are excluded from the JNI bundle's mandatory module set.
 
 - Fixed the GitHub Actions formatting check that scanned thousands of upstream LWJGL files after the pinned source repository was checked out into `third_party/lwjgl3-android`.
 - `scripts/clean_format.py` now excludes `third_party/` and `vendor/` from first-party formatting checks. AXIS-owned source files remain checked; vendored sources are not rewritten by the formatter.
@@ -20,7 +24,7 @@ AXIS is Imzyy’s Minecraft launcher project. This source release carries forwar
 
 ## Verification status
 
-This release fixes the specific source-formatting failure shown in the GitHub Actions log. Local source checks and regression tests can verify the formatter's exclusion policy. A green hosted GitHub Actions run and a successfully built APK are **not** claimed until this source is pushed and the actual workflow completes. Minecraft's native window/render/audio/input behavior still requires testing on the target Android device.
+This release fixes the source-formatting exclusion and the exact LWJGL metadata-module assertion failure found in the uploaded GitHub Actions diagnostics. Local source checks and regression tests can verify the formatter's exclusion policy. A green hosted GitHub Actions run and a successfully built APK are **not** claimed until this source is pushed and the actual workflow completes. Minecraft's native window/render/audio/input behavior still requires testing on the target Android device.
 
 ## Verify source checksums
 
