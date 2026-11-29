@@ -560,11 +560,11 @@ final class AxisBackend {
                 JSONObject result = lwjglNativeBundles.importBundle(uri);
                 if (result.optBoolean("ok")) log("Imported and verified Android/Bionic ARM64 LWJGL native bundle");
                 else log("LWJGL native bundle import failed: " + result.optString("message"));
-                dispatch("nativeBundleImport", result);
+                callback.onResult("nativeBundleImport", result);
                 dispatchState();
             });
         } catch (RejectedExecutionException rejected) {
-            dispatch("nativeBundleImport", message("Launcher sedang ditutup; native bundle tidak diimpor."));
+            callback.onResult("nativeBundleImport", message("Launcher sedang ditutup; native bundle tidak diimpor."));
         }
     }
 
@@ -2005,7 +2005,7 @@ final class AxisBackend {
                 }
                 File probeDir = new File(cacheDir, "jvm-probes/" + runtimeId);
                 File logFile = new File(probeDir, "java-version.log");
-                result = jvmHost.probeRuntime(root, context.getApplicationInfo().nativeLibraryDir,
+                result = jvmHost.probeRuntime(root, new File(context.getApplicationInfo().nativeLibraryDir),
                         new File(probeDir, "work"), logFile);
                 metadata.put("executionVerified", result.optBoolean("runtimeExecutionVerified", false));
                 metadata.put("lastProbeAt", System.currentTimeMillis());

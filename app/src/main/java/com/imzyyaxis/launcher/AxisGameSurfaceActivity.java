@@ -174,7 +174,7 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
         if (current == null || !current.isAlive()) renderThread = null;
     }
 
-    @Override protected void onWindowFocusChanged(boolean hasFocus) {
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         dispatchInput("windowFocus", "", 0, 0, hasFocus ? 1.0f : 0.0f, 0);
         if (!hasFocus) {
