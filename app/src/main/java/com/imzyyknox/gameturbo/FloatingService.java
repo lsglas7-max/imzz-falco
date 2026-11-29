@@ -1471,7 +1471,6 @@ public class FloatingService extends Service {
         startFpsSampler();
     }
 
-
     // ------------------------------------------------------------ MENU UTAMA ala Game Space (versi Samsung One UI)
     private static final int ONEUI_BLUE = 0xFF3E91FF, ROW_BG = 0xFF1C1C1F;
 
@@ -3191,10 +3190,6 @@ public class FloatingService extends Service {
         if (!f.equals(getCacheDir())) f.delete();
     }
 
-
-
-
-
     private void pageBatteryManager() {
         LinearLayout c = newPage();
         c.addView(title("BATTERY • GAME PROFILE"), mt(0));
@@ -3231,9 +3226,6 @@ public class FloatingService extends Service {
         applyFanAccent(sp.getInt("gaming_profile", 1));
     }
 
-
-
-
     private void pageSidebarSwipe() {
         LinearLayout c = newPage();
         c.addView(title("SIDEBAR / SWIPE BUTTON"), mt(0));
@@ -3253,8 +3245,6 @@ public class FloatingService extends Service {
         c.addView(note("Tip: pilih SWIPE, lalu tarik handle ke dalam layar untuk membuka panel. Posisi handle tersimpan. Ini memakai sistem sidebar/swipe yang sudah ada, bukan membuat overlay baru."), mt(6));
     }
 
-
-
         private boolean touchBoost(boolean on, boolean announce) {
         TouchEngine.Result r = TouchEngine.apply(this, on, sp.getInt("touch_hold", 1));
         if (r.needWrite && !Settings.System.canWrite(this)) { if (on) sp.edit().putString("pending_feature", "touch_profile").apply(); askWrite(); }
@@ -3265,8 +3255,6 @@ public class FloatingService extends Service {
         return r.ok;
     }
 
-
-
         private void copyAdb() {
         try {
             ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("adb",
@@ -3275,17 +3263,12 @@ public class FloatingService extends Service {
         } catch (Exception e) { status("Gagal menyalin. Perintah ada di tab GPU.", WARN); }
     }
 
-
-
-
     private void antiKill() {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         if (pm.isIgnoringBatteryOptimizations(getPackageName())) { status("Sudah kebal hemat baterai • hub tidak mudah dimatikan", OK); return; }
         open(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
         status("Izinkan 'Tanpa batasan' supaya hub tidak di-kill sistem", WARN);
     }
-
-
 
         private void pageGpu() {
         LinearLayout c = newPage();
@@ -3336,8 +3319,6 @@ public class FloatingService extends Service {
         c.addView(note("Catatan jujur: aplikasi biasa tidak bisa overclock GPU atau ganti driver per game tanpa root. Yang dilakukan di sini nyata: kunci refresh rate, kurangi beban animasi, bersihkan RAM/cache, jaga suhu dan lapor GPU asli.\n\nIzin animasi (sekali): sambungkan debugging lalu jalankan\nadb shell pm grant com.imzyyknox.gameturbo android.permission.WRITE_SECURE_SETTINGS"), mt(6));
     }
 
-
-
     private void enableCleaner(boolean force) {
         AccessibilityGuard.markWanted(this, true);
         if (CleanerService.enableViaSecure(this)) { status("IMZYY Cleaner diaktifkan langsung • tap aksinya lagi", OK); return; }
@@ -3346,9 +3327,6 @@ public class FloatingService extends Service {
         status("Ikuti panduan • bila tertulis 'tidak tersedia': Izinkan setelan terbatas", WARN);
         armPending();
     }
-
-
-
 
     private void pageGamePicker() {
         if (content == null) return;
@@ -3382,11 +3360,7 @@ public class FloatingService extends Service {
         }
     }
 
-
-
     private void pageStyle() { pageMenu(); }
-
-
 
     private void pageTools() { pageCleaner(); }
 

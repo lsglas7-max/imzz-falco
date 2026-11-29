@@ -1,6 +1,5 @@
 # IMZYY AXIS LAUNCHER LITE — v1.30.0 Runtime Lifecycle
 
-
 ## v10.1.5: adaptive display, smoother motion and heavy-mod FPS mode
 
 - The IMZYY Hub opens in **portrait orientation**. The embedded Minecraft activity keeps the upstream orientation and renderer ownership.

@@ -11,7 +11,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PATCHER = ROOT / "scripts/prepare-imzyy.py"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
-
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="imzyy-flame-fixture-") as tmp:
         root = Path(tmp)

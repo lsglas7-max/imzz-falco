@@ -28,7 +28,6 @@
 - Synthetic filesystem test passes for Safe Boot backup/restore, graphics reset/restore, and duplicate Sodium/Embeddium detection.
 - Full Android Gradle build and physical Galaxy A07 GPU/renderer test remain to be verified by GitHub Actions and on device.
 
-
 ## v10.1 — Luna Sixty & diagnostic context
 
 - Added Luna Sixty native Compose assistant screen and a navigation shortcut from HOME and BOOST.

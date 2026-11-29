@@ -26,12 +26,10 @@ ICON = '''<?xml version="1.0" encoding="utf-8"?>
 </vector>
 '''
 
-
 def require_file(path: Path) -> str:
     if not path.is_file():
         raise RuntimeError(f"File upstream tidak ditemukan: {path}")
     return path.read_text(encoding="utf-8")
-
 
 def patch_strings(app: Path) -> None:
     patched_count = 0
@@ -49,7 +47,6 @@ def patch_strings(app: Path) -> None:
             patched_count += 1
     if patched_count == 0:
         raise RuntimeError("Resource string app_name tidak ditemukan.")
-
 
 def patch_palette(app: Path) -> None:
     path = app / "src/main/java/kr/co/donghyun/flamelauncher/presentation/ui/theme/Color.kt"
@@ -96,7 +93,6 @@ def patch_palette(app: Path) -> None:
     xml = xml.replace("#FF22E0FF", "#FFBDBDBD")
     colors.write_text(xml, encoding="utf-8")
 
-
 def patch_icon(app: Path) -> None:
     (app / "src/main/res/drawable").mkdir(parents=True, exist_ok=True)
     (app / "src/main/res/drawable/imzyy_launcher_foreground.xml").write_text(ICON, encoding="utf-8")
@@ -111,7 +107,6 @@ def patch_icon(app: Path) -> None:
             raise RuntimeError(f"Adaptive icon tidak memiliki foreground: {path}")
         foreground.set(f"{{{ANDROID}}}drawable", "@drawable/imzyy_launcher_foreground")
         tree.write(path, encoding="utf-8", xml_declaration=True)
-
 
 def patch_in_app_branding(app: Path) -> None:
     main_screen = app / "src/main/java/kr/co/donghyun/flamelauncher/presentation/ui/screen/MainScreen.kt"
@@ -144,14 +139,11 @@ def patch_in_app_branding(app: Path) -> None:
     logo.write_text(ICON.replace('android:width="108dp" android:height="108dp"',
                                  'android:width="48dp" android:height="48dp"'), encoding="utf-8")
 
-
-
 INTER_URL = "https://github.com/rsms/inter/releases/download/v4.0/Inter-4.0.zip"
 INTER_FILES = {"Inter-Regular.ttf": "inter_regular.ttf", "Inter-Medium.ttf": "inter_medium.ttf",
                "Inter-SemiBold.ttf": "inter_semibold.ttf", "Inter-Bold.ttf": "inter_bold.ttf"}
 # Optional tighter display cut for Bold/ExtraBold headings (more character than plain Inter Bold).
 INTER_DISPLAY = {"InterDisplay-Bold.ttf": "inter_display_bold.ttf", "InterDisplay-ExtraBold.ttf": "inter_display_xbold.ttf"}
-
 
 def _app_namespace(app: Path) -> str | None:
     for name in ("build.gradle.kts", "build.gradle"):
@@ -161,7 +153,6 @@ def _app_namespace(app: Path) -> str | None:
             if m:
                 return m.group(1)
     return None
-
 
 def patch_fonts(app: Path) -> str:
     """Bundle Inter (open-source, closest to the iPhone look; Apple's SF Pro cannot be redistributed).
@@ -207,7 +198,6 @@ def patch_fonts(app: Path) -> str:
     else:
         (hub / "ImzyyFonts.kt").write_text(fallback, encoding="utf-8")
     return "id.imzyy.xl.ImzyyFonts.family"
-
 
 def patch_typography(app: Path) -> None:
     theme_dir = app / "src/main/java/kr/co/donghyun/flamelauncher/presentation/ui/theme"
@@ -256,7 +246,6 @@ val Typography = Typography(
         )
         if updated != source:
             source_file.write_text(updated, encoding="utf-8")
-
 
 def patch_performance_profiles(app: Path) -> None:
     path = app / "src/main/java/kr/co/donghyun/flamelauncher/presentation/ui/screen/SettingsScreen.kt"
@@ -387,7 +376,6 @@ private fun ImzyyPerformanceProfiles(
     source = source.replace(function_anchor, profile_function + function_anchor, 1)
     path.write_text(source, encoding="utf-8")
 
-
 def _replace_once(source: str, old: str, new: str, label: str) -> str:
     """Anchor-strict replace: the anchor must exist exactly once, unless the patch is already applied."""
     if new in source:
@@ -395,7 +383,6 @@ def _replace_once(source: str, old: str, new: str, label: str) -> str:
     if source.count(old) != 1:
         raise RuntimeError(f"Anchor tidak ditemukan/tidak unik untuk patch '{label}' (upstream berubah?)")
     return source.replace(old, new)
-
 
 def _ensure_import(source: str, fqcn: str) -> str:
     line = f"import {fqcn}"
@@ -405,7 +392,6 @@ def _ensure_import(source: str, fqcn: str) -> str:
     if not match:
         raise RuntimeError("Deklarasi package tidak ditemukan untuk menambah import")
     return source[: match.end()] + "\n" + line + "\n" + source[match.end():]
-
 
 def patch_renderer_compatibility(app: Path) -> None:
     """Keep the upstream renderer selection; remove the previous forced MobileGlues guard.
@@ -498,7 +484,6 @@ def patch_controls(app: Path) -> None:
     controller.write_text(src, encoding="utf-8")
     print("controls: look sensitivity, slop, long-press, touchpad + cursor hooks applied")
 
-
 def patch_input_sender(app: Path) -> None:
     """Find the upstream key sender on MinecraftActivity and wire ImzyyInput.key() to it.
     Falls back to Android KeyEvent dispatch when nothing usable is found."""
@@ -551,7 +536,6 @@ def patch_input_sender(app: Path) -> None:
     hub.write_text(text[:body_start] + new_key + text[body_end:], encoding="utf-8")
     print(f"controls-pad: key sender = {name}({', '.join(args)})")
 
-
 def patch_lite(app: Path, repo: str, runtimes_out: Path | None) -> str:
     """Lite variant: keep only JRE 21 inside the APK. The other runtimes are moved to
     `runtimes_out` (published by CI as release assets) and downloaded on demand by the app.
@@ -589,7 +573,6 @@ def patch_lite(app: Path, repo: str, runtimes_out: Path | None) -> str:
     print(f"lite: runtimes diunduh-saat-butuh = {sorted(manifest)}; bawaan = jre21")
     return json.dumps(manifest, separators=(",", ":"))
 
-
 def patch_runtime_hooks(app: Path) -> None:
     """On-demand JRE: let MinecraftJREPreparer use downloaded runtimes and try a download first."""
     path = app / "src/main/java/kr/co/donghyun/flamelauncher/presentation/util/minecraft/MinecraftJREPreparer.kt"
@@ -609,7 +592,6 @@ def patch_runtime_hooks(app: Path) -> None:
     src = _ensure_import(src, "id.imzyy.xl.ImzyyRuntimes")
     path.write_text(src, encoding="utf-8")
     print("runtimes: on-demand JRE hooks applied")
-
 
 def patch_hide_release_notes(app: Path) -> None:
     """Remove the upstream "Release Notes / latest release" side-menu entry and the GitHub update popup
@@ -636,14 +618,12 @@ def patch_hide_release_notes(app: Path) -> None:
     main_activity.write_text(src, encoding="utf-8")
     print("release notes: side-menu entry hidden, upstream update popup disabled")
 
-
 def patch_fps_text(app: Path) -> None:
     """The FPS chip is accent-filled; its label must be dark now that the accent is near-white."""
     path = app / "src/main/java/kr/co/donghyun/flamelauncher/presentation/ui/screen/SettingsScreen.kt"
     src = require_file(path)
     src = src.replace('Text("FPS", color = Color.White,', 'Text("FPS", color = Color.Black,')
     path.write_text(src, encoding="utf-8")
-
 
 def patch_contrast(app: Path) -> None:
     """The accent is now near-white. Upstream hard-codes white text/icons on accent-filled
@@ -662,7 +642,6 @@ def patch_contrast(app: Path) -> None:
             source_file.write_text(updated, encoding="utf-8")
             flipped += count
     print(f"contrast: {flipped} white-on-accent usages flipped to black")
-
 
 def install_hub(app: Path, repo: str, version: str, variant: str = "full", runtimes: str = "{}") -> None:
     """Copy the self-contained IMZYY Hub (Compose) into the app and make it the launcher entry.
@@ -740,14 +719,12 @@ def install_hub(app: Path, repo: str, version: str, variant: str = "full", runti
         root.insert(0, perm)
     tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
 
-
 def patch_root_branding(root: Path) -> None:
     settings = root / "settings.gradle.kts"
     if settings.is_file():
         source = settings.read_text(encoding="utf-8")
         source = re.sub(r'rootProject\.name\s*=\s*"[^"]+"', 'rootProject.name = "IMZYY XL Launcher"', source, count=1)
         settings.write_text(source, encoding="utf-8")
-
 
 def validate_upstream(root: Path) -> None:
     app = root / "app"
@@ -768,7 +745,6 @@ def validate_upstream(root: Path) -> None:
         "src/main/res/values/strings.xml",
     ):
         require_file(app / relative)
-
 
 def main() -> int:
     parser = argparse.ArgumentParser()
