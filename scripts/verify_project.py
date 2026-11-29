@@ -50,6 +50,8 @@ def main() -> int:
         "app/src/main/java/com/imzyyaxis/launcher/AxisNativeEngine.java",
         "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java",
         "app/src/main/java/com/imzyyaxis/launcher/RuntimeArchiveManager.java",
+        "app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java",
+        "app/src/test/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizerTest.java",
         "tests/test_runtime_bootstrap.py",
         "axis-runtime-bridge/build.gradle",
         "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisRuntimeBridge.java",
@@ -103,6 +105,8 @@ def main() -> int:
         "services/axis-invite-relay/package.json",
         "render.yaml",
         "app/src/main/java/com/imzyyaxis/launcher/RuntimeArchiveManager.java",
+        "app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java",
+        "app/src/test/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizerTest.java",
         "app/src/main/java/com/imzyyaxis/launcher/MinecraftRuntimeProfile.java",
         "app/src/test/java/com/imzyyaxis/launcher/MinecraftRuntimeProfileTest.java",
         "app/src/main/java/com/imzyyaxis/launcher/MojangGameInstaller.java",
@@ -292,8 +296,21 @@ def main() -> int:
     version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", gradle)
     if not version_code or not version_name:
         fail("Application versionCode/versionName is missing from app/build.gradle")
-    if int(version_code.group(1)) != 34 or version_name.group(1) != "1.32.0-android-game-engine":
-        fail("Application versionCode/versionName does not match the v1.32.0 release")
+    if int(version_code.group(1)) != 35 or version_name.group(1) != "1.33.0-android-game-engine-fps":
+        fail("Application versionCode/versionName does not match the v1.33.0 release")
+    optimizer = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java").read_text(encoding="utf-8")
+    instance_assets = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/InstanceAssetManager.java").read_text(encoding="utf-8")
+    graphics_ui = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
+    graphics_js = (ROOT / "app/src/main/assets/axis.js").read_text(encoding="utf-8")
+    for marker in ("THERMAL_SAFE", "renderDistance", "simulationDistance", "maxFps", "entityDistanceScaling", "mipmapLevels"):
+        if marker not in optimizer:
+            fail("Automatic Minecraft FPS profile is missing an optimization control: " + marker)
+    if "original-managed-options.json" not in instance_assets or "MinecraftPerformanceOptimizer.managedOptionKeys()" not in instance_assets:
+        fail("Automatic FPS profile must restore only managed options and preserve unrelated options.txt settings")
+    if 'id="instance-auto-performance"' not in graphics_ui or "$('#instance-auto-performance').checked" not in graphics_js:
+        fail("Automatic FPS optimization toggle is not connected to the graphics profile UI")
+    if "applyAutomaticPerformanceProfile(gameDir, performanceProfile)" not in (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java").read_text(encoding="utf-8"):
+        fail("Automatic FPS profile is not applied during Minecraft launch preflight")
 
     if "ndkVersion '28.2.13676358'" not in gradle:
         fail("Android NDK is not pinned to the project-required version")
@@ -310,9 +327,9 @@ def main() -> int:
         fail("GitHub Actions must upload build diagnostics after a failed APK build")
     if 'ndk;28.2.13676358' not in workflow:
         fail("GitHub Actions does not install the project's pinned Android NDK")
-    if "1.32.0-android-game-engine" not in gradle or "IMZYY-AXIS-LAUNCHER-LITE-v1.32.0-debug-APK" not in workflow:
+    if "1.33.0-android-game-engine-fps" not in gradle or "IMZYY-AXIS-LAUNCHER-LITE-v1.33.0-debug-APK" not in workflow:
         fail("Application version and GitHub Actions artifact name are out of sync")
-    for release_marker in ("Build IMZYY AXIS Launcher Lite v1.32.0 APK", "versionCode='34'", "versionName='1.32.0-android-game-engine-debug'"):
+    for release_marker in ("Build IMZYY AXIS Launcher Lite v1.33.0 APK", "versionCode='35'", "versionName='1.33.0-android-game-engine-fps-debug'"):
         if release_marker not in workflow:
             fail("GitHub Actions release metadata does not match app/build.gradle: " + release_marker)
     if "tests/axis_input_router_test.cpp" not in workflow or "axis-input-router-test" not in workflow:
@@ -321,6 +338,8 @@ def main() -> int:
         fail("GitHub Actions is missing strict duplicate-key YAML validation")
     if not (ROOT / "scripts/verify_workflow_yaml.py").is_file():
         fail("Strict workflow YAML validator script is missing")
+    if not (ROOT / "scripts/verify_source_checksums.sh").is_file():
+        fail("Source checksum verification script is missing")
     if "axisengine_input_ipc_is_connected" not in (ROOT / "app/src/main/cpp/axisengine_api.h").read_text(encoding="utf-8"):
         fail("Native game-input status does not expose the child IPC connection state")
     if "childIpcConnected" not in (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8"):
@@ -360,13 +379,13 @@ def main() -> int:
     wrapper = (ROOT / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
     if "version '9.5.0'" not in root_gradle or "gradle-9.9.3-bin.zip" not in wrapper:
         fail("AGP 9.5.0 / Gradle 9.9.3 toolchain pin changed")
-    if "version = '1.32.0'" not in bridge_gradle:
+    if "version = '1.33.0'" not in bridge_gradle:
         fail("Runtime bridge release metadata is out of sync")
     desktop_gradle = (ROOT / "axis-desktop/build.gradle").read_text(encoding="utf-8")
     settings = (ROOT / "settings.gradle").read_text(encoding="utf-8")
     if "include ':app', ':axis-runtime-bridge', ':axis-desktop'" not in settings:
         fail("AXIS desktop backend module is not part of the Gradle build")
-    if "version = '1.32.0'" not in desktop_gradle or ":axis-desktop:test" not in workflow or ":axis-desktop:jar" not in workflow:
+    if "version = '1.33.0'" not in desktop_gradle or ":axis-desktop:test" not in workflow or ":axis-desktop:jar" not in workflow:
         fail("AXIS desktop backend source/tests are not versioned and run in CI")
     desktop_main = (ROOT / "axis-desktop/src/main/java/com/imzyyaxis/desktop/AxisDesktopRuntime.java").read_text(encoding="utf-8")
     for marker in ("ProcessBuilder", "java.library.path", "org.lwjgl.librarypath", "LD_LIBRARY_PATH"):
@@ -383,7 +402,7 @@ def main() -> int:
         fail("LWJGL OpenAL reflective adapter source is incomplete")
     if "AxisLwjglOpenALAdapter.java" not in workflow or "AxisLwjglOpenALAdapterTest" not in workflow:
         fail("GitHub Actions Java smoke compile omits the LWJGL OpenAL adapter or its test")
-    for marker in ("axis-desktop/build/libs/axis-desktop-1.32.0.jar", "axis-desktop-runtime-sha256.txt", "AxisDesktopRuntime.class"):
+    for marker in ("axis-desktop/build/libs/axis-desktop-1.33.0.jar", "axis-desktop-runtime-sha256.txt", "AxisDesktopRuntime.class"):
         if marker not in workflow:
             fail("GitHub Actions does not verify/package the desktop backend artifact: " + marker)
     if "version '3.22.1'" not in gradle:
@@ -396,7 +415,7 @@ def main() -> int:
         fail("GitHub Actions must use JDK 17")
 
     stack = json.loads((ROOT / "native-stack/STACK_LOCK.json").read_text(encoding="utf-8"))
-    if stack.get("projectVersion") != "1.32.0-android-game-engine" or stack.get("versionCode") != 34:
+    if stack.get("projectVersion") != "1.33.0-android-game-engine-fps" or stack.get("versionCode") != 35:
         fail("Native stack inventory version is out of sync")
     runtime_pin = next((item for item in stack.get("runtimeDistributions", []) if item.get("id") == "android-openjdk-21-arm64"), None)
     if runtime_pin is None or runtime_pin.get("pinType") != "release-asset-sha256" or runtime_pin.get("targetAbi") != "arm64-v8a":
@@ -474,7 +493,7 @@ def main() -> int:
     for marker in ("llvm-readelf\" -d /tmp/libaxisengine.so | grep -F 'libopenal.so'", "Java_com_imzyyaxis_runtime_AxisRuntimeBridge_nativeOpenAudio", "Java_com_imzyyaxis_runtime_AxisRuntimeBridge_nativeAudioStatus"):
         if marker not in workflow:
             fail("GitHub Actions is missing the OpenAL JNI/linkage audit: " + marker)
-    if "(versionCode 34)" not in workflow:
+    if "(versionCode 35)" not in workflow:
         fail("GitHub Actions provenance has an incorrect versionCode")
     if 'GIT_LFS_SKIP_SMUDGE: "1"' not in workflow:
         fail("GitHub Actions must skip unrelated LFS assets while fetching source dependencies")

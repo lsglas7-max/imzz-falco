@@ -190,6 +190,7 @@
     $('#instance-fps-limit').value = String(target.fpsLimit || 60);
     $('#instance-render-scale').value = Number(target.renderScale || 1).toFixed(2);
     $('#instance-vsync').value = target.vsync === false ? 'off' : 'on';
+    $('#instance-auto-performance').checked = target.autoPerformanceEnabled !== false;
   }
 
   function renderModInstanceSelect() {
@@ -1109,7 +1110,7 @@
     } else if (action === 'save-instance-graphics-options') {
       const id = $('#instance-options-target').value;
       if (!id) { toast('Pilih instance terlebih dahulu.'); return; }
-      const result = parseResult(call('saveInstanceGraphicsOptions', id, $('#instance-fps-limit').value, $('#instance-render-scale').value, $('#instance-vsync').value));
+      const result = parseResult(call('saveInstanceGraphicsOptions', id, $('#instance-fps-limit').value, $('#instance-render-scale').value, $('#instance-vsync').value, $('#instance-auto-performance').checked));
       toast(result.message || 'Profil grafis disimpan.');
     } else if (action === 'rename-instance') {
       const item = (state.data.instances || []).find(x => x.id === target.dataset.id);

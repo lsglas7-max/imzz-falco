@@ -1,8 +1,8 @@
-# IMZYY AXIS LAUNCHER LITE — v1.32.0 Android Game Engine Integration
+# IMZYY AXIS LAUNCHER LITE — v1.33.0 Android Game Engine + Adaptive FPS
 
 AXIS tetap menjadi launcher milik Imzyy. Rilis source ini menambahkan bootstrap runtime Java Android/Bionic, host JLI dalam proses game khusus, pengikatan Android Surface/ANativeWindow, persiapan EGL melalui MojoExec, input GLFW Android, dan jalur build native LWJGL 3.3.3 ARM64.
 
-## What's new in v1.32.0
+## What's new in v1.33.0
 
 - Android Activity `:axis_game` owns the game `SurfaceView`, native `ANativeWindow` reference, GLFW Android adapter, EGL bootstrap and embedded JLI invocation in one process.
 - Runtime validation now requires ARM64 `libjvm.so`, `libjli.so`, and the exported `JLI_Launch` symbol before launch.
@@ -10,11 +10,16 @@ AXIS tetap menjadi launcher milik Imzyy. Rilis source ini menambahkan bootstrap 
 - Touch, keyboard, mouse buttons, cursor and scroll events are routed to the Android GLFW adapter from the game process.
 - AXIS builds Android/Bionic LWJGL 3.3.3 native modules from an immutable source commit in GitHub Actions, validates ELF64/AArch64 and packages per-file SHA-256 metadata. The app auto-imports this bundle only when Minecraft metadata declares the exact matching LWJGL version.
 - MobileGlues/GL4ES renderer selection and OpenAL Soft/OpenSL environment are prepared for the embedded JVM.
-- Native stack provenance, CI checks and source-level regression tests are updated to v1.32.0.
+- Native stack provenance, CI checks and source-level regression tests are updated to v1.33.0.
+- Fixed the pinned LWJGL CI check: the build requires the three native outputs produced by the pinned fork (`liblwjgl.so`, `liblwjgl_opengl.so`, `liblwjgl_openal.so`); `liblwjgl_glfw.so` is optional rather than a fabricated required output. The Android `libglfw.so` platform library is built separately by app CMake.
+- Important GLFW boundary: the app's Android `libglfw.so` plus AXIS Surface/input adapter are present, but the replacement `org.lwjgl.glfw` Java/JNI compatibility layer for Mojang's standard LWJGL client is not yet proven end-to-end. Fixing the CI filename check does not by itself make Minecraft's GLFW initialization playable.
+- Added a per-instance Automatic FPS & Stutter Optimization toggle. AXIS chooses Low/Balanced/High/Thermal Safe from RAM, CPU, thermal status and display refresh, then writes conservative Minecraft graphics options before client/world load.
+- Auto-profile restore now reverts only AXIS-managed option keys, preserving other `options.txt` changes made while playing.
+- Added host-runnable profile tests and updated CI to execute them.
 
 ## Important verification status
 
-This release contains the source integration and CI build recipe; it is **not a device-certified playable Minecraft build**. The current environment cannot download the pinned Gradle distribution or provide Android SDK/NDK, so a local APK build could not be completed. The JRE import, Android/Bionic LWJGL cross-build, JLI invocation, LWJGL JNI loading, EGL/GLFW window creation, OpenAL playback and Minecraft 1.21 boot still require successful GitHub Actions APK output and physical-device testing. AXIS keeps gameplay/native execution capabilities fail-closed until those runtime checks pass.
+This release contains the source integration, CI repair and adaptive pre-launch graphics profile; it is **not a device-certified playable Minecraft build**. The current environment cannot download the pinned Gradle distribution or provide Android SDK/NDK, so a local APK build could not be completed. The JRE import, Android/Bionic LWJGL cross-build, JLI invocation, LWJGL JNI loading, EGL/GLFW window creation, OpenAL playback and Minecraft 1.21 boot still require successful GitHub Actions APK output and physical-device testing. AXIS keeps gameplay/native execution capabilities fail-closed until those runtime checks pass.
 
 ## Build and test
 
@@ -24,6 +29,6 @@ Run the offline source tests with:
 python3 -m unittest tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py -v
 ```
 
-The GitHub Actions workflow checks out the pinned Android/Bionic LWJGL source, builds the ARM64 native bundle, runs source/JNI/native tests, then builds the Android APK with the pinned Android SDK, NDK, CMake and Gradle toolchain.
+The GitHub Actions workflow checks out the pinned Android/Bionic LWJGL source, builds the ARM64 native bundle, runs source/JNI/native tests, then builds the Android APK with the pinned Android SDK, NDK, CMake and Gradle toolchain. Verify a downloaded source archive with `./scripts/verify_source_checksums.sh`; verify the ZIP itself with its external `.zip.sha256` sidecar.
 
-Use `docs/TERMUX_GITHUB_COMMANDS.md` to push the source to the configured GitHub repository and run the **Build IMZYY AXIS Launcher Lite v1.32.0 APK** workflow. This archive contains source, not a prebuilt APK.
+Use `docs/TERMUX_GITHUB_COMMANDS.md` to push the source to the configured GitHub repository and run the **Build IMZYY AXIS Launcher Lite v1.33.0 APK** workflow. This archive contains source, not a prebuilt APK.

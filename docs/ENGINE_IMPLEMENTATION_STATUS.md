@@ -163,6 +163,16 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 - Zink remains dependent on a real Mesa Gallium/Zink Android build and a compatible Vulkan implementation. VirGL remains dependent on QEMU guest/host virtio-GPU transport; it is not enabled as a local phone renderer.
 - Version aligned to `1.26.0-platform-dependency-bundle` / versionCode 27.
 
+## v1.33.0 CI repair and automatic FPS profile
+
+- Fixed the Android LWJGL 3.3.3 build validation to require the modules actually emitted by the pinned Android fork (`liblwjgl.so`, `liblwjgl_opengl.so`, and `liblwjgl_openal.so`). `liblwjgl_glfw.so` is optional because that fork does not emit the desktop-style GLFW JNI output. The Android `libglfw.so` is separately built by app CMake, but the replacement `org.lwjgl.glfw` Java/JNI compatibility layer and real Minecraft window initialization remain unverified. The CI filename-check fix alone does not make Minecraft playable.
+- Added a per-instance `Automatic FPS & stutter optimization` toggle in Instance Manager. The default is enabled for new instances.
+- Before launching Minecraft, AXIS selects Low, Balanced, High or Thermal Safe using total RAM, CPU core count, Android thermal status and display refresh rate, then applies conservative `options.txt` values for FPS cap, render distance, simulation distance, graphics, particles, entity distance, mipmaps, biome blend, VSync, ambient occlusion and entity shadows.
+- Profile restoration is key-scoped: AXIS restores only keys it manages and preserves other Minecraft options edited during gameplay. Legacy v1.32 whole-file backups are migrated without replacing unrelated current settings.
+- Added automated profile selection tests and CI checks for the GLFW module rule and adaptive-FPS toggle wiring.
+- The optimization is a pre-launch Minecraft settings profile. It is not a live FPS controller or a guarantee that stutter will disappear; actual results depend on the device, Minecraft version, renderer, mods and thermal conditions.
+- Release metadata is `1.33.0-android-game-engine-fps` / versionCode 35. Android NDK/Gradle hosted build and real-device Minecraft gameplay remain external verification gates.
+
 ## v1.32.0 embedded Android game engine integration
 
 - Added a dedicated `AxisGameSurfaceActivity` Android process (`:axis_game`) which owns the game `SurfaceView`, obtains and tracks `ANativeWindow`, hosts the embedded JLI VM, and sends touch, key, mouse, scroll and text input to the pinned Android GLFW adapter in the same process.

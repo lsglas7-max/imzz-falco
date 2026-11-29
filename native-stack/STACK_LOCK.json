@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "projectVersion": "1.32.0-android-game-engine",
+  "projectVersion": "1.33.0-android-game-engine-fps",
   "targetAbi": [
     "arm64-v8a"
   ],
@@ -222,7 +222,7 @@
       "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages core, GLFW, OpenGL, OpenAL and additional available module DSOs into an AXIS manifest with per-file SHA-256; the app auto-imports the embedded bundle only when Minecraft metadata declares exactly LWJGL 3.3.3. This is not an assertion that native dlopen or Minecraft rendering/audio have passed on a device."
     }
   ],
-  "versionCode": 34,
+  "versionCode": 35,
   "runtimeDistributions": [
     {
       "id": "android-openjdk-21-arm64",
@@ -239,7 +239,7 @@
     }
   ],
   "build": {
-    "launcher": "1.32.0-android-game-engine",
-    "versionCode": 34
+    "launcher": "1.33.0-android-game-engine-fps",
+    "versionCode": 35
   }
 }

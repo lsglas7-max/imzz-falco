@@ -14,7 +14,7 @@ from pathlib import Path
 FORMAT = "AXIS_ANDROID_LWJGL_NATIVE_BUNDLE"
 REQUIRED = {
     2: {"core", "lwjgl2-gl", "lwjgl2-input"},
-    3: {"core", "glfw", "opengl", "openal"},
+    3: {"core", "opengl", "openal"},
 }
 EXPECTED_LWJGL3_FILES = {
     "core": "liblwjgl.so",

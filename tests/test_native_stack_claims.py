@@ -33,6 +33,34 @@ class NativeStackClaimTests(unittest.TestCase):
     def test_graphics_preferences_are_labeled_saved_only(self):
         self.assertIn('"SAVED_ONLY;MINECRAFT_FRAME_LOOP_AND_FRAMEBUFFER_NOT_CONNECTED"', self.backend)
         self.assertIn("Preferensi grafis disimpan.", self.backend)
+        self.assertIn("autoPerformanceEnabled", self.backend)
+
+    def test_android_lwjgl_build_does_not_require_nonexistent_glfw_jni(self):
+        script = (ROOT / "scripts/build_android_lwjgl_bundle.sh").read_text(encoding="utf-8")
+        self.assertIn('for MODULE in opengl openal', script)
+        self.assertIn('GLFW_JNI="$(find_one liblwjgl_glfw.so)"', script)
+        self.assertIn('if [[ -n "$GLFW_JNI" ]]', script)
+        self.assertNotIn('Missing required Android LWJGL module: liblwjgl_glfw.so', script)
+
+    def test_adaptive_fps_toggle_is_connected_to_launch_preflight(self):
+        html = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
+        js = (ROOT / "app/src/main/assets/axis.js").read_text(encoding="utf-8")
+        optimizer = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java").read_text(encoding="utf-8")
+        assets = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/InstanceAssetManager.java").read_text(encoding="utf-8")
+        self.assertIn('id="instance-auto-performance"', html)
+        self.assertIn("$('#instance-auto-performance').checked", js)
+        self.assertIn("applyAutomaticPerformanceProfile(gameDir, performanceProfile)", self.backend)
+        self.assertIn("original-managed-options.json", assets)
+        self.assertIn("THERMAL_SAFE", optimizer)
+        self.assertIn("displayRefreshHz >= 165.0f", optimizer)
+
+    def test_source_checksum_verifier_is_included(self):
+        verifier = ROOT / "scripts/verify_source_checksums.sh"
+        self.assertTrue(verifier.is_file())
+        self.assertIn("sha256sum --check --strict", verifier.read_text(encoding="utf-8"))
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("org.lwjgl.glfw", readme)
+        self.assertIn("does not by itself make Minecraft's GLFW initialization playable", readme)
 
     def test_multiplayer_join_not_claimed(self):
         self.assertIn('c.put("multiplayerJoin", false)', self.backend)
@@ -58,8 +86,8 @@ class NativeStackClaimTests(unittest.TestCase):
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "34")
-        self.assertEqual(version_name.group(1), "1.32.0-android-game-engine")
+        self.assertEqual(version_code.group(1), "35")
+        self.assertEqual(version_name.group(1), "1.33.0-android-game-engine-fps")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")

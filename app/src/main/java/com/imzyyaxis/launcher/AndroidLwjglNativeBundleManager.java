@@ -445,7 +445,7 @@ final class AndroidLwjglNativeBundleManager {
     }
 
     private static Set<String> requiredModules(int major) {
-        if (major == 3) return new LinkedHashSet<>(Arrays.asList("core", "glfw", "opengl", "openal"));
+        if (major == 3) return new LinkedHashSet<>(Arrays.asList("core", "opengl", "openal"));
         return new LinkedHashSet<>(Arrays.asList("core", "lwjgl2-gl", "lwjgl2-input"));
     }
 

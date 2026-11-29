@@ -23,6 +23,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -302,6 +303,109 @@ final class InstanceAssetManager {
         } finally {
             deleteTree(staging);
         }
+    }
+
+    JSONObject applyAutomaticPerformanceProfile(File gameDir, MinecraftPerformanceOptimizer.Profile profile) throws Exception {
+        if (gameDir == null || profile == null || !gameDir.isDirectory()) {
+            throw new IllegalArgumentException("Folder Minecraft atau profil optimasi tidak valid.");
+        }
+        File canonicalGameDir = gameDir.getCanonicalFile();
+        File options = new File(canonicalGameDir, "options.txt");
+        File stateDir = new File(canonicalGameDir, ".axis-auto-performance");
+        File backup = new File(stateDir, "original-managed-options.json");
+        File legacyBackup = new File(stateDir, "original-options.txt");
+        File createdMarker = new File(stateDir, "created-options.flag");
+        ensureDirectory(stateDir);
+
+        Map<String, String> current = readMinecraftOptions(options);
+        if (!backup.isFile()) {
+            // Migrate a v1.32 whole-file backup into a key-only backup. This lets
+            // restore keep every unrelated option the player changed in-game.
+            Map<String, String> original = legacyBackup.isFile()
+                    ? readMinecraftOptions(legacyBackup)
+                    : createdMarker.isFile() ? new LinkedHashMap<String, String>() : current;
+            JSONObject baseline = new JSONObject();
+            for (String key : profile.options().keySet()) {
+                baseline.put(key, original.containsKey(key) ? original.get(key) : JSONObject.NULL);
+            }
+            writeAtomic(backup, baseline.toString(2).getBytes(StandardCharsets.UTF_8));
+        }
+
+        current.putAll(profile.options());
+        writeMinecraftOptions(options, current);
+
+        JSONObject result = new JSONObject();
+        result.put("ok", true);
+        result.put("profile", profile.label());
+        result.put("fpsCap", profile.fpsCap);
+        result.put("renderDistance", profile.renderDistance);
+        result.put("simulationDistance", profile.simulationDistance);
+        result.put("managedOptionCount", profile.options().size());
+        result.put("message", "Profil " + profile.label() + " diterapkan ke opsi grafis Minecraft sebelum client dan world dimuat.");
+        return result;
+    }
+
+    JSONObject restoreAutomaticPerformanceProfile(File gameDir) throws Exception {
+        if (gameDir == null) throw new IllegalArgumentException("Folder Minecraft tidak valid.");
+        File canonicalGameDir = gameDir.getCanonicalFile();
+        File options = new File(canonicalGameDir, "options.txt");
+        File stateDir = new File(canonicalGameDir, ".axis-auto-performance");
+        File backup = new File(stateDir, "original-managed-options.json");
+        File legacyBackup = new File(stateDir, "original-options.txt");
+        File createdMarker = new File(stateDir, "created-options.flag");
+        if (!backup.isFile() && !legacyBackup.isFile() && !createdMarker.isFile()) {
+            return new JSONObject().put("ok", true).put("restored", false)
+                    .put("message", "Tidak ada profil otomatis yang perlu dipulihkan.");
+        }
+
+        JSONObject original = backup.isFile()
+                ? new JSONObject(new String(Files.readAllBytes(backup.toPath()), StandardCharsets.UTF_8))
+                : new JSONObject();
+        if (!backup.isFile() && legacyBackup.isFile()) {
+            Map<String, String> legacy = readMinecraftOptions(legacyBackup);
+            for (String key : MinecraftPerformanceOptimizer.managedOptionKeys()) {
+                original.put(key, legacy.containsKey(key) ? legacy.get(key) : JSONObject.NULL);
+            }
+        }
+        if (!backup.isFile() && !legacyBackup.isFile() && createdMarker.isFile()) {
+            for (String key : MinecraftPerformanceOptimizer.managedOptionKeys()) original.put(key, JSONObject.NULL);
+        }
+
+        Map<String, String> current = readMinecraftOptions(options);
+        for (String key : MinecraftPerformanceOptimizer.managedOptionKeys()) {
+            Object value = original.opt(key);
+            if (value == null || value == JSONObject.NULL) current.remove(key);
+            else current.put(key, value.toString());
+        }
+        if (current.isEmpty()) {
+            if (options.exists() && !options.delete()) throw new IllegalStateException("options.txt tidak dapat dibersihkan saat pemulihan.");
+        } else {
+            writeMinecraftOptions(options, current);
+        }
+        deleteTree(stateDir);
+        return new JSONObject().put("ok", true).put("restored", true)
+                .put("restoredOptionCount", original.length())
+                .put("message", "Opsi grafis asli dipulihkan tanpa menghapus pengaturan Minecraft lain yang berubah saat bermain.");
+    }
+
+    private Map<String, String> readMinecraftOptions(File file) throws Exception {
+        Map<String, String> values = new LinkedHashMap<>();
+        if (file == null || !file.isFile()) return values;
+        if (file.length() > 2L * 1024L * 1024L) throw new IllegalArgumentException("options.txt melewati batas 2 MB.");
+        String content = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        for (String line : content.split("\\r?\\n")) {
+            int split = line.indexOf(':');
+            if (split > 0) values.put(line.substring(0, split), line.substring(split + 1));
+        }
+        return values;
+    }
+
+    private void writeMinecraftOptions(File file, Map<String, String> values) throws Exception {
+        StringBuilder out = new StringBuilder();
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            out.append(entry.getKey()).append(':').append(entry.getValue()).append('\n');
+        }
+        writeAtomic(file, out.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     JSONObject setShaderOptimization(File instanceDir, boolean enabled) throws Exception {

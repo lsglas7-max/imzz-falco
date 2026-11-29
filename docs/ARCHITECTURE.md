@@ -1,4 +1,4 @@
-# Architecture — v1.32.0
+# Architecture — v1.33.0
 
 AXIS remains the launcher application and user interface. It selectively adopts two low-level native components from MojoLauncher rather than importing a second launcher application: MojoExec for Android driver/namespace loading, and a GLFW Android platform fork for native window/input/surface handling. The UI, app identity, instance model, metadata/bootstrap, launcher services and process orchestration remain AXIS-owned.
 
@@ -8,7 +8,7 @@ AXIS remains the launcher application and user interface. It selectively adopts 
 
 The `MojoLauncher/glfw` Android fork is fetched at `7a6c6ceb51f20cd0db84dec2914ac1a0237051f6`. CMake explicitly enables Android and disables desktop X11/Wayland/example/test/doc targets. It builds the upstream GLFW C API with Android sources for `ANativeWindow`, Android input queue, EGL and Vulkan window surfaces. AXIS includes the corresponding Java JNI callback contract in its own app source.
 
-Neither dependency imports the MojoLauncher app, UI, account system, instance browser or launcher logic. v1.32.0 separately allows the user to download a pinned Android/Bionic Java 21 ARM64 JRE archive from the distribution referenced by Amethyst; no Amethyst application or launcher engine code is imported. The `docs/THIRD_PARTY.md` file records source URLs and licences; `native-stack/STACK_LOCK.json` records immutable source pins and the runtime archive SHA-256.
+Neither dependency imports the MojoLauncher app, UI, account system, instance browser or launcher logic. v1.33.0 separately allows the user to download a pinned Android/Bionic Java 21 ARM64 JRE archive from the distribution referenced by Amethyst; no Amethyst application or launcher engine code is imported. The `docs/THIRD_PARTY.md` file records source URLs and licences; `native-stack/STACK_LOCK.json` records immutable source pins and the runtime archive SHA-256.
 
 ## Runtime and window ownership
 
@@ -23,6 +23,10 @@ MojoExec is loaded in the game process, and the selected MobileGlues or GL4ES pa
 ## Build and verification
 
 The GitHub Actions pipeline uses JDK 17, Android NDK 28.2.13676358 and CMake 3.22.1. The workflow pins MojoExec and Android GLFW commits, verifies their source revisions, requires their shared libraries in the APK, audits all packaged ARM64 ELF dependencies and emits SHA-256 provenance. This editing session did not run GitHub Actions or build an APK; the workflow and package are therefore not claimed as hosted-CI verified.
+
+## Adaptive FPS and stutter profile
+
+Each instance has an `Automatic FPS & stutter optimization` switch. During launch preflight, AXIS detects total device RAM, available CPU cores, Android thermal severity and display refresh rate. It chooses a Low, Balanced, High or Thermal Safe profile and writes a conservative set of native Minecraft `options.txt` settings before the game client initializes and the player opens a world. The profile adjusts FPS cap, render distance, simulation distance, graphics quality, particles, entity distance, mipmaps, biome blend, VSync, ambient occlusion and entity shadows. The profile is not a live frame-time controller; it cannot promise to eliminate every stutter. When automatic mode is disabled, AXIS restores only the settings keys it owns and leaves unrelated player settings intact.
 
 ## Game process lifetime and notification
 

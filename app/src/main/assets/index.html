@@ -122,7 +122,8 @@
             <div><label class="field-label" for="instance-render-scale">Render scale</label><select id="instance-render-scale" class="text-input select-input"><option value="0.50">50%</option><option value="0.60">60%</option><option value="0.70">70%</option><option value="0.75">75%</option><option value="0.80">80%</option><option value="0.90">90%</option><option value="1.00">100%</option></select></div>
             <div><label class="field-label" for="instance-vsync">VSync</label><select id="instance-vsync" class="text-input select-input"><option value="on">On</option><option value="off">Off</option></select></div>
           </div>
-          <div class="field-hint">FPS cap, render scale, VSync, dan renderer preference diteruskan sebagai properti JVM AXIS. EGL host diagnostik menerapkan swap interval; render scale belum mengubah framebuffer Minecraft sampai renderer native terintegrasi. Batas RAM dihitung dari memori perangkat.</div>
+          <label class="shader-toggle" for="instance-auto-performance"><input id="instance-auto-performance" type="checkbox" checked><span class="toggle-visual"></span><span><b>Automatic FPS & stutter optimization</b><small>AXIS memilih profil Low / Balanced / High / Thermal Safe dari RAM, CPU, suhu dan refresh rate, lalu menerapkannya ke opsi Minecraft sebelum client dan world dimuat.</small></span></label>
+          <div class="field-hint">FPS cap, render scale dan VSync manual tetap disimpan terpisah. Profil otomatis menurunkan render distance, simulation distance, efek, entity distance dan mipmap sesuai kondisi perangkat. Ini pengaturan pra-muat, bukan pengubah render loop live.</div>
           <button class="button button-primary" data-action="save-instance-options">Save launch profile</button>
           <button class="button button-ghost" data-action="save-instance-graphics-options">Save graphics profile</button>
         </div>

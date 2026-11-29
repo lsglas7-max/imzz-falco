@@ -1,8 +1,10 @@
-AXIS v1.32.0 source archive integrity
+IMZYY AXIS LAUNCHER LITE v1.33.0 SOURCE CHECKSUMS
 
-SOURCE-FILES.sha256 is embedded in this archive and contains SHA-256 values for every project file.
-Run: sha256sum -c SOURCE-FILES.sha256
-Or run: ./scripts/verify_source_checksums.sh
+SOURCE-FILES.sha256 contains SHA-256 hashes for every packaged source/documentation file
+except SOURCE-FILES.sha256 itself. Verify after extraction with:
 
-The final ZIP container hash is supplied in the detached .zip.sha256 file next to the ZIP.
-That detached hash must remain outside this archive: inserting the final ZIP hash into the ZIP would change the ZIP bytes and invalidate the hash.
+  ./scripts/verify_source_checksums.sh
+
+The checksum of the complete ZIP archive is intentionally stored outside the archive
+in the sibling file with suffix .zip.sha256. Adding a ZIP's own final hash into that
+same ZIP would change the ZIP bytes and therefore change the hash recursively.

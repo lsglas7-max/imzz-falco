@@ -349,8 +349,8 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String saveInstanceGraphicsOptions(String id, String fpsLimit, String renderScale, String vsync) {
-            return backend.saveInstanceGraphicsOptions(id, fpsLimit, renderScale, vsync);
+        public String saveInstanceGraphicsOptions(String id, String fpsLimit, String renderScale, String vsync, boolean autoPerformanceEnabled) {
+            return backend.saveInstanceGraphicsOptions(id, fpsLimit, renderScale, vsync, autoPerformanceEnabled);
         }
 
         @JavascriptInterface

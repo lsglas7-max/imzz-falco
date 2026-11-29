@@ -36,8 +36,17 @@ fi
 export ANDROID_NDK_HOME
 export LWJGL_BUILD_ARCH=arm64
 export JAVA8_HOME
+# The upstream script uses `yes | ant`; coreutils can print a harmless Broken pipe
+# after Ant finishes reading. Keep that noise out of CI without changing the pinned source.
+YES_WRAPPER="$(mktemp -d)"
+trap 'rm -rf "$YES_WRAPPER"' EXIT
+cat > "$YES_WRAPPER/yes" <<'YES_EOF'
+#!/usr/bin/env bash
+exec /usr/bin/yes "$@" 2>/dev/null
+YES_EOF
+chmod 700 "$YES_WRAPPER/yes"
 pushd "$SOURCE_DIR" >/dev/null
-bash ci_build_android.bash
+PATH="$YES_WRAPPER:$PATH" bash ci_build_android.bash
 popd >/dev/null
 
 OUTPUT_DIR="$SOURCE_DIR/bin/out"
@@ -56,11 +65,22 @@ CORE="$(find_one liblwjgl.so)"
 [[ -n "$CORE" ]] || { echo "Missing liblwjgl.so from Android build." >&2; exit 8; }
 ARGS+=(--library "core=$CORE")
 
-for MODULE in glfw opengl openal; do
+# The pinned LWJGL fork does not emit liblwjgl_glfw.so from ci_build_android.bash.
+# Requiring that desktop-style JNI output incorrectly rejected a successful build.
+# The app separately builds Android libglfw.so, but its Mojang LWJGL Java/JNI
+# compatibility layer must still be verified before a Minecraft client can run.
+# Keep this optional for alternate forks that do produce the JNI module.
+for MODULE in opengl openal; do
   FILE="$(find_one "liblwjgl_${MODULE}.so")"
   [[ -n "$FILE" ]] || { echo "Missing required Android LWJGL module: liblwjgl_${MODULE}.so" >&2; exit 9; }
   ARGS+=(--library "$MODULE=$FILE")
 done
+GLFW_JNI="$(find_one liblwjgl_glfw.so)"
+if [[ -n "$GLFW_JNI" ]]; then
+  ARGS+=(--library "glfw=$GLFW_JNI")
+else
+  echo "INFO: Android GLFW is a separate platform/stub dependency; no LWJGL GLFW JNI .so was emitted by this pinned build."
+fi
 
 while IFS= read -r FILE; do
   BASE="$(basename "$FILE")"

@@ -9,6 +9,8 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
+import android.view.Display;
+import android.view.WindowManager;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -947,6 +949,7 @@ final class AxisBackend {
             item.put("fpsLimit", 60);
             item.put("renderScale", 1.0d);
             item.put("vsync", true);
+            item.put("autoPerformanceEnabled", true);
             item.put("created", System.currentTimeMillis());
             item.put("status", "Local instance data only");
             writeAtomic(new File(dir, "instance.json"), item.toString(2).getBytes(StandardCharsets.UTF_8));
@@ -1139,7 +1142,7 @@ final class AxisBackend {
         } catch (Exception e) { return error("Gagal menyimpan renderer preference: " + safeMessage(e)); }
     }
 
-    String saveInstanceGraphicsOptions(String id, String fpsText, String renderScaleText, String vsyncText) {
+    String saveInstanceGraphicsOptions(String id, String fpsText, String renderScaleText, String vsyncText, boolean autoPerformanceEnabled) {
         InstanceRef ref = findInstance(id, getInstances());
         if (!ref.isValid) return error("Instance tidak ditemukan.");
         try {
@@ -1157,11 +1160,20 @@ final class AxisBackend {
             ref.item.put("fpsLimit", fps);
             ref.item.put("renderScale", scale);
             ref.item.put("vsync", "on".equals(vsync));
+            ref.item.put("autoPerformanceEnabled", autoPerformanceEnabled);
             ref.item.put("graphicsOptionsStatus", "SAVED_ONLY;MINECRAFT_FRAME_LOOP_AND_FRAMEBUFFER_NOT_CONNECTED");
+            if (!autoPerformanceEnabled) {
+                File instanceDir = resolveInstanceDir(id);
+                File gameDir = instanceDir == null ? null : new File(instanceDir, ".minecraft");
+                if (gameDir != null && gameDir.isDirectory()) instanceAssets.restoreAutomaticPerformanceProfile(gameDir);
+            }
             writeAtomic(new File(new File(instancesDir, id), "instance.json"), ref.item.toString(2).getBytes(StandardCharsets.UTF_8));
             saveInstances(ref.item, id, false);
             dispatchState();
-            return success("Preferensi grafis disimpan. FPS cap, VSync, dan render scale belum mengubah Minecraft sampai loop GLFW dan framebuffer game terhubung.", ref.item);
+            String message = autoPerformanceEnabled
+                    ? "Preferensi grafis disimpan. AXIS memilih profil Low/Balanced/High/Thermal Safe dari RAM, CPU, suhu dan refresh rate saat launch, lalu menerapkannya sebelum client/world dimuat. Ini optimasi pra-muat, bukan FPS controller live."
+                    : "Preferensi grafis disimpan. Auto performance dimatikan; opsi grafis asli dipulihkan tanpa menghapus pengaturan Minecraft lain. FPS cap manual belum mengendalikan render loop Minecraft.";
+            return success(message, ref.item);
         } catch (NumberFormatException exception) {
             return error("FPS cap dan render scale harus berupa angka yang valid.");
         } catch (Exception exception) {
@@ -2498,6 +2510,20 @@ final class AxisBackend {
         File nativeLibraryDir = lwjglNativeBundles.prepareChildNativeDirectory(
                 apkNativeLibraryDir, lwjglMajor, lwjglVersion, requiredLwjglModules);
         File runtimeNativeDir = new File(new File(cacheDir, "minecraft-native"), instanceId + File.separator + versionId);
+        boolean autoPerformanceEnabled = active.item.optBoolean("autoPerformanceEnabled", true);
+        if (autoPerformanceEnabled) {
+            MinecraftPerformanceOptimizer.Profile performanceProfile = detectAutomaticPerformanceProfile();
+            JSONObject appliedProfile = instanceAssets.applyAutomaticPerformanceProfile(gameDir, performanceProfile);
+            active.item.put("autoPerformanceLastProfile", performanceProfile.label());
+            active.item.put("autoPerformanceLastAppliedAt", System.currentTimeMillis());
+            active.item.put("autoPerformanceStatus", "OPTIONS_TXT_PRELAUNCH_PROFILE_APPLIED_NOT_LIVE_FPS_CONTROL");
+            writeAtomic(new File(new File(instancesDir, instanceId), "instance.json"), active.item.toString(2).getBytes(StandardCharsets.UTF_8));
+            saveInstances(active.item, instanceId, false);
+            log("Applied Minecraft auto performance profile: " + appliedProfile.optString("profile", performanceProfile.label())
+                    + " / " + performanceProfile.fpsCap + " FPS cap / render distance " + performanceProfile.renderDistance);
+        } else {
+            instanceAssets.restoreAutomaticPerformanceProfile(gameDir);
+        }
         int minMemory = active.item.optInt("minRamMb", 384);
         int maxMemory = active.item.optInt("maxRamMb", 1536);
         String extraJvmArgs = active.item.optString("jvmArgs", "");
@@ -2509,6 +2535,33 @@ final class AxisBackend {
                 runtimeNativeDir, context.getResources().getDisplayMetrics().widthPixels,
                 context.getResources().getDisplayMetrics().heightPixels, minMemory, maxMemory,
                 extraJvmArgs, serverAddress, rendererPreference, fpsLimit, renderScale, vsync);
+    }
+
+    private MinecraftPerformanceOptimizer.Profile detectAutomaticPerformanceProfile() {
+        long totalRamBytes = 0L;
+        try {
+            ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager != null) {
+                ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+                manager.getMemoryInfo(memory);
+                totalRamBytes = memory.totalMem;
+            }
+        } catch (Exception ignored) { }
+        int thermalStatus = MinecraftPerformanceOptimizer.THERMAL_NONE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                PowerManager manager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                if (manager != null) thermalStatus = manager.getCurrentThermalStatus();
+            } catch (Exception ignored) { }
+        }
+        float refreshRate = 60.0f;
+        try {
+            WindowManager manager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+            Display display = manager == null ? null : manager.getDefaultDisplay();
+            if (display != null && display.getRefreshRate() >= 30.0f) refreshRate = display.getRefreshRate();
+        } catch (Exception ignored) { }
+        return MinecraftPerformanceOptimizer.select(totalRamBytes,
+                Runtime.getRuntime().availableProcessors(), thermalStatus, refreshRate);
     }
 
     private static boolean isCanonicalChild(File child, File parent) {

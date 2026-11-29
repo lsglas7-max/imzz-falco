@@ -1,4 +1,4 @@
-# Feature matrix — v1.32.0
+# Feature matrix — v1.33.0
 
 | Area | Status | Evidence and boundary |
 |---|---|---|
@@ -17,7 +17,8 @@
 | OpenAL Soft | source build definition and JLI audio environment wired | `libopenal.so` is built for Android/OpenSL and loaded beside the matching LWJGL OpenAL JNI module. Actual Minecraft playback/shutdown remains a device test. |
 | LWJGL OpenAL | included in pinned LWJGL 3.3.3 Android bundle build path; device audio unverified | CI expects `liblwjgl_openal.so` in the version-matched ARM64 bundle and the JLI host exports `ALSOFT_DRIVERS=opensl`. |
 | Mojang Android/Bionic natives | **incomplete** | Desktop native classifiers are not Android libraries; complete per-library Android/Bionic replacements remain absent. |
-| FPS/VSync/render scale | saved preference / helper only | Minecraft's actual render loop does not consume these values. |
+| Automatic FPS / stutter profile | source implemented; device effect unverified | The per-instance toggle selects Low/Balanced/High/Thermal Safe from RAM, CPU core count, Android thermal status and display refresh. It writes render/simulation distance, graphics quality, particles, entity distance, mipmaps, VSync and FPS cap to `options.txt` immediately before launch, so Minecraft reads the profile before a world loads. This is not a live render-loop controller. Restore changes only AXIS-managed keys and preserves unrelated player settings. |
+| Manual render scale | preference only | The renderer has not yet connected the render-scale value to Minecraft's framebuffer. |
 | Multiplayer | launch handoff only | No successful in-game Android Minecraft server join has been demonstrated. |
 | GitHub Actions | workflow configured; hosted result unknown | Workflow will fetch pinned upstream commits, build native modules, audit APK dependency closure and upload provenance. The hosted run is configured but has not been executed from this local workspace. |
 | Android ARM64 Minecraft gameplay | **not verified** | No device-side world render, audio, touch, server join or long-session test was performed. |

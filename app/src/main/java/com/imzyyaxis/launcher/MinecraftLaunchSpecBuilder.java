@@ -278,7 +278,9 @@ final class MinecraftLaunchSpecBuilder {
         LinkedHashSet<String> modules = new LinkedHashSet<>();
         if (major == 3) {
             modules.add("core");
-            modules.add("glfw");
+            // The app's Android libglfw.so is built separately from the LWJGL
+            // native bundle. The Mojang org.lwjgl.glfw Java/JNI replacement
+            // is a separate runtime gate and must be verified before Play is ready.
             modules.add("opengl");
             modules.add("openal");
         } else {
@@ -297,6 +299,8 @@ final class MinecraftLaunchSpecBuilder {
                 String role = null;
                 if ("lwjgl".equals(artifact)) role = "core";
                 else if (major == 3 && artifact.startsWith("lwjgl-")) role = artifact.substring("lwjgl-".length());
+                // The platform GLFW stub replaces the desktop LWJGL GLFW native module.
+                if (major == 3 && "glfw".equals(role)) continue;
                 if (role != null && role.matches("[a-z0-9_-]{1,32}")) modules.add(role);
             }
         }

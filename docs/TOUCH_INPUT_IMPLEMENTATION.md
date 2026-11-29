@@ -1,6 +1,6 @@
-# Touch input implementation — current status v1.32.0
+# Touch input implementation — current status v1.33.0
 
-v1.32.0 adds an Android `AxisGameSurfaceActivity` in the dedicated `:axis_game` process. It owns the visible `SurfaceView`, passes the same Android `Surface` into the pinned GLFW Android adapter, and dispatches touch, key, mouse, scroll and text events to that adapter while the embedded JLI JVM runs in the same process. AXIS still reports in-game controls as unverified until the exact LWJGL JNI bundle builds in CI, Minecraft creates its GLFW window, and a physical device confirms movement/camera/audio. The previous diagnostic Surface mode remains available separately.
+v1.33.0 adds an Android `AxisGameSurfaceActivity` in the dedicated `:axis_game` process. It owns the visible `SurfaceView`, passes the same Android `Surface` into the pinned GLFW Android adapter, and dispatches touch, key, mouse, scroll and text events to that adapter while the embedded JLI JVM runs in the same process. AXIS still reports in-game controls as unverified until the exact LWJGL JNI bundle builds in CI, Minecraft creates its GLFW window, and a physical device confirms movement/camera/audio. The previous diagnostic Surface mode remains available separately.
 
 # AXIS multi-touch input implementation — v1.26.0
 
