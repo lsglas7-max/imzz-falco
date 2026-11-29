@@ -210,8 +210,24 @@ jobs:
         env:
           AXIS_MICROSOFT_CLIENT_ID: ${{ secrets.AXIS_MICROSOFT_CLIENT_ID }}
         run: |
-          set -euo pipefail
-          ./gradlew --no-daemon --max-workers=2 --stacktrace --warning-mode=all --console=plain clean :app:testAxisRuntimeBridge :axis-desktop:test :axis-desktop:jar testDebugUnitTest lintDebug assembleDebug 2>&1 | tee "$RUNNER_TEMP/axis-gradle-build.log"
+          set -uo pipefail
+          # Maven Central / Google Maven kadang membalas 429 atau timeout dari runner GitHub.
+          # Ulangi hanya untuk kegagalan jaringan; error kompilasi asli tetap langsung gagal.
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon --max-workers=2 --stacktrace --warning-mode=all --console=plain clean :app:testAxisRuntimeBridge :axis-desktop:test :axis-desktop:jar testDebugUnitTest lintDebug assembleDebug 2>&1 | tee "$RUNNER_TEMP/axis-gradle-build.log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eq 'Received status code (429|5[0-9][0-9])|Could not GET|Could not HEAD|Read timed out|Connection reset|Remote host terminated' "$RUNNER_TEMP/axis-gradle-build.log"; then
+              echo "Gradle gagal karena jaringan repository (percobaan $attempt/3). Coba lagi setelah jeda."
+              cp "$RUNNER_TEMP/axis-gradle-build.log" "$RUNNER_TEMP/axis-gradle-build-attempt-$attempt.log"
+              sleep $((attempt * 45))
+              continue
+            fi
+            exit "$status"
+          done
+          exit 1
 
       - name: Upload Gradle diagnostics even when a build step fails
         if: always()
@@ -220,6 +236,7 @@ jobs:
           name: IMZYY-AXIS-LAUNCHER-LITE-v1.30.0-build-diagnostics
           path: |
             ${{ runner.temp }}/axis-gradle-build.log
+            ${{ runner.temp }}/axis-gradle-build-attempt-*.log
             ${{ runner.temp }}/axis-gradle-wrapper.log
             app/build/reports/
             app/build/outputs/logs/
