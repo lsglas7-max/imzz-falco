@@ -294,4 +294,6 @@ set_target_properties(GL PROPERTIES
         VERSION ""
         SOVERSION ""
         LIBRARY_OUTPUT_DIRECTORY "${AXIS_ANDROID_LIBRARY_OUTPUT_DIRECTORY}")
-target_link_libraries(GL PRIVATE android log dl EGL GLESv2 m)
+# GL4ES already calls target_link_libraries(GL ...) with the plain signature, and
+# CMake forbids mixing plain and PRIVATE/PUBLIC keyword signatures on one target.
+target_link_libraries(GL android log dl EGL GLESv2 m)
