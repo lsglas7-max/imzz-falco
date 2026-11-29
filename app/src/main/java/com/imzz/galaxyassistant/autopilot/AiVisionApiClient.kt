@@ -3,7 +3,7 @@ package com.imzz.galaxyassistant.autopilot
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
-import com.imzz.galaxyassistant.BuildConfig
+import com.imzyyaxis.launcher.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream

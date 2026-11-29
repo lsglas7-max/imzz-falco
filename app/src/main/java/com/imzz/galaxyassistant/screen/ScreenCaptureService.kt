@@ -24,7 +24,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.imzz.galaxyassistant.EmergencyStopReceiver
 import com.imzz.galaxyassistant.MainActivity
-import com.imzz.galaxyassistant.R
+import com.imzyyaxis.launcher.R
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean

@@ -209,6 +209,8 @@ jobs:
         shell: bash
         env:
           AXIS_MICROSOFT_CLIENT_ID: ${{ secrets.AXIS_MICROSOFT_CLIENT_ID }}
+          GALAXY_AI_API_URL: ${{ vars.GALAXY_AI_API_URL }}
+          GALAXY_AI_API_URL_2: ${{ vars.GALAXY_AI_API_URL_2 }}
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --max-workers=2 --stacktrace --warning-mode=all --console=plain clean :app:testAxisRuntimeBridge :axis-desktop:test :axis-desktop:jar testDebugUnitTest lintDebug assembleDebug 2>&1 | tee "$RUNNER_TEMP/axis-gradle-build.log"
