@@ -8,3 +8,6 @@ local.properties
 __pycache__/
 *.py[cod]
 /tests/axis_input_router_test
+
+# Pinned upstream sources are checked out only during CI native builds.
+/third_party/

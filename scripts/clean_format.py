@@ -13,14 +13,16 @@ SUFFIXES = {
     ".pro", ".yml", ".yaml", ".py", ".md", ".bat", ".sh",
     ".json", ".cmake", ".txt", ".kts", ".toml",
 }
-EXCLUDED_PARTS = {".git", ".gradle", "build", "dist"}
+# Do not rewrite or enforce AXIS formatting rules on vendored/upstream sources.
+# GitHub Actions checks out pinned LWJGL under third_party/ before this check.
+EXCLUDED_PARTS = {".git", ".gradle", "build", "dist", "third_party", "vendor"}
 
-def collect_files() -> list[Path]:
+def collect_files(root: Path = ROOT) -> list[Path]:
     files: list[Path] = []
-    for path in ROOT.rglob("*"):
+    for path in root.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in SUFFIXES:
             continue
-        if any(part in EXCLUDED_PARTS for part in path.relative_to(ROOT).parts):
+        if any(part in EXCLUDED_PARTS for part in path.relative_to(root).parts):
             continue
         files.append(path)
     return sorted(files)

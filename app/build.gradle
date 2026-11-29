@@ -17,8 +17,8 @@ android {
         applicationId 'com.imzyyaxis.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 36
-        versionName '1.34.0-lwjgl-openal-skin-studio'
+        versionCode 37
+        versionName '1.35.0-ci-format-exclusion'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
         externalNativeBuild {

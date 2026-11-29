@@ -1,42 +1,33 @@
-# IMZYY AXIS LAUNCHER LITE — v1.34.0 OpenAL Native Fix + Skin Studio
+# IMZYY AXIS LAUNCHER LITE — v1.35.0 CI Format Exclusion
 
-AXIS tetap menjadi launcher milik Imzyy. Rilis source ini menambahkan bootstrap runtime Java Android/Bionic, host JLI dalam proses game khusus, pengikatan Android Surface/ANativeWindow, persiapan EGL melalui MojoExec, input GLFW Android, dan jalur build native LWJGL 3.3.3 ARM64.
+AXIS is Imzyy’s Minecraft launcher project. This source release carries forward the Java runtime management, Minecraft instance/file installation, Android/Bionic native build pipeline, Skin Studio and per-instance automatic graphics profile work from v1.34.0.
 
-## What's new in v1.34.0
+## What's new in v1.35.0
 
-- Android Activity `:axis_game` owns the game `SurfaceView`, native `ANativeWindow` reference, GLFW Android adapter, EGL bootstrap and embedded JLI invocation in one process.
-- Runtime validation now requires ARM64 `libjvm.so`, `libjli.so`, and the exported `JLI_Launch` symbol before launch.
-- Minecraft arguments are passed to `JLI_Launch`; the former separate `linker64` child JVM launch path is no longer used by the game-launch flow.
-- Touch, keyboard, mouse buttons, cursor and scroll events are routed to the Android GLFW adapter from the game process.
-- AXIS builds Android/Bionic LWJGL 3.3.3 native modules from an immutable source commit in GitHub Actions, validates ELF64/AArch64 and packages per-file SHA-256 metadata. The app auto-imports this bundle only when Minecraft metadata declares the exact matching LWJGL version.
-- MobileGlues/GL4ES renderer selection and OpenAL Soft/OpenSL environment are prepared for the embedded JVM.
-- Native stack provenance, CI checks and source-level regression tests are updated to v1.34.0.
-- Fixed the pinned LWJGL CI check: the Ant build must produce only `liblwjgl.so` and `liblwjgl_opengl.so`; OpenAL Soft is built separately by app CMake as `libopenal.so`, and Android GLFW is built separately as `libglfw.so`. Neither `liblwjgl_openal.so` nor `liblwjgl_glfw.so` is falsely required.
-- Important GLFW boundary: the app's Android `libglfw.so` plus AXIS Surface/input adapter are present, but the replacement `org.lwjgl.glfw` Java/JNI compatibility layer for Mojang's standard LWJGL client is not yet proven end-to-end. Fixing the CI filename check does not by itself make Minecraft's GLFW initialization playable.
-- Added a per-instance Automatic FPS & Stutter Optimization toggle. AXIS chooses Low/Balanced/High/Thermal Safe from RAM, CPU, thermal status and display refresh, then writes conservative Minecraft graphics options before client/world load.
-- Auto-profile restore now reverts only AXIS-managed option keys, preserving other `options.txt` changes made while playing.
-- Added host-runnable profile tests and updated CI to execute them.
+- Fixed the GitHub Actions formatting check that scanned thousands of upstream LWJGL files after the pinned source repository was checked out into `third_party/lwjgl3-android`.
+- `scripts/clean_format.py` now excludes `third_party/` and `vendor/` from first-party formatting checks. AXIS-owned source files remain checked; vendored sources are not rewritten by the formatter.
+- Added `tests/test_clean_format.py` to prove that checked-out third-party files are excluded while project-owned files are still included. The test is part of GitHub Actions unit tests and Python compilation checks.
+- Added the new formatting regression test and exclusion contract to `scripts/verify_project.py`.
+- Added `/third_party/` to `.gitignore` because the CI-only LWJGL checkout is external build input, not part of the AXIS source archive.
 
-## Important verification status
+## Existing AXIS capabilities carried forward
 
-This release contains the source integration, CI repair and adaptive pre-launch graphics profile; it is **not a device-certified playable Minecraft build**. The current environment cannot download the pinned Gradle distribution or provide Android SDK/NDK, so a local APK build could not be completed. The JRE import, Android/Bionic LWJGL cross-build, JLI invocation, LWJGL JNI loading, EGL/GLFW window creation, OpenAL playback and Minecraft 1.21 boot still require successful GitHub Actions APK output and physical-device testing. AXIS keeps gameplay/native execution capabilities fail-closed until those runtime checks pass.
+- Minecraft release files, instances, Java runtime import and Android ARM64 JRE bootstrap.
+- Android/Bionic LWJGL 3.3.3 native bundle build and validation, OpenAL Soft packaging and Android GLFW platform build.
+- Compatibility boundary: the standard Minecraft client calls Java `org.lwjgl.glfw`. AXIS carries the Android `libglfw.so` platform library and input bridge, but the replacement Java/JNI LWJGL GLFW adapter is not yet proven end-to-end; fixing the source-format check does not by itself make Minecraft's GLFW initialization playable.
+- Skin Studio model preview and skin import path from v1.34.0.
+- Per-instance automatic graphics profile applied before Minecraft client launch.
 
-## Build and test
+## Verification status
 
-Run the offline source tests with:
+This release fixes the specific source-formatting failure shown in the GitHub Actions log. Local source checks and regression tests can verify the formatter's exclusion policy. A green hosted GitHub Actions run and a successfully built APK are **not** claimed until this source is pushed and the actual workflow completes. Minecraft's native window/render/audio/input behavior still requires testing on the target Android device.
+
+## Verify source checksums
+
+After extracting the archive, run:
 
 ```bash
-python3 -m unittest tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py -v
+./scripts/verify_source_checksums.sh
 ```
 
-The GitHub Actions workflow checks out the pinned Android/Bionic LWJGL source, builds and validates the ARM64 native bundle manifest, runs source/JNI/native tests, then builds the Android APK with the pinned Android SDK, NDK, CMake and Gradle toolchain. Local test results and limits are recorded in `docs/LOCAL_VALIDATION_V1_34.0.md`. Verify a downloaded source archive with `./scripts/verify_source_checksums.sh`; verify the ZIP itself with its external `.zip.sha256` sidecar.
-
-Use `docs/TERMUX_GITHUB_COMMANDS.md` to push the source to the configured GitHub repository and run the **Build IMZYY AXIS Launcher Lite v1.34.0 APK** workflow. This archive contains source, not a prebuilt APK.
-
-## v1.34.0 fixes
-
-- Correct the Android LWJGL bundle contract: require `liblwjgl.so` and `liblwjgl_opengl.so`; OpenAL Soft is the APK native `libopenal.so`, not a fictional `liblwjgl_openal.so` module.
-- Align build script, ZIP packager, Android importer and launch preflight module matching with that contract.
-- Load OpenAL Soft and LWJGL core in the reflective audio adapter; avoid duplicate `ALC.create()` and double teardown.
-- Skin Studio now loads a normalized local PNG preview and maps its UV regions to a cuboid head/body/arms/legs model, with Classic/Slim and rotation controls. Legacy 64×32 skins duplicate their old right-limb UVs into modern left-limb slots so the preview has no blank arms or legs.
-- Local checks still cannot replace GitHub-hosted NDK build and physical-device Minecraft gameplay verification.
+The complete ZIP's own SHA-256 is supplied in the sibling `.zip.sha256` file.

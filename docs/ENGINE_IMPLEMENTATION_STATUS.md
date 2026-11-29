@@ -190,3 +190,10 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 - Updated the build script, packager, manifest importer, exact-version runtime selection, reflective adapter, CI bundle assertions and validation tests to use the real library roles.
 - Skin Studio now normalizes imported local PNG textures and previews the Minecraft head, torso, arms and legs with UV texture regions. Classic/Slim arm models and rotation controls are available. Legacy 64×32 skins duplicate their right-limb UV regions into the modern left-limb slots for a complete preview.
 - Host-side source checks are not a substitute for the GitHub Android NDK/APK build or on-device Minecraft audio/window/render testing.
+
+## v1.35.0 source-format CI regression fix
+
+- GitHub Actions checks out the pinned upstream LWJGL repository under `third_party/lwjgl3-android` before running source formatting validation.
+- The AXIS formatter now excludes `third_party/` and `vendor/` dependency trees, so upstream files are not treated as first-party formatting violations and are never rewritten by `--fix`.
+- Added `tests/test_clean_format.py` to prove upstream dependency trees are excluded while AXIS-owned source files remain checked. The new test is included in the CI unittest and Python compilation commands.
+- Source-level checks can verify this exclusion, but a green hosted GitHub Actions run and successful APK build still require a new push and CI execution.
