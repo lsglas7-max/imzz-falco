@@ -65,12 +65,12 @@ CORE="$(find_one liblwjgl.so)"
 [[ -n "$CORE" ]] || { echo "Missing liblwjgl.so from Android build." >&2; exit 8; }
 ARGS+=(--library "core=$CORE")
 
-# The pinned LWJGL fork does not emit liblwjgl_glfw.so from ci_build_android.bash.
-# Requiring that desktop-style JNI output incorrectly rejected a successful build.
-# The app separately builds Android libglfw.so, but its Mojang LWJGL Java/JNI
-# compatibility layer must still be verified before a Minecraft client can run.
-# Keep this optional for alternate forks that do produce the JNI module.
-for MODULE in opengl openal; do
+# The pinned LWJGL fork emits core + opengl JNI modules. OpenAL is NOT a
+# liblwjgl_openal.so module: LWJGL's Java OpenAL binding loads OpenAL Soft
+# directly as libopenal.so, which AXIS builds separately through app CMake.
+# GLFW is also a separate Android platform library (libglfw.so), not a
+# liblwjgl_glfw.so artifact from this Ant build.
+for MODULE in opengl; do
   FILE="$(find_one "liblwjgl_${MODULE}.so")"
   [[ -n "$FILE" ]] || { echo "Missing required Android LWJGL module: liblwjgl_${MODULE}.so" >&2; exit 9; }
   ARGS+=(--library "$MODULE=$FILE")

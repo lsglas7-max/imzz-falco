@@ -11,7 +11,7 @@ public final class AxisLwjglOpenALAdapterTest {
             if (result == null || !result.contains("\"ok\":false") || !result.contains("\"open\":false")) {
                 throw new AssertionError("Missing LWJGL OpenAL modules must return a closed/failed status.");
             }
-            if (!result.contains("\"backend\":\"LWJGL-OpenAL-JNI\"")) {
+            if (!result.contains("\"backend\":\"LWJGL-OpenAL-Soft\"")) {
                 throw new AssertionError("LWJGL OpenAL adapter identity is missing from diagnostic status.");
             }
             if (!result.contains("\"error\":\"")) {

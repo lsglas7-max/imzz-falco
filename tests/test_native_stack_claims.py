@@ -37,10 +37,12 @@ class NativeStackClaimTests(unittest.TestCase):
 
     def test_android_lwjgl_build_does_not_require_nonexistent_glfw_jni(self):
         script = (ROOT / "scripts/build_android_lwjgl_bundle.sh").read_text(encoding="utf-8")
-        self.assertIn('for MODULE in opengl openal', script)
+        self.assertIn('for MODULE in opengl', script)
         self.assertIn('GLFW_JNI="$(find_one liblwjgl_glfw.so)"', script)
         self.assertIn('if [[ -n "$GLFW_JNI" ]]', script)
         self.assertNotIn('Missing required Android LWJGL module: liblwjgl_glfw.so', script)
+        self.assertNotIn('Missing required Android LWJGL module: liblwjgl_openal.so', script)
+        self.assertIn('libopenal.so', (ROOT / "app/src/main/cpp/CMakeLists.txt").read_text(encoding="utf-8"))
 
     def test_adaptive_fps_toggle_is_connected_to_launch_preflight(self):
         html = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
@@ -54,6 +56,12 @@ class NativeStackClaimTests(unittest.TestCase):
         self.assertIn("THERMAL_SAFE", optimizer)
         self.assertIn("displayRefreshHz >= 165.0f", optimizer)
 
+    def test_ci_validates_actual_lwjgl_bundle_roles_after_cross_build(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        self.assertIn('Pinned Android LWJGL bundle manifest and native files: PASS', workflow)
+        self.assertIn('if "openal" in modules:', workflow)
+        self.assertIn('lib/arm64-v8a/liblwjgl_opengl.so', workflow)
+
     def test_source_checksum_verifier_is_included(self):
         verifier = ROOT / "scripts/verify_source_checksums.sh"
         self.assertTrue(verifier.is_file())
@@ -61,6 +69,22 @@ class NativeStackClaimTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("org.lwjgl.glfw", readme)
         self.assertIn("does not by itself make Minecraft's GLFW initialization playable", readme)
+
+    def test_skin_studio_builds_textured_minecraft_character_model(self):
+        html = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
+        js = (ROOT / "app/src/main/assets/axis.js").read_text(encoding="utf-8")
+        css = (ROOT / "app/src/main/assets/axis-premium.css").read_text(encoding="utf-8")
+        backend = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java").read_text(encoding="utf-8")
+        activity = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn('id="skin-stage"', html)
+        self.assertIn('data-action="skin-model"', html)
+        self.assertIn('skin-face', js)
+        self.assertIn('background-size:256px 256px', css)
+        self.assertIn('String getSkinPreview(String fileName)', backend)
+        self.assertIn('getSkinPreview(String fileName)', activity)
+        self.assertIn('copyLegacySkinUv', backend)
+        self.assertIn('targetHeight == 32', backend)
+        self.assertIn('source.getHeight() * 64 / source.getWidth()', backend)
 
     def test_multiplayer_join_not_claimed(self):
         self.assertIn('c.put("multiplayerJoin", false)', self.backend)
@@ -86,8 +110,8 @@ class NativeStackClaimTests(unittest.TestCase):
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "35")
-        self.assertEqual(version_name.group(1), "1.33.0-android-game-engine-fps")
+        self.assertEqual(version_code.group(1), "36")
+        self.assertEqual(version_name.group(1), "1.34.0-lwjgl-openal-skin-studio")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")

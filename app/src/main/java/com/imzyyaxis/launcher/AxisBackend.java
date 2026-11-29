@@ -5,10 +5,15 @@ import android.content.Context;
 import android.content.pm.ConfigurationInfo;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
+import android.util.Base64;
 import android.view.Display;
 import android.view.WindowManager;
 
@@ -260,7 +265,7 @@ final class AxisBackend {
         c.put("rendererPluginAbi", true);
         c.put("rendererAdapterModulesBundled", false);
         c.put("openAlAudioHost", true); // AXIS diagnostic host source is present.
-        c.put("openAlLwjglAdapterSourcePresent", true); // OpenAL Soft and the version-matched LWJGL binding are prepared in the native bundle.
+        c.put("openAlLwjglAdapterSourcePresent", true); // LWJGL Java binding uses liblwjgl.so + APK-provided libopenal.so; no liblwjgl_openal.so exists in this fork.
         c.put("openAlNativeModuleVerified", false); // Set only after inspecting the built APK.
         c.put("nativeInputRouter", AxisNativeEngine.isLoaded());
         c.put("gameProcessLifecycle", true); // Generic child-process wait/stop/shutdown primitives.
@@ -375,7 +380,12 @@ final class AxisBackend {
             if (entries != null) for (int moduleIndex = 0; moduleIndex < entries.length(); moduleIndex++) {
                 modules.add(entries.optString(moduleIndex, ""));
             }
-            if (modules.containsAll(requiredLwjglModules)) {
+            Set<String> requiredNativeModules = new HashSet<>(requiredLwjglModules);
+            if (requiredLwjglVersion.startsWith("3.")) {
+                requiredNativeModules.remove("openal");
+                requiredNativeModules.remove("glfw");
+            }
+            if (modules.containsAll(requiredNativeModules)) {
                 exactLwjglBundleAvailable = true;
                 exactLwjglBundle = bundle;
                 break;
@@ -425,7 +435,8 @@ final class AxisBackend {
         status.put("openAlNativeModulePackaged", hasNativeLibrary("libopenal.so"));
         status.put("openAlNativeModuleVerified", false);
         status.put("openAlLwjglAdapterSourcePresent", true);
-        status.put("openAlLwjglJniBindingAvailable", exactLwjglBundleAvailable && requiredLwjglModules.contains("openal"));
+        status.put("openAlLwjglBindingDependenciesAvailable", exactLwjglBundleAvailable
+                && requiredLwjglModules.contains("openal") && hasNativeLibrary("libopenal.so"));
         status.put("openAlIntegrated", false);
         status.put("openAlDevicePlaybackVerified", false);
         status.put("mobileGluesNativeLibraryPackaged", hasNativeLibrary("libmobileglues.so"));
@@ -2004,6 +2015,77 @@ final class AxisBackend {
         StringBuilder out = new StringBuilder();
         for (byte b : md.digest()) out.append(String.format(Locale.ROOT, "%02x", b & 0xff));
         return out.toString();
+    }
+
+    String getSkinPreview(String fileName) {
+        if (fileName == null || !fileName.matches("skin-[0-9]{10,20}\\.png")) return "";
+        Bitmap source = null;
+        Bitmap normalized = null;
+        try {
+            File root = skinsDir.getCanonicalFile();
+            File file = new File(root, fileName).getCanonicalFile();
+            if (!root.equals(file.getParentFile()) || !file.isFile()
+                    || file.length() <= 0L || file.length() > 2L * 1024L * 1024L) return "";
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+            boolean supported = (bounds.outWidth == 64 && (bounds.outHeight == 64 || bounds.outHeight == 32))
+                    || (bounds.outWidth == 128 && (bounds.outHeight == 128 || bounds.outHeight == 64));
+            if (!"image/png".equalsIgnoreCase(bounds.outMimeType) || !supported) return "";
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            options.inScaled = false;
+            source = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+            if (source == null) return "";
+            normalized = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(normalized);
+            Paint paint = new Paint();
+            paint.setFilterBitmap(false);
+            paint.setAntiAlias(false);
+            int targetHeight = source.getHeight() * 64 / source.getWidth();
+            canvas.drawBitmap(source, new Rect(0, 0, source.getWidth(), source.getHeight()),
+                    new Rect(0, 0, 64, targetHeight), paint);
+            if (targetHeight == 32) {
+                // Legacy 64x32 skins have only the right-side limb UVs. Copy those
+                // textures into modern left-arm/left-leg UV slots so the preview
+                // renders a complete character instead of transparent limbs.
+                Bitmap legacy = normalized.copy(Bitmap.Config.ARGB_8888, false);
+                if (legacy != null) {
+                    try {
+                        copyLegacySkinUv(canvas, legacy, paint, 44, 20, 36, 52, 4, 12);
+                        copyLegacySkinUv(canvas, legacy, paint, 52, 20, 44, 52, 4, 12);
+                        copyLegacySkinUv(canvas, legacy, paint, 40, 20, 32, 52, 4, 12);
+                        copyLegacySkinUv(canvas, legacy, paint, 48, 20, 40, 52, 4, 12);
+                        copyLegacySkinUv(canvas, legacy, paint, 44, 16, 36, 48, 4, 4);
+                        copyLegacySkinUv(canvas, legacy, paint, 48, 16, 40, 48, 4, 4);
+                        copyLegacySkinUv(canvas, legacy, paint, 4, 20, 20, 52, 4, 12);
+                        copyLegacySkinUv(canvas, legacy, paint, 12, 20, 28, 52, 4, 12);
+                        copyLegacySkinUv(canvas, legacy, paint, 0, 20, 16, 52, 4, 12);
+                        copyLegacySkinUv(canvas, legacy, paint, 8, 20, 24, 52, 4, 12);
+                        copyLegacySkinUv(canvas, legacy, paint, 4, 16, 20, 48, 4, 4);
+                        copyLegacySkinUv(canvas, legacy, paint, 8, 16, 24, 48, 4, 4);
+                    } finally {
+                        legacy.recycle();
+                    }
+                }
+            }
+            ByteArrayOutputStream encoded = new ByteArrayOutputStream(8192);
+            if (!normalized.compress(Bitmap.CompressFormat.PNG, 100, encoded)) return "";
+            return "data:image/png;base64," + Base64.encodeToString(encoded.toByteArray(), Base64.NO_WRAP);
+        } catch (Exception ignored) {
+            return "";
+        } finally {
+            if (source != null && !source.isRecycled()) source.recycle();
+            if (normalized != null && !normalized.isRecycled()) normalized.recycle();
+        }
+    }
+
+    private static void copyLegacySkinUv(Canvas canvas, Bitmap source, Paint paint,
+                                         int sourceX, int sourceY, int targetX, int targetY,
+                                         int width, int height) {
+        canvas.drawBitmap(source,
+                new Rect(sourceX, sourceY, sourceX + width, sourceY + height),
+                new Rect(targetX, targetY, targetX + width, targetY + height), paint);
     }
 
     String saveSkin(Uri uri) {

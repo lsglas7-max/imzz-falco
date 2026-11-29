@@ -30,7 +30,6 @@ class AndroidLwjglBundlePackagerTests(unittest.TestCase):
             ("core", "liblwjgl.so"),
             ("glfw", "liblwjgl_glfw.so"),
             ("opengl", "liblwjgl_opengl.so"),
-            ("openal", "liblwjgl_openal.so"),
             ("jemalloc", "liblwjgl_jemalloc.so"),
         ):
             path = self.root / name
@@ -64,7 +63,7 @@ class AndroidLwjglBundlePackagerTests(unittest.TestCase):
             manifest = json.loads(archive.read("axis-lwjgl-android.json"))
             self.assertEqual(manifest["format"], "AXIS_ANDROID_LWJGL_NATIVE_BUNDLE")
             self.assertEqual(manifest["abi"], "arm64-v8a")
-            self.assertEqual(set(manifest["modules"]), {"core", "glfw", "opengl", "openal", "jemalloc"})
+            self.assertEqual(set(manifest["modules"]), {"core", "glfw", "opengl", "jemalloc"})
             for item in manifest["libraries"]:
                 content = archive.read(item["path"])
                 self.assertEqual(len(content), item["size"])
@@ -171,12 +170,25 @@ class AndroidLwjglBundlePackagerTests(unittest.TestCase):
         self.assertIn("major", result.stderr + result.stdout)
         self.assertFalse(output.exists())
 
-    def test_rejects_missing_required_module(self) -> None:
-        self.libs.pop("openal")
+    def test_openal_soft_is_not_a_lwjgl_native_module(self) -> None:
+        openal = self.root / "liblwjgl_openal.so"
+        openal.write_bytes(fake_arm64_shared_object())
+        output = self.root / "wrong-openal-role.zip"
+        result = subprocess.run(
+            self.command(output, ["--library", f"openal={openal}"]),
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OpenAL Soft", result.stderr + result.stdout)
+        self.assertFalse(output.exists())
+
+    def test_rejects_missing_required_opengl_module(self) -> None:
+        self.libs.pop("opengl")
         output = self.root / "missing.zip"
         result = subprocess.run(self.command(output), text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("openal", result.stderr + result.stdout)
+        self.assertIn("opengl", result.stderr + result.stdout)
         self.assertFalse(output.exists())
         self.assertFalse(output.with_suffix(output.suffix + ".part").exists())
 

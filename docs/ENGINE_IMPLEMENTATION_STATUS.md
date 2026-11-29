@@ -165,7 +165,7 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 
 ## v1.33.0 CI repair and automatic FPS profile
 
-- Fixed the Android LWJGL 3.3.3 build validation to require the modules actually emitted by the pinned Android fork (`liblwjgl.so`, `liblwjgl_opengl.so`, and `liblwjgl_openal.so`). `liblwjgl_glfw.so` is optional because that fork does not emit the desktop-style GLFW JNI output. The Android `libglfw.so` is separately built by app CMake, but the replacement `org.lwjgl.glfw` Java/JNI compatibility layer and real Minecraft window initialization remain unverified. The CI filename-check fix alone does not make Minecraft playable.
+- Fixed Android LWJGL 3.3.3 validation to require only the JNI modules emitted by the pinned Android fork (`liblwjgl.so` and `liblwjgl_opengl.so`). OpenAL Soft is packaged separately by APK CMake as `libopenal.so`, and GLFW Android is a platform library rather than a required LWJGL JNI module. The Android `libglfw.so` is separately built by app CMake, but the replacement `org.lwjgl.glfw` Java/JNI compatibility layer and real Minecraft window initialization remain unverified. The CI filename-check fix alone does not make Minecraft playable.
 - Added a per-instance `Automatic FPS & stutter optimization` toggle in Instance Manager. The default is enabled for new instances.
 - Before launching Minecraft, AXIS selects Low, Balanced, High or Thermal Safe using total RAM, CPU core count, Android thermal status and display refresh rate, then applies conservative `options.txt` values for FPS cap, render distance, simulation distance, graphics, particles, entity distance, mipmaps, biome blend, VSync, ambient occlusion and entity shadows.
 - Profile restoration is key-scoped: AXIS restores only keys it manages and preserves other Minecraft options edited during gameplay. Legacy v1.32 whole-file backups are migrated without replacing unrelated current settings.
@@ -183,3 +183,10 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 - The build also carries MobileGlues/GL4ES selection, OpenAL Soft `libopenal.so`, OpenSL environment setup and direct GLFW touch/keyboard/mouse event forwarding.
 - Release metadata is `1.32.0-android-game-engine` / versionCode 34.
 - Offline validation results are recorded in `docs/LOCAL_VALIDATION_V1_32.0.md`. Android NDK build, hosted APK build and physical-device Minecraft gameplay remain unverified and must not be represented as complete.
+
+## v1.34.0 OpenAL packaging correction and Skin Studio
+
+- Corrected the pinned LWJGL Android/Bionic contract: the Ant build emits `liblwjgl.so` and `liblwjgl_opengl.so`; OpenAL Soft is a separate APK CMake target named `libopenal.so`, not an LWJGL module. The bundle must not require `liblwjgl_openal.so`.
+- Updated the build script, packager, manifest importer, exact-version runtime selection, reflective adapter, CI bundle assertions and validation tests to use the real library roles.
+- Skin Studio now normalizes imported local PNG textures and previews the Minecraft head, torso, arms and legs with UV texture regions. Classic/Slim arm models and rotation controls are available. Legacy 64×32 skins duplicate their right-limb UV regions into the modern left-limb slots for a complete preview.
+- Host-side source checks are not a substitute for the GitHub Android NDK/APK build or on-device Minecraft audio/window/render testing.

@@ -1,10 +1,10 @@
-# Third-party components and licenses — v1.33.0
+# Third-party components and licenses — v1.34.0
 
 AXIS remains the only launcher/runtime integration project in this repository. The entries below are low-level libraries, not another launcher engine. A build definition does not imply that a successful Android binary or playable game session has been verified.
 
-| Component | Upstream / pinned reference | License | v1.33.0 status |
+| Component | Upstream / pinned reference | License | v1.34.0 status |
 |---|---|---|---|
-| OpenAL Soft | `https://github.com/kcat/openal-soft`, version `1.24.3`, commit `dc7d7054a5b4f3bec1dc23a42fd616a0847af948` | LGPL-2.0-or-later | CMake source-builds `libopenal.so` for Android/OpenSL. The pinned LWJGL Android/Bionic 3.3.3 bundle recipe includes `liblwjgl_openal.so`; JLI exports `ALSOFT_DRIVERS=opensl`. Device playback/teardown remains unverified. |
+| OpenAL Soft | `https://github.com/kcat/openal-soft`, version `1.24.3`, commit `dc7d7054a5b4f3bec1dc23a42fd616a0847af948` | LGPL-2.0-or-later | CMake source-builds `libopenal.so` for Android/OpenSL. The pinned LWJGL Android/Bionic 3.3.3 bundle contains `liblwjgl.so` and `liblwjgl_opengl.so`; LWJGL ALC loads the APK-built OpenAL Soft `libopenal.so` directly. JLI exports `ALSOFT_DRIVERS=opensl`. Device playback/teardown remains unverified. |
 | GL4ES | `https://github.com/ptitSeb/gl4es`, tag `v1.1.6` | MIT | Added as a CMake FetchContent Android build. Configures `ANDROID`, `NOX11`, `GBM=OFF`, `USE_ANDROID_LOG` and `DEFAULT_ES=2`; exports `libGL.so`. This is legacy OpenGL 2.1/1.5 to GLES2 compatibility, not modern GL3.2. Android build and Minecraft consumption remain unverified. |
 | MobileGlues | `https://github.com/MobileGL-Dev/MobileGlues`, commit `18b34b07966bf25d62135549f5fd272ad21b8680` | LGPL-2.1 | Pinned source build added to CMake as `libmobileglues.so`; required glslang, SPIRV-Cross, xxhash and flat_hash_map submodules are fetched. Embedded JLI VM receives the Android renderer environment, including `LIBGL_GLES` absolute library path, `MG_COUNT_LAUNCH=1` and `MG_DIR_PATH` when selected. LWJGL/GLFW source wiring is now connected to the embedded JLI path; NDK/device verification remains open. |
 | AXIS multi-touch controller | AXIS Java source `AxisTouchController` + Android `AxisTouchControlsView` | project | Multi-pointer controller/overlay source is built with the app. In v1.32 the game Activity forwards these events to the Android GLFW adapter; Minecraft camera/movement behavior is awaiting on-device verification. |
@@ -14,7 +14,7 @@ AXIS remains the only launcher/runtime integration project in this repository. T
 | Mesa Zink reference | `https://gitlab.freedesktop.org/mesa/mesa` | MIT (review component-level notices during packaging) | A preliminary Android Vulkan physical-device probe is implemented, but Mesa Gallium/Zink is not built or packaged. AXIS blocks selection unless the full runtime and device feature requirements are verified. |
 | VirGL renderer reference | `https://gitlab.freedesktop.org/virgl/virglrenderer` | MIT | Not built or packaged. VirGL is a virtual GPU for a guest/host transport; AXIS currently has no QEMU/virtio host stack. |
 
-## Runtime distribution used by v1.33.0
+## Runtime distribution used by v1.34.0
 
 - **AngelAuraMC Android OpenJDK 21 ARM64 JRE** — <https://github.com/AngelAuraMC/angelauramc-openjdk-build>, release asset `jre21-android-arm64.tar.xz`, download URL `https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre21/jre21-android-arm64.tar.xz`, pinned SHA-256 `8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe`. AXIS downloads this archive only after user action and verifies the digest before extraction. This is a separately distributed JRE package associated with Amethyst's Android runtime manager; it is not the Amethyst launcher application or engine. The runtime's own license and legal notices remain part of the downloaded archive and must be retained with the installed runtime. Device execution and Minecraft integration remain unverified.
 - **Apache Commons Compress** — `org.apache.commons:commons-compress:1.28.0`, Apache-2.0. Used to parse TAR archives during runtime import.
@@ -34,7 +34,7 @@ AXIS remains the only launcher/runtime integration project in this repository. T
 
 No launcher runtime from PojavLauncher, Amethyst, or another launcher application is included. AXIS owns launch orchestration and its process/input integration. Third-party entries above are limited to individual libraries and renderer references.
 
-## Selectively integrated native components carried into v1.33.0
+## Selectively integrated native components carried into v1.34.0
 
 - **MojoExec** — <https://github.com/MojoLauncher/mojoexec>, pinned commit `9ec4b836e93900135bad823eaac16ebc81cf6b98`, MIT license. AXIS builds only the native helper targets `mojoexec`, `linkerhook` and `fopenhook`. It does not include the MojoLauncher application or Zink/Mesa itself.
 - **MojoLauncher Android GLFW fork** — <https://github.com/MojoLauncher/glfw>, pinned commit `7a6c6ceb51f20cd0db84dec2914ac1a0237051f6`, GLFW zlib license for the GLFW code. AXIS builds the GLFW Android platform as `libglfw.so`; it does not import the launcher UI. The source is kept as a CMake-fetched dependency and the license/attribution remains upstream.

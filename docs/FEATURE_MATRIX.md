@@ -1,4 +1,4 @@
-# Feature matrix — v1.33.0
+# Feature matrix — v1.34.0
 
 | Area | Status | Evidence and boundary |
 |---|---|---|
@@ -15,7 +15,7 @@
 | Zink/Vulkan | **not integrated** | MojoExec supplies custom Vulkan-driver loading helpers; Mesa Gallium Zink and a compatible Vulkan runtime are not built. |
 | VirGL | **not integrated** | No QEMU guest/virtio-GPU transport exists. |
 | OpenAL Soft | source build definition and JLI audio environment wired | `libopenal.so` is built for Android/OpenSL and loaded beside the matching LWJGL OpenAL JNI module. Actual Minecraft playback/shutdown remains a device test. |
-| LWJGL OpenAL | included in pinned LWJGL 3.3.3 Android bundle build path; device audio unverified | CI expects `liblwjgl_openal.so` in the version-matched ARM64 bundle and the JLI host exports `ALSOFT_DRIVERS=opensl`. |
+| LWJGL OpenAL | LWJGL Java binding uses `liblwjgl.so` plus APK-built OpenAL Soft `libopenal.so`; device audio unverified | CI checks OpenAL Soft in the APK and exports `ALSOFT_DRIVERS=opensl`; no `liblwjgl_openal.so` is expected. |
 | Mojang Android/Bionic natives | **incomplete** | Desktop native classifiers are not Android libraries; complete per-library Android/Bionic replacements remain absent. |
 | Automatic FPS / stutter profile | source implemented; device effect unverified | The per-instance toggle selects Low/Balanced/High/Thermal Safe from RAM, CPU core count, Android thermal status and display refresh. It writes render/simulation distance, graphics quality, particles, entity distance, mipmaps, VSync and FPS cap to `options.txt` immediately before launch, so Minecraft reads the profile before a world loads. This is not a live render-loop controller. Restore changes only AXIS-managed keys and preserves unrelated player settings. |
 | Manual render scale | preference only | The renderer has not yet connected the render-scale value to Minecraft's framebuffer. |

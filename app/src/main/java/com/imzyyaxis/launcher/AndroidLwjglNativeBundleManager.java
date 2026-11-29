@@ -149,6 +149,9 @@ final class AndroidLwjglNativeBundleManager {
                 String basename = libraryFile.getName();
                 if (!libraryNames.add(basename)) throw new IllegalArgumentException("Nama .so duplikat dalam bundle: " + basename);
                 if (lwjglMajor == 3) {
+                    if ("openal".equals(module)) {
+                        throw new IllegalArgumentException("OpenAL Soft harus disediakan APK sebagai libopenal.so, bukan module liblwjgl_openal.so.");
+                    }
                     String expectedName = expectedLwjgl3FileName(module);
                     if (expectedName == null || !expectedName.equals(basename)) {
                         throw new IllegalArgumentException("File native untuk module " + module + " harus bernama " + expectedName + ", ditemukan " + basename);
@@ -290,7 +293,8 @@ final class AndroidLwjglNativeBundleManager {
             throw new IllegalArgumentException("Daftar modul wajib LWJGL dari metadata Mojang tidak lengkap.");
         }
         if (lwjglMajor == 3 && "3.3.3".equals(lwjglVersion)) ensureBundledLwjgl333();
-        JSONObject bundle = findCompatibleBundle(lwjglMajor, lwjglVersion, requiredModules);
+        Set<String> requiredNativeModules = nativeBundleRequiredModules(lwjglMajor, requiredModules);
+        JSONObject bundle = findCompatibleBundle(lwjglMajor, lwjglVersion, requiredNativeModules);
         if (bundle == null) {
             throw new IllegalStateException("Native bundle Android/Bionic ARM64 untuk LWJGL " + lwjglVersion
                     + " tidak tersedia. Import bundle dengan versi yang sama persis di halaman Java Core sebelum menjalankan Minecraft.");
@@ -445,8 +449,19 @@ final class AndroidLwjglNativeBundleManager {
     }
 
     private static Set<String> requiredModules(int major) {
-        if (major == 3) return new LinkedHashSet<>(Arrays.asList("core", "opengl", "openal"));
+        if (major == 3) return new LinkedHashSet<>(Arrays.asList("core", "opengl"));
         return new LinkedHashSet<>(Arrays.asList("core", "lwjgl2-gl", "lwjgl2-input"));
+    }
+
+    private static Set<String> nativeBundleRequiredModules(int major, Set<String> metadataModules) {
+        Set<String> result = new LinkedHashSet<>(metadataModules);
+        if (major == 3) {
+            // These are platform libraries, not LWJGL JNI module roles:
+            // OpenAL Soft is libopenal.so from APK CMake; GLFW Android is libglfw.so.
+            result.remove("openal");
+            result.remove("glfw");
+        }
+        return result;
     }
 
     private static String cleanModule(String value) {

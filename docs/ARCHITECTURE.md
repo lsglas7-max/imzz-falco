@@ -1,4 +1,4 @@
-# Architecture — v1.33.0
+# Architecture — v1.34.0
 
 AXIS remains the launcher application and user interface. It selectively adopts two low-level native components from MojoLauncher rather than importing a second launcher application: MojoExec for Android driver/namespace loading, and a GLFW Android platform fork for native window/input/surface handling. The UI, app identity, instance model, metadata/bootstrap, launcher services and process orchestration remain AXIS-owned.
 
@@ -8,7 +8,7 @@ AXIS remains the launcher application and user interface. It selectively adopts 
 
 The `MojoLauncher/glfw` Android fork is fetched at `7a6c6ceb51f20cd0db84dec2914ac1a0237051f6`. CMake explicitly enables Android and disables desktop X11/Wayland/example/test/doc targets. It builds the upstream GLFW C API with Android sources for `ANativeWindow`, Android input queue, EGL and Vulkan window surfaces. AXIS includes the corresponding Java JNI callback contract in its own app source.
 
-Neither dependency imports the MojoLauncher app, UI, account system, instance browser or launcher logic. v1.33.0 separately allows the user to download a pinned Android/Bionic Java 21 ARM64 JRE archive from the distribution referenced by Amethyst; no Amethyst application or launcher engine code is imported. The `docs/THIRD_PARTY.md` file records source URLs and licences; `native-stack/STACK_LOCK.json` records immutable source pins and the runtime archive SHA-256.
+Neither dependency imports the MojoLauncher app, UI, account system, instance browser or launcher logic. v1.34.0 separately allows the user to download a pinned Android/Bionic Java 21 ARM64 JRE archive from the distribution referenced by Amethyst; no Amethyst application or launcher engine code is imported. The `docs/THIRD_PARTY.md` file records source URLs and licences; `native-stack/STACK_LOCK.json` records immutable source pins and the runtime archive SHA-256.
 
 ## Runtime and window ownership
 
@@ -18,7 +18,7 @@ Minecraft now launches through an embedded `JLI_Launch` call inside the dedicate
 
 ## Renderer and audio
 
-MojoExec is loaded in the game process, and the selected MobileGlues or GL4ES path is prepared before JLI starts. The GLFW Android fork owns its Android native window/EGL lifecycle. Mesa Gallium Zink is not built here; VirGL still requires a QEMU guest and virtio-GPU transport and is not a direct local GLES renderer. OpenAL Soft is built separately for Android/OpenSL, and the pinned LWJGL 3.3.3 Android/Bionic build path includes the matching `liblwjgl_openal.so` module in the exact-version bundle. Minecraft audio playback, renderer frame output and game-loop stability remain device verification gates. Mojang desktop native archives are still excluded from Android; any additional native needs a compatible ARM64/Bionic build and JNI exports.
+MojoExec is loaded in the game process, and the selected MobileGlues or GL4ES path is prepared before JLI starts. The GLFW Android fork owns its Android native window/EGL lifecycle. Mesa Gallium Zink is not built here; VirGL still requires a QEMU guest and virtio-GPU transport and is not a direct local GLES renderer. OpenAL Soft is built separately for Android/OpenSL as `libopenal.so`; the pinned LWJGL 3.3.3 Android/Bionic bundle provides `liblwjgl.so` and `liblwjgl_opengl.so`, while LWJGL ALC loads OpenAL Soft directly. Minecraft audio playback, renderer frame output and game-loop stability remain device verification gates. Mojang desktop native archives are still excluded from Android; any additional native needs a compatible ARM64/Bionic build and JNI exports.
 
 ## Build and verification
 

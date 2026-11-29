@@ -6,7 +6,7 @@ This package format allows AXIS to import **already-built** Android/Bionic ARM64
 
 The ZIP must contain `axis-lwjgl-android.json` at its root and each declared shared object under `lib/arm64-v8a/`. Every shared object is checked for ELF64 little-endian, `ET_DYN`, AArch64 (`e_machine=183`), exact file size and SHA-256 before import. The manager also reads the exact `org.lwjgl:*` version from Mojang metadata and only selects a native bundle with the same major and exact version.
 
-LWJGL 3 bundles must provide module roles `core`, `glfw`, `opengl`, and `openal`, plus every additional `org.lwjgl:lwjgl-<module>` artifact listed by the selected Minecraft version (for example `jemalloc`, `stb`, or `freetype`). Each LWJGL 3 role maps to the matching `liblwjgl_<module>.so`; `core` maps to `liblwjgl.so`. LWJGL 2 bundles must provide `core`, `lwjgl2-gl`, and `lwjgl2-input`. A role label is metadata only; it does not prove JNI compatibility.
+LWJGL 3 bundles must provide module roles `core` and `opengl`, plus each additional module with a real JNI shared object emitted by the pinned Android fork (for example `jemalloc`, `stb`, or `freetype`). `core` maps to `liblwjgl.so`; `opengl` maps to `liblwjgl_opengl.so`. `glfw` is an Android platform backend (`libglfw.so`), not a guaranteed `liblwjgl_glfw.so` module in this fork. `openal` is the LWJGL Java binding artifact, not a native module role: OpenAL Soft is packaged by the APK as `libopenal.so` and loaded directly by LWJGL's OpenAL class. Do not invent `liblwjgl_openal.so`. LWJGL 2 bundles must provide `core`, `lwjgl2-gl`, and `lwjgl2-input`. A role label is metadata only; it does not prove JNI compatibility.
 
 An optional `platformLibraries` array can carry additional Android/Bionic dependencies such as a real `libglfw.so` window-system backend, `libshaderc.so`, or `libfreetype.so`. These files are stored as direct children of `lib/arm64-v8a/`, have their own size/hash/ELF checks, and are merged into the child-JVM library directory. Android system libraries (for example `libEGL.so`, `libGLESv2.so`, `libvulkan.so`, `libc.so`, and `liblog.so`) are explicitly blocked from being overridden.
 
@@ -23,9 +23,7 @@ python3 scripts/package_android_lwjgl_bundle.py \
   --lwjgl-version 3.3.3 \
   --min-android-api 26 \
   --library core=dist/arm64-v8a/liblwjgl.so \
-  --library glfw=dist/arm64-v8a/liblwjgl_glfw.so \
   --library opengl=dist/arm64-v8a/liblwjgl_opengl.so \
-  --library openal=dist/arm64-v8a/liblwjgl_openal.so \
   --library jemalloc=dist/arm64-v8a/liblwjgl_jemalloc.so \
   --library stb=dist/arm64-v8a/liblwjgl_stb.so \
   --dependency dist/arm64-v8a/libglfw.so
@@ -35,7 +33,7 @@ Include optional module lines only when the matching Mojang version metadata lis
 
 Only include `--dependency` files that are genuine Android/Bionic ARM64 libraries and are compatible with the exact native runtime. In particular, a link-time GLFW stub is not a usable window backend; the runtime dependency must own or attach to the Android `Surface`/EGL lifecycle and expose the ABI expected by the corresponding LWJGL JNI build.
 
-The manager imports this ZIP from the launcher's Java Core page and merges its shared objects with AXIS's own `libaxisengine.so`, `libopenal.so`, GL4ES and MobileGlues files into a private child-JVM library directory. Conflicting filenames with different hashes are rejected.
+The manager imports this ZIP from the launcher's Java Core page and merges its shared objects with AXIS's own `libaxisengine.so`, APK-built `libopenal.so` (OpenAL Soft), GL4ES and MobileGlues files into a private child-JVM library directory. Conflicting filenames with different hashes are rejected.
 
 ## Important runtime boundary
 

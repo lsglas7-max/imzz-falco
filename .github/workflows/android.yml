@@ -1,4 +1,4 @@
-name: Build IMZYY AXIS Launcher Lite v1.33.0 APK
+name: Build IMZYY AXIS Launcher Lite v1.34.0 APK
 
 on:
   push:
@@ -78,7 +78,29 @@ jobs:
           export JAVA8_HOME="$JAVA_HOME"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           bash scripts/build_android_lwjgl_bundle.sh "$GITHUB_WORKSPACE/third_party/lwjgl3-android"
-          test -s app/src/main/assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip
+          BUNDLE="app/src/main/assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip"
+          test -s "$BUNDLE"
+          python3 - "$BUNDLE" <<'PYBUNDLE'
+          import json, sys, zipfile
+          path = sys.argv[1]
+          with zipfile.ZipFile(path) as archive:
+              bad = archive.testzip()
+              if bad:
+                  raise SystemExit(f"LWJGL bundle ZIP integrity failed: {bad}")
+              manifest = json.loads(archive.read("axis-lwjgl-android.json"))
+              modules = set(manifest.get("modules", []))
+              missing = {"core", "opengl"} - modules
+              if missing:
+                  raise SystemExit(f"LWJGL bundle missing JNI modules: {sorted(missing)}")
+              if "openal" in modules:
+                  raise SystemExit("OpenAL Soft is libopenal.so from app CMake, not an LWJGL module role")
+              if manifest.get("abi") != "arm64-v8a" or manifest.get("lwjglVersion") != "3.3.3":
+                  raise SystemExit("LWJGL bundle ABI/version manifest mismatch")
+              paths = {item.get("path") for item in manifest.get("libraries", [])}
+              if not {"lib/arm64-v8a/liblwjgl.so", "lib/arm64-v8a/liblwjgl_opengl.so"}.issubset(paths):
+                  raise SystemExit("LWJGL bundle is missing the required core/OpenGL native files")
+          print("Pinned Android LWJGL bundle manifest and native files: PASS")
+          PYBUNDLE
 
       - name: Restore JDK 17 for the Android/Gradle build
         uses: actions/setup-java@v6
@@ -164,6 +186,7 @@ jobs:
 
       - name: Verify source formatting and structure
         run: |
+          ./scripts/verify_source_checksums.sh
           python3 scripts/clean_format.py --check
           python3 scripts/verify_workflow_yaml.py .github/workflows/android.yml
           python3 scripts/verify_gradle_bootstrap.py
@@ -281,7 +304,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.33.0-build-diagnostics
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.34.0-build-diagnostics
           path: |
             ${{ runner.temp }}/axis-gradle-build.log
             ${{ runner.temp }}/axis-gradle-build-attempt-*.log
@@ -339,8 +362,8 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           echo "$BADGING" | grep -F "package: name='com.imzyyaxis.launcher'"
-          echo "$BADGING" | grep -F "versionCode='35'"
-          echo "$BADGING" | grep -F "versionName='1.33.0-android-game-engine-fps-debug'"
+          echo "$BADGING" | grep -F "versionCode='36'"
+          echo "$BADGING" | grep -F "versionName='1.34.0-lwjgl-openal-skin-studio-debug'"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.POST_NOTIFICATIONS'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml | grep -E '(com\.imzyyaxis\.launcher\.)?AxisGameRuntimeService'
@@ -350,7 +373,7 @@ jobs:
 
       - name: Verify standalone AXIS desktop backend JAR
         run: |
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.33.0.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.34.0.jar"
           test -s "$DESKTOP_JAR"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/AxisDesktopRuntime.class"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopPlatform.class"
@@ -370,7 +393,7 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
           EVIDENCE="app/build/outputs/axis-release-evidence"
           TMP_DIR="$(mktemp -d)"
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.33.0.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.34.0.jar"
           GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
           MOBILEGLUES_REVISION=$(find app/.cxx -name axis-mobileglues-source-revision.txt -type f -print -quit)
           MOJOEXEC_REVISION=$(find app/.cxx -name axis-mojoexec-source-revision.txt -type f -print -quit)
@@ -382,7 +405,7 @@ jobs:
           test -s "$DESKTOP_JAR"
           mkdir -p "$EVIDENCE"
           printf '%s\n' \
-            'AXIS version: 1.33.0-android-game-engine-fps (versionCode 35)' \
+            'AXIS version: 1.34.0-lwjgl-openal-skin-studio (versionCode 36)' \
             'Native ABI audit: all packaged ARM64 ELF objects and DT_NEEDED dependencies checked by llvm-readelf' \
             'ABI: arm64-v8a' \
             'AGP: 9.5.0' \
@@ -423,10 +446,10 @@ jobs:
       - name: Upload debug APK and provenance artifact
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.33.0-debug-APK
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.34.0-debug-APK
           path: |
             app/build/outputs/apk/debug/app-debug.apk
-            axis-desktop/build/libs/axis-desktop-1.33.0.jar
+            axis-desktop/build/libs/axis-desktop-1.34.0.jar
             app/build/outputs/axis-release-evidence/
           if-no-files-found: error
           retention-days: 14

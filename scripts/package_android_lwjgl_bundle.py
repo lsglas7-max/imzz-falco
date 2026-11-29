@@ -14,13 +14,12 @@ from pathlib import Path
 FORMAT = "AXIS_ANDROID_LWJGL_NATIVE_BUNDLE"
 REQUIRED = {
     2: {"core", "lwjgl2-gl", "lwjgl2-input"},
-    3: {"core", "opengl", "openal"},
+    3: {"core", "opengl"},
 }
 EXPECTED_LWJGL3_FILES = {
     "core": "liblwjgl.so",
     "glfw": "liblwjgl_glfw.so",
     "opengl": "liblwjgl_opengl.so",
-    "openal": "liblwjgl_openal.so",
 }
 PLATFORM_LIBRARY_DENYLIST = {
     "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
@@ -103,6 +102,8 @@ def main() -> int:
         if args.lwjgl_major == 2 and module not in REQUIRED[2]:
             fail(f"Module role tidak didukung untuk LWJGL 2: {module}")
         if args.lwjgl_major == 3:
+            if module == "openal":
+                fail("OpenAL Soft harus dipaketkan sebagai platform libopenal.so oleh APK, bukan module liblwjgl_openal.so")
             expected_name = EXPECTED_LWJGL3_FILES.get(module, f"liblwjgl_{module}.so")
             if path.name != expected_name:
                 fail(f"LWJGL 3 module {module} harus memakai nama {expected_name} (ditemukan {path.name})")

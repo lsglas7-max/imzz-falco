@@ -459,6 +459,11 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getSkinPreview(String fileName) {
+            return backend.getSkinPreview(fileName);
+        }
+
+        @JavascriptInterface
         public String registerGuest(String username, String password) {
             return backend.registerGuest(username, password);
         }

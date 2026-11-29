@@ -16,7 +16,8 @@
     toastTimer: null,
     microsoftDeviceCode: null,
     controls: { instanceId: '', layout: null, selectedId: '', editing: false, activePointers: new Map(), tapTimers: new Map(), toggled: new Set(), mouse: { enabled: true, x: 78, y: 62 } },
-    world: { instanceId: '', worlds: [], selectedWorld: '', index: null, search: '', kind: 'all' }
+    world: { instanceId: '', worlds: [], selectedWorld: '', index: null, search: '', kind: 'all' },
+    skin: { selectedName: '', model: 'classic', yaw: -22 }
   };
 
   function escapeHtml(value) {
@@ -306,11 +307,77 @@
     output.innerHTML = `<b>${mode === 'lan' ? 'LAN room' : 'Online room'} ${safeCode}</b><p>${escapeHtml(result.message || '')}</p><p>${address}${port}${result.tcpReachable ? 'TCP host reachable. ' : ''}${result.localProxyReady ? 'Guest local TCP proxy ready; host tunnel opens on first game connection. ' : ''}</p>${copyButton}${joinButton}`;
   }
 
+  function skinFaceMarkup(face, uv) {
+    const [u, v, width, height] = uv;
+    return `<span class="skin-face ${face}" style="width:${width * 4}px;height:${height * 4}px;background-position:-${u * 4}px -${v * 4}px"></span>`;
+  }
+  function skinCubeMarkup(name, dimensions, x, y, uv) {
+    const [width, height, depth] = dimensions;
+    const faces = ['front', 'back', 'left', 'right', 'top', 'bottom'];
+    return `<div class="skin-cube ${name}" style="--cube-w:${width * 4}px;--cube-h:${height * 4}px;--cube-d:${depth * 4}px;left:${x}px;top:${y}px">${faces.map(face => skinFaceMarkup(face, uv[face])).join('')}</div>`;
+  }
+  function skinModelMarkup(texture) {
+    const slim = state.skin.model === 'slim';
+    const armWidth = slim ? 3 : 4;
+    const leftArmX = slim ? 58 : 54;
+    const rightArmX = 110;
+    const rightArm = {
+      front: [44, 20, armWidth, 12], back: [52, 20, armWidth, 12],
+      left: [40, 20, 4, 12], right: [48, 20, 4, 12],
+      top: [44, 16, armWidth, 4], bottom: [48 - (4 - armWidth), 16, armWidth, 4]
+    };
+    const leftArm = {
+      front: [36, 52, armWidth, 12], back: [44, 52, armWidth, 12],
+      left: [32, 52, 4, 12], right: [40, 52, 4, 12],
+      top: [36, 48, armWidth, 4], bottom: [40 - (4 - armWidth), 48, armWidth, 4]
+    };
+    const head = { front:[8,8,8,8], back:[24,8,8,8], left:[0,8,8,8], right:[16,8,8,8], top:[8,0,8,8], bottom:[16,0,8,8] };
+    const body = { front:[20,20,8,12], back:[32,20,8,12], left:[16,20,4,12], right:[28,20,4,12], top:[20,16,8,4], bottom:[28,16,8,4] };
+    const rightLeg = { front:[4,20,4,12], back:[12,20,4,12], left:[0,20,4,12], right:[8,20,4,12], top:[4,16,4,4], bottom:[8,16,4,4] };
+    const leftLeg = { front:[20,52,4,12], back:[28,52,4,12], left:[16,52,4,12], right:[24,52,4,12], top:[20,48,4,4], bottom:[24,48,4,4] };
+    const parts = [
+      skinCubeMarkup('head', [8,8,8], 74, 0, head),
+      skinCubeMarkup('body', [8,12,4], 74, 32, body),
+      skinCubeMarkup('arm left-arm', [armWidth,12,4], leftArmX, 32, leftArm),
+      skinCubeMarkup('arm right-arm', [armWidth,12,4], rightArmX, 32, rightArm),
+      skinCubeMarkup('leg left-leg', [4,12,4], 74, 78, rightLeg),
+      skinCubeMarkup('leg right-leg', [4,12,4], 90, 78, leftLeg)
+    ];
+    return `<div class="skin-avatar ${slim ? 'slim' : 'classic'}" style="--skin-texture:url(${texture});--skin-yaw:${state.skin.yaw}deg">${parts.join('')}</div>`;
+  }
   function renderSkins() {
     if (!state.data) return;
     const skins = state.data.skins || [];
-    $('#skin-count-label').textContent = skins.length + (skins.length === 1 ? ' skin' : ' skins');
-    $('#skin-list').innerHTML = skins.length ? skins.map(s => `<div class="skin-item"><div class="skin-file-icon">▧</div><div><b>${escapeHtml(s.name)}</b><small>${(Number(s.size || 0) / 1024).toFixed(1)} KB • Local PNG</small></div></div>`).join('') : '<div class="empty-state wide-empty" style="grid-column:1/-1"><div class="empty-mark">▧</div><b>No skin files yet</b><p>Skin yang berhasil divalidasi akan muncul di sini.</p></div>';
+    const count = $('#skin-count-label');
+    if (count) count.textContent = skins.length + (skins.length === 1 ? ' skin' : ' skins');
+    if (!skins.some(item => item.name === state.skin.selectedName)) state.skin.selectedName = skins[0] ? skins[0].name : '';
+    const list = $('#skin-list');
+    if (list) list.innerHTML = skins.length ? skins.map(item => `
+      <button class="skin-item ${item.name === state.skin.selectedName ? 'selected' : ''}" data-action="select-skin" data-name="${escapeHtml(item.name)}" aria-pressed="${item.name === state.skin.selectedName ? 'true' : 'false'}">
+        <span class="skin-file-icon">▧</span><span class="skin-item-copy"><b>${escapeHtml(item.name)}</b><small>${(Number(item.size || 0) / 1024).toFixed(1)} KB · Local PNG</small></span><span class="skin-selected-mark">${item.name === state.skin.selectedName ? '✓' : '→'}</span>
+      </button>`).join('') : '<div class="empty-state wide-empty"><div class="empty-mark">▧</div><b>No skin files yet</b><p>Import PNG untuk melihat tekstur pada model karakter.</p></div>';
+    const model = $('#skin-model');
+    const empty = $('#skin-model-empty');
+    const title = $('#skin-preview-title');
+    const modelLabel = $('#skin-model-label');
+    const caption = $('#skin-preview-caption');
+    $$('.skin-model-button').forEach(button => button.classList.toggle('active', button.dataset.model === state.skin.model));
+    if (modelLabel) modelLabel.textContent = state.skin.model === 'slim' ? 'SLIM / ALEX' : 'CLASSIC';
+    if (state.skin.selectedName && model) {
+      const texture = call('getSkinPreview', state.skin.selectedName);
+      if (typeof texture === 'string' && texture.startsWith('data:image/png;base64,')) {
+        model.innerHTML = skinModelMarkup(texture);
+        model.hidden = false;
+        if (empty) empty.hidden = true;
+        if (title) title.textContent = state.skin.selectedName;
+        if (caption) caption.textContent = 'Tekstur PNG dipetakan ke kepala, badan, tangan, dan kaki. Putar model atau ganti tipe lengan untuk membandingkan tampilan.';
+        return;
+      }
+    }
+    if (model) { model.innerHTML = ''; model.hidden = true; }
+    if (empty) empty.hidden = false;
+    if (title) title.textContent = 'Your Minecraft character';
+    if (caption) caption.textContent = 'Pilih atau impor skin PNG untuk menampilkan tekstur karakter.';
   }
   function renderDevice() {
     const d = (state.data && state.data.device) || {};
@@ -965,6 +1032,9 @@
       if (payload && payload.ok) loadInstanceAssets(selectedAssetInstance());
     } else if (event === 'skinImported') {
       toast('Skin berhasil ditambahkan: ' + (payload.name || 'PNG'));
+      if (payload && payload.name) state.skin.selectedName = payload.name;
+      const refreshed = parseResult(call('getInitialData'));
+      if (refreshed) updateState(refreshed);
     } else if (event === 'runtimeImport') {
       const result = payload || {};
       const message = result.message || 'Import runtime selesai.';
@@ -1359,6 +1429,16 @@
       toast(result.message || 'File dihapus.');
     } else if (action === 'import-skin') {
       call('requestSkinImport');
+    } else if (action === 'select-skin') {
+      state.skin.selectedName = target.dataset.name || '';
+      renderSkins();
+    } else if (action === 'skin-model') {
+      state.skin.model = target.dataset.model === 'slim' ? 'slim' : 'classic';
+      renderSkins();
+    } else if (action === 'skin-rotate') {
+      const direction = target.dataset.direction;
+      state.skin.yaw = direction === 'reset' ? -22 : (state.skin.yaw + (direction === 'left' ? -30 : 30)) % 360;
+      renderSkins();
     } else if (action === 'set-preset') {
       const result = parseResult(call('setPerformancePreset', target.dataset.preset));
       toast(result.message || 'Preset diperbarui.');

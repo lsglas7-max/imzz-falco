@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "projectVersion": "1.33.0-android-game-engine-fps",
+  "projectVersion": "1.34.0-lwjgl-openal-skin-studio",
   "targetAbi": [
     "arm64-v8a"
   ],
@@ -48,8 +48,8 @@
       "license": "project",
       "buildDefinition": "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapter.java",
       "buildFromSource": false,
-      "status": "adapter-source-terintegrasi;versi-matched-Android-Bionic-LWJGL-bundle-dipaketkan-oleh-CI;audio-Minecraft-device-test-pending",
-      "evidence": "Java bridge jar includes reflective OpenAL adapter. CI builds pinned Android/Bionic LWJGL 3.3.3 ARM64 JNI modules and embeds a hash-verified bundle when Minecraft metadata is exactly 3.3.3. The APK also builds OpenAL Soft for Android/OpenSL. Native class loading and actual Minecraft audio remain unverified on a physical device."
+      "status": "adapter-source-terintegrasi;LWJGL-core-plus-OpenAL-Soft-library-contract;device-audio-test-pending",
+      "evidence": "Java bridge jar includes a reflective OpenAL adapter. The pinned LWJGL Android/Bionic build supplies liblwjgl.so and liblwjgl_opengl.so; APK CMake separately supplies libopenal.so (OpenAL Soft). ALC resolves OpenAL calls through function pointers; no liblwjgl_openal.so module is expected. Native class loading and Minecraft audio remain unverified on a physical device."
     },
     {
       "id": "openal-soft",
@@ -59,8 +59,8 @@
       "license": "LGPL-2.0-or-later",
       "buildDefinition": "app/src/main/cpp/CMakeLists.txt",
       "buildFromSource": true,
-      "status": "OpenAL-Soft-Android-built-and-loaded-through-LWJGL-OpenAL-module-path;device-test-pending",
-      "evidence": "Pinned OpenAL Soft 1.24.3 source is configured in CMake and axisengine links to the OpenAL shared target; AXIS diagnostic JNI open/status/close entry points are compiled into libaxisengine.so. This is not the LWJGL org.lwjgl.openal Java/native binding and does not prove Minecraft audio. The embedded JLI host exports ALSOFT_DRIVERS=opensl and places libopenal.so beside the version-matched LWJGL OpenAL native binding; actual Minecraft audio must still be confirmed on device.",
+      "status": "OpenAL-Soft-Android-built-as-libopenal.so-and-loaded-by-LWJGL-ALC;device-test-pending",
+      "evidence": "Pinned OpenAL Soft 1.24.3 source is configured in CMake and axisengine links to the OpenAL shared target; AXIS diagnostic JNI open/status/close entry points are compiled into libaxisengine.so. This is not the LWJGL org.lwjgl.openal Java/native binding and does not prove Minecraft audio. The embedded JLI host exports ALSOFT_DRIVERS=opensl and makes APK-built libopenal.so available to LWJGL ALC. This fork does not emit liblwjgl_openal.so; actual Minecraft audio must still be confirmed on device.",
       "version": "1.24.3",
       "sourceChecksum": "git-commit-sha1:dc7d7054a5b4f3bec1dc23a42fd616a0847af948",
       "artifactChecksum": "sha256-generated-by-android-ci-for-apk-and-native-entries"
@@ -182,8 +182,8 @@
       "license": "BSD-3-Clause",
       "buildDefinition": "scripts/build_android_lwjgl_bundle.sh; scripts/package_android_lwjgl_bundle.py",
       "buildFromSource": true,
-      "status": "LWJGL-OpenAL-Android-Bionic-module-included-in-pinned-bundle;device-audio-test-pending",
-      "evidence": "The pinned LWJGL 3.3.3 Android/Bionic build emits liblwjgl_openal.so alongside the core, GLFW and OpenGL JNI modules. The bundle packager records per-file size and SHA-256 and the runtime importer requires the exact Mojang LWJGL version. OpenAL Soft libopenal.so is built separately and ALSOFT_DRIVERS=opensl is exported to JLI. Minecraft sound playback and teardown still require physical-device verification."
+      "status": "LWJGL-core-opengl-bundle-and-separate-OpenAL-Soft-library;CI-and-device-audio-test-pending",
+      "evidence": "The pinned LWJGL 3.3.3 Android/Bionic build emits the core liblwjgl.so and OpenGL liblwjgl_opengl.so JNI modules. The bundle packager records per-file size and SHA-256 and the runtime importer requires the exact Mojang LWJGL version. OpenAL Soft libopenal.so is built separately by APK CMake and loaded directly by LWJGL ALC; ALSOFT_DRIVERS=opensl is exported to JLI. Minecraft sound playback and teardown still require physical-device verification."
     },
     {
       "id": "mojang-android-bionic-natives",
@@ -219,10 +219,10 @@
       "buildDefinition": "scripts/build_android_lwjgl_bundle.sh; scripts/package_android_lwjgl_bundle.py",
       "buildFromSource": true,
       "status": "pinned-source-cross-build-configured-in-GitHub-Actions;APK-auto-bundle-import-wired;native-load-and-gameplay-unverified",
-      "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages core, GLFW, OpenGL, OpenAL and additional available module DSOs into an AXIS manifest with per-file SHA-256; the app auto-imports the embedded bundle only when Minecraft metadata declares exactly LWJGL 3.3.3. This is not an assertion that native dlopen or Minecraft rendering/audio have passed on a device."
+      "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages core, OpenGL and additional available JNI module DSOs into an AXIS manifest with per-file SHA-256; Android GLFW (libglfw.so) and OpenAL Soft (libopenal.so) are built separately by APK CMake and are not LWJGL bundle module roles. The app auto-imports the embedded bundle only when Minecraft metadata declares exactly LWJGL 3.3.3. This is not an assertion that native dlopen or Minecraft rendering/audio have passed on a device."
     }
   ],
-  "versionCode": 35,
+  "versionCode": 36,
   "runtimeDistributions": [
     {
       "id": "android-openjdk-21-arm64",
@@ -239,7 +239,7 @@
     }
   ],
   "build": {
-    "launcher": "1.33.0-android-game-engine-fps",
-    "versionCode": 35
+    "launcher": "1.34.0-lwjgl-openal-skin-studio",
+    "versionCode": 36
   }
 }

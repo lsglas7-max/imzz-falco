@@ -1,20 +1,19 @@
 package com.imzyyaxis.runtime;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
 /**
  * Initializes the actual LWJGL OpenAL Java/JNI binding inside the Minecraft child JVM.
- * The Android-patched LWJGL classes and liblwjgl_openal.so must be provided by the
- * platform runtime. This adapter intentionally fails closed when either is absent.
+ * The Android-patched LWJGL Java classes, liblwjgl.so core and APK-provided
+ * libopenal.so (OpenAL Soft) must be present. This pinned Android fork does not
+ * emit a separate liblwjgl_openal.so: OpenAL calls are resolved through ALC function pointers.
  */
 public final class AxisLwjglOpenALAdapter implements AutoCloseable {
     private long device;
     private long context;
     private boolean alcCreated;
-    private boolean alCreated;
     private String version = "";
     private String error = "";
 
@@ -27,7 +26,8 @@ public final class AxisLwjglOpenALAdapter implements AutoCloseable {
             Class<?> al = Class.forName("org.lwjgl.openal.AL");
             Class<?> al10 = Class.forName("org.lwjgl.openal.AL10");
 
-            alc.getMethod("create").invoke(null);
+            // Class.forName runs ALC's static initializer. In LWJGL 3.3.3 this
+            // loads the configured OpenAL library and creates the ALC binding.
             alcCreated = true;
             Method openDevice = alc10.getMethod("alcOpenDevice", ByteBuffer.class);
             Object opened = openDevice.invoke(null, new Object[]{null});
@@ -47,7 +47,6 @@ public final class AxisLwjglOpenALAdapter implements AutoCloseable {
             }
             Method createAlCapabilities = findSingleArgumentMethod(al, "createCapabilities", alcCapabilities.getClass());
             createAlCapabilities.invoke(null, alcCapabilities);
-            alCreated = true;
 
             int versionToken = al10.getField("AL_VERSION").getInt(null);
             Object versionValue = al10.getMethod("alGetString", int.class).invoke(null, Integer.valueOf(versionToken));
@@ -65,7 +64,7 @@ public final class AxisLwjglOpenALAdapter implements AutoCloseable {
 
     private String status(boolean open) {
         return "{\"ok\":" + (open ? "true" : "false") + ",\"open\":" + (open ? "true" : "false")
-                + ",\"backend\":\"LWJGL-OpenAL-JNI\",\"version\":\"" + escape(version)
+                + ",\"backend\":\"LWJGL-OpenAL-Soft\",\"version\":\"" + escape(version)
                 + "\",\"error\":\"" + escape(error) + "\"}";
     }
 
@@ -76,11 +75,10 @@ public final class AxisLwjglOpenALAdapter implements AutoCloseable {
     }
 
     private static void loadBindingLibraries() {
-        // The module JNI library exposes the generated org.lwjgl.openal native methods.
-        // OpenAL Soft itself is a separate shared library and must be loaded first.
+        // LWJGL 3.3.3's OpenAL Java binding loads OpenAL Soft by its library name.
+        // JNI utilities are provided by liblwjgl.so; this fork has no lwjgl_openal JNI .so.
         System.loadLibrary("openal");
         System.loadLibrary("lwjgl");
-        System.loadLibrary("lwjgl_openal");
     }
 
     private static Method findSingleArgumentMethod(Class<?> owner, String name, Class<?> parameter)
@@ -125,14 +123,10 @@ public final class AxisLwjglOpenALAdapter implements AutoCloseable {
             }
         } catch (Throwable ignored) { }
         try {
-            if (alCreated) Class.forName("org.lwjgl.openal.AL").getMethod("destroy").invoke(null);
-        } catch (Throwable ignored) { }
-        try {
             if (alcCreated) Class.forName("org.lwjgl.openal.ALC").getMethod("destroy").invoke(null);
         } catch (Throwable ignored) { }
         device = 0L;
         context = 0L;
-        alCreated = false;
         alcCreated = false;
     }
 }
