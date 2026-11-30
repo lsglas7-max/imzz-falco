@@ -431,7 +431,7 @@ jobs:
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libopenal.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libGL.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libmobileglues.so"
-          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libglfw.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libaxis_mojo_glfw.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libmojoexec.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/liblinkerhook.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libfopenhook.so"
@@ -521,7 +521,6 @@ jobs:
             'lib/arm64-v8a/libopenal.so' \
             'lib/arm64-v8a/libGL.so' \
             'lib/arm64-v8a/libmobileglues.so' \
-            'lib/arm64-v8a/libglfw.so' \
             'lib/arm64-v8a/libaxis_mojo_glfw.so' \
             'lib/arm64-v8a/libpojavexec.so' \
             'lib/arm64-v8a/libmojoexec.so' \
@@ -534,6 +533,11 @@ jobs:
             'assets/runtime/axis-game-bridge/manifest.json'; do
             unzip -p "$APK" "$ENTRY" > "$TMP_DIR/$(basename "$ENTRY")"
           done
+          # libglfw.so is optional: it exists only when the pinned upstream Amethyst bridge ships it.
+          # The AXIS-owned GLFW library built by CMake is libaxis_mojo_glfw.so (required above).
+          if unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libglfw.so" >/dev/null; then
+            unzip -p "$APK" "lib/arm64-v8a/libglfw.so" > "$TMP_DIR/libglfw.so"
+          fi
           (cd "$TMP_DIR" && sha256sum ./*) > "$EVIDENCE/native-sha256.txt"
           sha256sum "$DESKTOP_JAR" > "$EVIDENCE/axis-desktop-runtime-sha256.txt"
           sha256sum "$APK" > "$EVIDENCE/apk-sha256.txt"

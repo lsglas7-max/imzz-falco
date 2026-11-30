@@ -53,6 +53,12 @@ class EngineComponentIntegrationTests(unittest.TestCase):
         for library in ("libaxis_mojo_glfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so"):
             self.assertIn(library, audit_module)
 
+    def test_workflow_requires_the_glfw_library_that_cmake_actually_builds(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text()
+        self.assertIn('grep -Fx "lib/arm64-v8a/libaxis_mojo_glfw.so"', workflow)
+        self.assertNotIn('grep -Fx "lib/arm64-v8a/libglfw.so"\n', workflow)
+        self.assertIn('if unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libglfw.so"', workflow)
+
     def test_native_renderer_selection_is_strict_and_shared_by_both_hosts(self):
         header = (ROOT / "app/src/main/cpp/axis_renderer_selection.h").read_text()
         embedded = (ROOT / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text()
