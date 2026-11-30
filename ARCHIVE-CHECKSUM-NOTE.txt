@@ -5,6 +5,6 @@ except SOURCE-FILES.sha256 itself. Verify after extraction with:
 
   bash scripts/verify_source_checksums.sh
 
-The complete ZIP's SHA-256 is provided in the sibling .zip.sha256 sidecar. The archive
-cannot contain its own final ZIP hash because changing the ZIP to add that hash would
-change the hash recursively. The native renderer audit is included inside docs/.
+This internal manifest verifies the extracted source files. It does not claim to verify
+the ZIP container's own final hash; a ZIP cannot contain its own final hash without
+changing that hash recursively.

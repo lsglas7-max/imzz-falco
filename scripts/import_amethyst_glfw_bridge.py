@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -41,10 +42,67 @@ def run_readelf(readelf: Path, path: Path, *args: str) -> str:
         raise RuntimeError(f"llvm-readelf failed for {path.name}: {result.stdout[-2000:]}")
     return result.stdout
 
-def verify_arm64(readelf: Path, path: Path) -> None:
-    header = run_readelf(readelf, path, "--file-header")
-    if "ELF64" not in header or not re.search(r"Machine:\s+AArch64", header):
-        raise RuntimeError(f"{path.name} is not an ELF64/AArch64 Android native library")
+def elf_header_identity(path: Path) -> tuple[int, int, int, int]:
+    """Return (class, data_encoding, type, machine) from the ELF header itself."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(64)
+    except OSError as error:
+        raise RuntimeError(f"Cannot read native library {path}: {error}") from error
+    if len(header) < 64 or header[:4] != b"\x7fELF":
+        preview = header[:16].hex(" ") or "<empty>"
+        raise RuntimeError(
+            f"{path.name} is not an ELF file (size={path.stat().st_size if path.exists() else 'missing'}, "
+            f"first_bytes={preview})"
+        )
+    elf_class = header[4]
+    data_encoding = header[5]
+    if data_encoding not in (1, 2):
+        raise RuntimeError(f"{path.name} has invalid ELF data encoding {data_encoding}")
+    endian = "<" if data_encoding == 1 else ">"
+    elf_type, machine = struct.unpack_from(endian + "HH", header, 16)
+    return elf_class, data_encoding, elf_type, machine
+
+def verify_arm64(path: Path) -> None:
+    """Verify a real little-endian ELF64 ET_DYN for Android arm64-v8a."""
+    elf_class, data_encoding, elf_type, machine = elf_header_identity(path)
+    problems = []
+    if elf_class != 2:
+        problems.append(f"class={elf_class} (expected ELF64)")
+    if data_encoding != 1:
+        problems.append(f"data_encoding={data_encoding} (expected little-endian)")
+    if elf_type != 3:
+        problems.append(f"type={elf_type} (expected ET_DYN/shared object)")
+    if machine != 183:
+        problems.append(f"machine={machine} (expected EM_AARCH64=183)")
+    if problems:
+        raise RuntimeError(
+            f"{path.name} is not a valid ELF64/AArch64 shared library: " + "; ".join(problems)
+        )
+
+def find_built_arm64_library(upstream: Path, name: str) -> Path | None:
+    """Find the real ARM64 NDK build output when APK packaging selected a bad copy."""
+    app_root = upstream / "app_pojavlauncher"
+    search_roots = [app_root / "build", app_root / "src" / "main" / "jniLibs"]
+    candidates = [
+        path
+        for search_root in search_roots if search_root.is_dir()
+        for path in search_root.rglob(name)
+        if "arm64-v8a" in path.parts and path.is_file()
+    ]
+    # Prefer the raw ndk-build object output, then AGP's merged/packaged copies.
+    candidates.sort(key=lambda path: (
+        0 if "obj" in path.parts and "local" in path.parts else 1,
+        len(path.parts),
+        str(path),
+    ))
+    for candidate in candidates:
+        try:
+            verify_arm64(candidate)
+        except RuntimeError:
+            continue
+        return candidate
+    return None
 
 def needed_libraries(readelf: Path, path: Path) -> set[str]:
     dynamic = run_readelf(readelf, path, "--dynamic", "--wide")
@@ -100,7 +158,7 @@ def copy_native_closure(readelf: Path, candidates: dict[str, Path], destination:
             if current in existing_axis_libs:
                 continue
             raise RuntimeError(f"Unresolved non-system dependency from Amethyst bridge: {current}")
-        verify_arm64(readelf, source)
+        verify_arm64(source)
         selected.add(current)
         for dependency in sorted(needed_libraries(readelf, source)):
             if dependency in PLATFORM_LIBS or dependency in AXIS_SUPPLIED_LIBS:
@@ -145,6 +203,24 @@ def main() -> int:
     temp.mkdir(parents=True)
     try:
         native_candidates = extract_arm64_libraries(apk, temp)
+        # Validate the APK's copy first. If Android packaging included an invalid
+        # or stale copy, prefer the matching ARM64 library emitted by ndk-build.
+        try:
+            verify_arm64(native_candidates["libpojavexec.so"])
+        except RuntimeError as apk_error:
+            built_native = find_built_arm64_library(upstream, "libpojavexec.so")
+            if built_native is None:
+                raise RuntimeError(
+                    f"APK contains an invalid libpojavexec.so ({apk_error}); "
+                    "no valid arm64-v8a NDK build output was found under "
+                    "app_pojavlauncher/build/**/arm64-v8a/"
+                ) from apk_error
+            print(
+                "APK libpojavexec.so was invalid; using verified ARM64 NDK output: "
+                f"{built_native.relative_to(upstream)}"
+            )
+            native_candidates["libpojavexec.so"] = built_native
+
         native_libraries = copy_native_closure(readelf, native_candidates, native_dir, existing)
 
         jar_manifest: dict[str, dict[str, object]] = {}

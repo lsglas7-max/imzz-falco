@@ -391,7 +391,7 @@ def main() -> int:
         fail("GitHub Actions JNI smoke test does not execute the OpenAL JNI open/status/close boundary")
     if "assets/runtime/axis-runtime-bridge.jar" not in workflow:
         fail("GitHub Actions does not verify the child-JVM bridge JAR in the APK")
-    for marker in ("scripts/audit_android_native_stack.py", "tests/test_audit_android_native_stack.py", "python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v", "llvm-readelf", "native-stack-audit.json"):
+    for marker in ("scripts/audit_android_native_stack.py", "tests/test_audit_android_native_stack.py", "python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v", "llvm-readelf", "native-stack-audit.json"):
         if marker not in workflow:
             fail("GitHub Actions is missing the Android native dependency audit: " + marker)
     bridge_gradle = (ROOT / "axis-runtime-bridge/build.gradle").read_text(encoding="utf-8")
