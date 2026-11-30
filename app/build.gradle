@@ -42,6 +42,16 @@ android {
         buildConfig true
     }
 
+    // The child Bionic JVM loads libaxisengine.so, libopenal.so and the renderer
+    // libraries through java.library.path, and the launcher checks nativeLibraryDir
+    // on disk. AGP otherwise stores .so files uncompressed inside the APK and does
+    // not extract them, which leaves nativeLibraryDir empty on the device.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

@@ -13,6 +13,7 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -45,8 +46,72 @@ final class InstanceAssetManager {
         this.context = context.getApplicationContext();
     }
 
-    JSONObject importModPackage(Uri uri, File instanceDir) throws Exception {
+    /** Minecraft reads mods, resourcepacks, shaderpacks, config and saves from this folder. */
+    static final String GAME_DIR_NAME = ".minecraft";
+    private static final String[] GAME_FOLDERS = {
+            "mods", "config", "resourcepacks", "shaderpacks", "saves", "screenshots", "logs"
+    };
+
+    static File gameRoot(File instanceDir) {
+        return new File(instanceDir, GAME_DIR_NAME);
+    }
+
+    /**
+     * Creates the folders Minecraft actually reads inside instance/.minecraft and moves
+     * content from the old instance-level folders (earlier AXIS versions wrote mods and
+     * packs there, where the game never looked) without overwriting existing files.
+     */
+    static File ensureGameLayout(File instanceDir) throws IOException {
+        if (instanceDir == null || !instanceDir.isDirectory()) throw new IOException("Folder instance tidak ditemukan.");
+        File root = gameRoot(instanceDir);
+        if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Folder .minecraft tidak dapat dibuat.");
+        for (String name : GAME_FOLDERS) {
+            File legacy = new File(instanceDir, name);
+            File target = new File(root, name);
+            if (legacy.isDirectory()) migrateLegacyFolder(legacy, target);
+            if (!target.isDirectory() && !target.mkdirs()) throw new IOException("Folder " + name + " tidak dapat dibuat.");
+        }
+        File legacyOptions = new File(instanceDir, "options.txt");
+        File options = new File(root, "options.txt");
+        if (legacyOptions.isFile() && !options.exists()) {
+            try { Files.move(legacyOptions.toPath(), options.toPath()); }
+            catch (Exception ignored) { }
+        }
+        return root;
+    }
+
+    private static void migrateLegacyFolder(File legacy, File target) {
+        if (!target.isDirectory() && !target.mkdirs()) return;
+        File[] children = legacy.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                File destination = new File(target, child.getName());
+                try {
+                    if (!destination.exists()) {
+                        Files.move(child.toPath(), destination.toPath());
+                    } else if (child.isDirectory() && destination.isDirectory()) {
+                        migrateLegacyFolder(child, destination);
+                    }
+                } catch (Exception ignored) { }
+            }
+        }
+        legacy.delete();
+    }
+
+    private static String loaderHint(String loader) {
+        String value = loader == null ? "" : loader.trim().toLowerCase(Locale.ROOT);
+        if (value.isEmpty() || "vanilla".equals(value)) {
+            return " Perhatian: instance ini masih Vanilla, jadi mod baru dimuat setelah Fabric, Forge, NeoForge, atau Quilt dipasang.";
+        }
+        if ("fabric".equals(value) || "quilt".equals(value)) {
+            return " Daftar Mods di dalam game pada Fabric/Quilt disediakan oleh mod Mod Menu; pasang Mod Menu agar menu Mods tampil.";
+        }
+        return " Mod akan terlihat lewat tombol Mods di layar utama Minecraft.";
+    }
+
+    JSONObject importModPackage(Uri uri, File instanceDir, String loader) throws Exception {
         ensureInstance(instanceDir);
+        File gameRoot = ensureGameLayout(instanceDir);
         File staging = new File(instanceDir, ".axis-mod-import-" + UUID.randomUUID());
         if (!staging.mkdirs()) throw new IllegalStateException("Folder staging mod tidak dapat dibuat.");
         File source = new File(staging, "source.bin");
@@ -57,7 +122,7 @@ final class InstanceAssetManager {
             ArrayList<File> stagedJars = new ArrayList<>();
             ArrayList<String> stagedNames = new ArrayList<>();
             ArrayList<File> committedFiles = new ArrayList<>();
-            File modsDir = new File(instanceDir, "mods");
+            File modsDir = new File(gameRoot, "mods");
             ensureDirectory(modsDir);
             try (ZipFile zip = new ZipFile(source)) {
                 if (zip.getEntry("modrinth.index.json") != null) {
@@ -123,7 +188,7 @@ final class InstanceAssetManager {
             result.put("kind", "mods");
             result.put("count", imported);
             result.put("bytes", bytes);
-            result.put("message", imported + " file JAR berhasil diperiksa dan dimasukkan ke folder mods instance.");
+            result.put("message", imported + " file JAR berhasil diperiksa dan dimasukkan ke folder mods game (.minecraft/mods)." + loaderHint(loader));
             return result;
         } finally {
             deleteTree(staging);
@@ -132,6 +197,7 @@ final class InstanceAssetManager {
 
     JSONObject importMrpack(Uri uri, File instanceDir, String minecraftVersion, String loader) throws Exception {
         ensureInstance(instanceDir);
+        File gameRoot = ensureGameLayout(instanceDir);
         File staging = new File(instanceDir, ".axis-mrpack-" + UUID.randomUUID());
         ensureDirectory(staging);
         File source = new File(staging, "pack.mrpack");
@@ -234,10 +300,10 @@ final class InstanceAssetManager {
                 ArrayList<String> touchedPaths = new ArrayList<>();
                 int installedFiles;
                 try {
-                    installedFiles = mergeTree(payload, instanceDir, instanceBackup, instanceDir, touchedPaths);
-                    installedFiles += mergeTree(overrideRoot, instanceDir, instanceBackup, instanceDir, touchedPaths);
+                    installedFiles = mergeTree(payload, gameRoot, instanceBackup, gameRoot, touchedPaths);
+                    installedFiles += mergeTree(overrideRoot, gameRoot, instanceBackup, gameRoot, touchedPaths);
                 } catch (Exception installError) {
-                    boolean restored = rollbackMergedFiles(instanceDir, instanceBackup, touchedPaths);
+                    boolean restored = rollbackMergedFiles(gameRoot, instanceBackup, touchedPaths);
                     if (restored) deleteTree(instanceBackup);
                     String recovery = restored ? "File yang disentuh sudah dipulihkan." : "Sebagian pemulihan otomatis gagal; backup asli dipertahankan di " + instanceBackup.getName() + ".";
                     throw new IllegalStateException("Pemasangan .mrpack dibatalkan. " + recovery + " " + installError.getMessage(), installError);
@@ -256,6 +322,109 @@ final class InstanceAssetManager {
         } finally {
             deleteTree(staging);
         }
+    }
+
+    JSONObject importResourcePack(Uri uri, File instanceDir) throws Exception {
+        ensureInstance(instanceDir);
+        File gameRoot = ensureGameLayout(instanceDir);
+        File packsDir = new File(gameRoot, "resourcepacks");
+        ensureDirectory(packsDir);
+        File staging = new File(instanceDir, ".axis-resourcepack-import-" + UUID.randomUUID());
+        ensureDirectory(staging);
+        File source = new File(staging, "source.bin");
+        try {
+            copyUri(uri, source, MAX_SOURCE_BYTES);
+            String prefix;
+            try (ZipFile zip = new ZipFile(source)) {
+                prefix = detectResourcePackRoot(zip);
+            } catch (java.util.zip.ZipException invalid) {
+                throw new IllegalArgumentException("File bukan ZIP resourcepack yang valid.");
+            }
+            File ready = source;
+            if (!prefix.isEmpty()) {
+                ready = new File(staging, "repacked.zip");
+                repackResourcePack(source, ready, prefix);
+            }
+            if (ready.length() > MAX_SINGLE_FILE_BYTES) throw new IllegalStateException("Resourcepack melewati batas 250 MB.");
+            String name = safeName(displayName(uri, "imported-resourcepack.zip"));
+            if (!name.toLowerCase(Locale.ROOT).endsWith(".zip")) name += ".zip";
+            File destination = uniqueFile(packsDir, name);
+            moveReplace(ready, destination);
+            JSONObject result = new JSONObject();
+            result.put("ok", true);
+            result.put("kind", "resourcepack");
+            result.put("file", destination.getName());
+            result.put("message", "Resourcepack " + destination.getName() + " dimasukkan ke .minecraft/resourcepacks. Aktifkan lewat Minecraft: Options > Resource Packs.");
+            return result;
+        } finally {
+            deleteTree(staging);
+        }
+    }
+
+    /** Returns "" when pack.mcmeta is at the ZIP root, or the single top-level folder prefix that holds it. */
+    private String detectResourcePackRoot(ZipFile zip) {
+        if (zip.size() == 0) throw new IllegalArgumentException("ZIP kosong.");
+        if (zip.size() > MAX_ARCHIVE_ENTRIES) throw new IllegalArgumentException("ZIP memiliki terlalu banyak entry.");
+        boolean rootMeta = false;
+        boolean modLike = false;
+        boolean shaderLike = false;
+        String nestedPrefix = "";
+        int nestedCount = 0;
+        long declared = 0;
+        for (ZipEntry entry : java.util.Collections.list(zip.entries())) {
+            String name = entry.getName().replace('\\', '/');
+            if (!isSafeZipName(name)) throw new SecurityException("ZIP mengandung path tidak aman.");
+            if (entry.getSize() > 0) declared += entry.getSize();
+            if (declared > MAX_EXTRACTED_BYTES) throw new IllegalStateException("Isi ZIP melewati batas ekstraksi aman.");
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (name.equals("pack.mcmeta")) {
+                if (entry.getSize() == 0) throw new IllegalArgumentException("pack.mcmeta kosong.");
+                rootMeta = true;
+            } else if (lower.endsWith("/pack.mcmeta") && name.indexOf('/') == name.length() - "/pack.mcmeta".length()) {
+                nestedPrefix = name.substring(0, name.indexOf('/') + 1);
+                nestedCount++;
+            }
+            if (lower.equals("fabric.mod.json") || lower.equals("meta-inf/mods.toml") || lower.equals("meta-inf/neoforge.mods.toml") || lower.endsWith(".class")) modLike = true;
+            if (lower.startsWith("shaders/")) shaderLike = true;
+        }
+        if (rootMeta) return "";
+        if (nestedCount == 1) return nestedPrefix;
+        if (modLike) throw new IllegalArgumentException("File ini tampak seperti mod (.jar), bukan resourcepack. Gunakan tombol Import .JAR / .ZIP pada bagian mod.");
+        if (shaderLike) throw new IllegalArgumentException("File ini tampak seperti shaderpack, bukan resourcepack. Pasang lewat Shader Studio.");
+        throw new IllegalArgumentException("pack.mcmeta tidak ditemukan. ZIP ini bukan resourcepack Minecraft yang valid.");
+    }
+
+    private void repackResourcePack(File source, File output, String prefix) throws Exception {
+        long total = 0;
+        byte[] buffer = new byte[32768];
+        try (ZipFile zip = new ZipFile(source);
+             java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(new java.io.BufferedOutputStream(new FileOutputStream(output)))) {
+            for (ZipEntry entry : java.util.Collections.list(zip.entries())) {
+                String name = entry.getName().replace('\\', '/');
+                if (entry.isDirectory() || !name.startsWith(prefix)) continue;
+                String relative = name.substring(prefix.length());
+                if (relative.isEmpty() || !isSafeZipName(relative)) continue;
+                out.putNextEntry(new ZipEntry(relative));
+                try (InputStream in = new BufferedInputStream(zip.getInputStream(entry))) {
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        total += read;
+                        if (total > MAX_EXTRACTED_BYTES) throw new IllegalStateException("Isi ZIP melewati batas ekstraksi aman.");
+                        out.write(buffer, 0, read);
+                    }
+                }
+                out.closeEntry();
+            }
+            out.finish();
+        }
+    }
+
+    private boolean isSafeZipName(String name) {
+        if (name == null || name.indexOf('\0') >= 0 || name.startsWith("/")) return false;
+        for (String segment : name.split("/")) {
+            if (segment.equals("..")) return false;
+        }
+        return true;
     }
 
     JSONObject importControlLayout(Uri uri, File instanceDir) throws Exception {
@@ -410,7 +579,7 @@ final class InstanceAssetManager {
 
     JSONObject setShaderOptimization(File instanceDir, boolean enabled) throws Exception {
         ensureInstance(instanceDir);
-        File options = new File(instanceDir, "options.txt");
+        File options = new File(ensureGameLayout(instanceDir), "options.txt");
         File backupDir = new File(instanceDir, ".axis-shader-optimization");
         File backup = new File(backupDir, "original-options.txt");
         File marker = new File(backupDir, "created-options.flag");
@@ -526,7 +695,7 @@ final class InstanceAssetManager {
         String hash1 = primary.optJSONObject("hashes") == null ? "" : primary.optJSONObject("hashes").optString("sha1", "");
         String hash512 = primary.optJSONObject("hashes") == null ? "" : primary.optJSONObject("hashes").optString("sha512", "");
         if (hash1.isEmpty() && hash512.isEmpty()) throw new SecurityException("Metadata shader tidak menyediakan checksum.");
-        File dir = new File(instanceDir, "shaderpacks");
+        File dir = new File(ensureGameLayout(instanceDir), "shaderpacks");
         ensureDirectory(dir);
         File destination = uniqueFile(dir, safeName(primary.optString("filename", "shaderpack.zip")));
         downloadVerified(address, destination, primary.optLong("size", -1), hash1, hash512);
@@ -539,9 +708,11 @@ final class InstanceAssetManager {
 
     JSONObject listAssets(File instanceDir) throws Exception {
         ensureInstance(instanceDir);
+        File gameRoot = ensureGameLayout(instanceDir);
         JSONObject out = new JSONObject();
-        out.put("mods", listFiles(new File(instanceDir, "mods"), ".jar"));
-        out.put("shaders", listFiles(new File(instanceDir, "shaderpacks"), null));
+        out.put("mods", listFiles(new File(gameRoot, "mods"), ".jar"));
+        out.put("resourcepacks", listFiles(new File(gameRoot, "resourcepacks"), ".zip"));
+        out.put("shaders", listFiles(new File(gameRoot, "shaderpacks"), null));
         out.put("controls", listFiles(new File(instanceDir, "controls/imported"), ".json"));
         File stateFile = new File(instanceDir, ".axis-shader-optimization/state.json");
         boolean optimizationEnabled = false;
@@ -568,14 +739,16 @@ final class InstanceAssetManager {
         ensureInstance(instanceDir);
         String folder;
         String extension;
+        File base = ensureGameLayout(instanceDir);
         if ("mod".equals(type)) { folder = "mods"; extension = ".jar"; }
+        else if ("resourcepack".equals(type)) { folder = "resourcepacks"; extension = ".zip"; }
         else if ("shader".equals(type)) { folder = "shaderpacks"; extension = null; }
-        else if ("control".equals(type)) { folder = "controls/imported"; extension = ".json"; }
+        else if ("control".equals(type)) { folder = "controls/imported"; extension = ".json"; base = instanceDir; }
         else throw new IllegalArgumentException("Jenis aset tidak dikenal.");
         String safe = safeName(name);
         if (!safe.equals(name) || (extension != null && !safe.toLowerCase(Locale.ROOT).endsWith(extension))) throw new SecurityException("Nama file tidak valid.");
-        File target = new File(new File(instanceDir, folder), safe);
-        ensureContained(new File(instanceDir, folder), target);
+        File target = new File(new File(base, folder), safe);
+        ensureContained(new File(base, folder), target);
         if (!target.isFile()) throw new IllegalArgumentException("File tidak ditemukan.");
         if (!target.delete()) throw new IllegalStateException("File tidak bisa dihapus.");
         if ("control".equals(type)) new File(target.getParentFile(), target.getName() + ".axis.json").delete();

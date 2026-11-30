@@ -176,7 +176,7 @@ final class AxisBackend {
         File instance = resolveInstanceDir(instanceId);
         if (instance == null || worldFolder == null || worldFolder.trim().isEmpty()) return null;
         try {
-            File saves = new File(instance, "saves").getCanonicalFile();
+            File saves = new File(InstanceAssetManager.ensureGameLayout(instance), "saves").getCanonicalFile();
             File world = new File(saves, worldFolder).getCanonicalFile();
             if (!world.getParentFile().equals(saves) || !world.isDirectory()
                     || !new File(world, "level.dat").isFile()) return null;
@@ -959,7 +959,8 @@ final class AxisBackend {
         File dir = new File(instancesDir, id);
         try {
             if (!dir.mkdirs()) return error("Folder instance gagal dibuat.");
-            String[] children = {"mods", "config", "resourcepacks", "shaderpacks", "saves", "screenshots", "logs", "mod-library", "controls/imported"};
+            InstanceAssetManager.ensureGameLayout(dir);
+            String[] children = {"mod-library", "controls/imported"};
             for (String child : children) {
                 File childDir = new File(dir, child);
                 if (!childDir.mkdirs() && !childDir.isDirectory()) throw new IllegalStateException("Tidak bisa membuat folder " + child);
@@ -1644,7 +1645,7 @@ final class AxisBackend {
                 String loader = cleanLabel(ref.item.optString("loader", "vanilla"), 16).toLowerCase(Locale.ROOT);
                 if (loader.equals("vanilla")) throw new IllegalStateException("Instance ini masih Vanilla. Siapkan Fabric, Forge, NeoForge, atau Quilt sebelum memasang mod.");
                 File instanceDir = new File(instancesDir, instanceId);
-                File modsDir = new File(instanceDir, "mods");
+                File modsDir = new File(InstanceAssetManager.ensureGameLayout(instanceDir), "mods");
                 if (!modsDir.exists() && !modsDir.mkdirs()) throw new IllegalStateException("Folder mods tidak dapat dibuat.");
                 staging = new File(instanceDir, ".axis-modrinth-stage-" + UUID.randomUUID());
                 if (!staging.mkdirs()) throw new IllegalStateException("Folder staging mod tidak dapat dibuat.");
@@ -1696,7 +1697,7 @@ final class AxisBackend {
                 payload.put("ok", true);
                 payload.put("count", installed.length());
                 payload.put("files", installed);
-                payload.put("message", installed.length() + " file mod/dependency baru berhasil dipasang dan checksum diverifikasi di folder mods/. File yang sudah ada dilewati bila hash-nya sama.");
+                payload.put("message", installed.length() + " file mod/dependency baru berhasil dipasang dan checksum diverifikasi di folder mods game (.minecraft/mods). File yang sudah ada dilewati bila hash-nya sama.");
                 callback.onResult("modInstall", payload);
                 callback.onResult("instanceAssets", getInstanceAssets(instanceId));
             } catch (Exception e) {
@@ -1800,12 +1801,29 @@ final class AxisBackend {
             try {
                 InstanceRef ref = findInstance(instanceId, getInstances());
                 if (!ref.isValid) throw new IllegalArgumentException("Instance tujuan tidak ditemukan.");
-                result = instanceAssets.importModPackage(uri, new File(instancesDir, instanceId));
+                result = instanceAssets.importModPackage(uri, new File(instancesDir, instanceId), ref.item.optString("loader", "vanilla"));
                 callback.onResult("assetImport", result);
                 callback.onResult("instanceAssets", getInstanceAssets(instanceId));
             } catch (Exception e) {
                 result = message(safeMessage(e));
                 try { result.put("ok", false).put("kind", "mods"); } catch (JSONException ignored) { }
+                callback.onResult("assetImport", result);
+            }
+        });
+    }
+
+    void importResourcePack(Uri uri, String instanceId) {
+        io.execute(() -> {
+            JSONObject result;
+            try {
+                InstanceRef ref = findInstance(instanceId, getInstances());
+                if (!ref.isValid) throw new IllegalArgumentException("Instance tujuan tidak ditemukan.");
+                result = instanceAssets.importResourcePack(uri, new File(instancesDir, instanceId));
+                callback.onResult("assetImport", result);
+                callback.onResult("instanceAssets", getInstanceAssets(instanceId));
+            } catch (Exception e) {
+                result = message(safeMessage(e));
+                try { result.put("ok", false).put("kind", "resourcepack"); } catch (JSONException ignored) { }
                 callback.onResult("assetImport", result);
             }
         });
@@ -2590,6 +2608,8 @@ final class AxisBackend {
         File instanceDir = resolveInstanceDir(instanceId);
         if (instanceDir == null) throw new IOException("Folder instance tidak valid.");
         File canonicalInstance = instanceDir.getCanonicalFile();
+        // Make sure mods/, resourcepacks/, shaderpacks/, config/ and saves/ exist where Minecraft reads them.
+        InstanceAssetManager.ensureGameLayout(canonicalInstance);
         File gameDir = new File(canonicalInstance, ".minecraft").getCanonicalFile();
         if (!isCanonicalChild(gameDir, canonicalInstance) || !gameDir.isDirectory()) {
             throw new IOException("Folder .minecraft instance tidak ditemukan atau berada di luar direktori instance.");

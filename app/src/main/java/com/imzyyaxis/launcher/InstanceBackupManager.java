@@ -194,7 +194,9 @@ final class InstanceBackupManager {
     }
 
     private void ensureDefaultFolders(File root) throws IOException {
-        String[] folders = {"mods", "config", "resourcepacks", "shaderpacks", "saves", "screenshots", "logs", "controls/imported"};
+        // Moves old instance-level folders into .minecraft and creates the folders the game reads.
+        InstanceAssetManager.ensureGameLayout(root);
+        String[] folders = {"controls/imported"};
         for (String relative : folders) {
             File folder = new File(root, relative);
             ensureContained(root, folder);
