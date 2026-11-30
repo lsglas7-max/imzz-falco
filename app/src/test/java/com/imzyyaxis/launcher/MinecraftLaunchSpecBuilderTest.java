@@ -117,7 +117,15 @@ public class MinecraftLaunchSpecBuilderTest {
             File opengl = fixture.writeLibrary("org/lwjgl/lwjgl-opengl/3.3.3/lwjgl-opengl-3.3.3.jar");
             File stb = fixture.writeLibrary("org/lwjgl/lwjgl-stb/3.3.3/lwjgl-stb-3.3.3.jar");
             File bridge = new File(fixture.runtimeNativeDir, "lwjgl-3.3.3-merged-modules.jar");
-            assertTrue(bridge.createNewFile());
+            // The launch builder rejects a zero-length compatibility JAR, so the fixture
+            // must be a real (non-empty) ZIP/JAR container.
+            try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(
+                    new java.io.FileOutputStream(bridge))) {
+                zip.putNextEntry(new java.util.zip.ZipEntry("META-INF/axis-test-bridge.txt"));
+                zip.write("axis".getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+            assertTrue(bridge.isFile() && bridge.length() > 0L);
             JSONObject metadata = fixture.baseMetadata().put("libraries", new org.json.JSONArray()
                     .put(library("org.lwjgl:lwjgl:3.3.3", "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar"))
                     .put(library("org.lwjgl:lwjgl-glfw:3.3.3", "org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar"))
