@@ -115,6 +115,16 @@ class NativeStackClaimTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.audit)
 
+    def test_androidx_keep_annotation_dependency_is_declared_for_jni_entrypoints(self):
+        self.assertIn("implementation 'androidx.annotation:annotation:1.11.0'", self.gradle)
+        settings = (ROOT / "settings.gradle").read_text(encoding="utf-8")
+        self.assertIn("google()", settings)
+        jre_utils = (ROOT / "app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java").read_text(encoding="utf-8")
+        callback_bridge = (ROOT / "app/src/main/java/org/lwjgl/glfw/CallbackBridge.java").read_text(encoding="utf-8")
+        for source in (jre_utils, callback_bridge):
+            self.assertIn("import androidx.annotation.Keep;", source)
+            self.assertIn("@Keep", source)
+
     def test_release_version_is_bumped(self):
         version_code = re.search(r"\bversionCode\s+(\d+)", self.gradle)
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
