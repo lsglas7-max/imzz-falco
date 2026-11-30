@@ -60,10 +60,64 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: AngelAuraMC/Amethyst-Android
-          ref: 9423d60
+          # Fetch the branch history first, then detach at the immutable source pin.
+          # This avoids relying on a short-SHA fetch refspec in shallow mode.
+          ref: v3_openjdk
+          fetch-depth: 0
           path: third_party/Amethyst-Android
-          submodules: recursive
+          submodules: false
           persist-credentials: false
+
+      - name: Pin Amethyst commit and initialize recursive submodules over HTTPS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          UPSTREAM="$GITHUB_WORKSPACE/third_party/Amethyst-Android"
+          EXPECTED_COMMIT="9423d60"
+          test -d "$UPSTREAM/.git"
+
+          # Keep the source immutable even though checkout fetched the branch.
+          git -C "$UPSTREAM" checkout --detach "$EXPECTED_COMMIT"
+          ACTUAL_COMMIT="$(git -C "$UPSTREAM" rev-parse HEAD)"
+          if [[ "$ACTUAL_COMMIT" != "$EXPECTED_COMMIT"* ]]; then
+            echo "Amethyst source pin mismatch: expected $EXPECTED_COMMIT, got $ACTUAL_COMMIT" >&2
+            exit 1
+          fi
+          echo "Amethyst source pinned to $ACTUAL_COMMIT"
+
+          # Some nested .gitmodules entries still use SSH/scp-style GitHub URLs.
+          # Public CI checkouts must use HTTPS and must not require deploy keys.
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+          git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://github.com/".insteadOf "git://github.com/"
+          git -C "$UPSTREAM" submodule sync --recursive
+
+          SUBMODULES_READY=false
+          for attempt in 1 2 3; do
+            LOG="$RUNNER_TEMP/axis-amethyst-submodules-attempt-$attempt.log"
+            echo "Initializing Amethyst recursive submodules (attempt $attempt/3)"
+            if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 \
+              git -C "$UPSTREAM" -c protocol.version=2 submodule update --init --recursive --jobs 4 2>&1 | tee "$LOG"; then
+              SUBMODULES_READY=true
+              break
+            fi
+            echo "Amethyst submodule initialization attempt $attempt failed; see $LOG" >&2
+            if [[ "$attempt" -lt 3 ]]; then
+              sleep $((attempt * 8))
+            fi
+          done
+
+          if [[ "$SUBMODULES_READY" != true ]]; then
+            echo "Amethyst recursive submodule checkout failed after 3 attempts." >&2
+            git -C "$UPSTREAM" submodule status --recursive || true
+            exit 1
+          fi
+
+          git -C "$UPSTREAM" submodule status --recursive
+          if git -C "$UPSTREAM" submodule status --recursive | grep -Eq '^[+-U]'; then
+            echo "One or more Amethyst submodules are uninitialized or at an unexpected revision." >&2
+            exit 1
+          fi
 
       - name: Build and import selective Amethyst LWJGL 3 Android bridge
         shell: bash

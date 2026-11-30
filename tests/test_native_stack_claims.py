@@ -141,6 +141,19 @@ class NativeStackClaimTests(unittest.TestCase):
         gradle_toolchain_step = workflow.split("- name: Verify pinned Gradle toolchain", 1)[1].split("- name:", 1)[0]
         self.assertEqual(gradle_toolchain_step.count("shell:"), 1)
 
+    def test_amethyst_checkout_pins_source_and_retries_https_submodules(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        checkout = workflow.split("- name: Checkout pinned Amethyst Android GLFW/EGL compatibility source", 1)[1].split("- name: Build and import selective Amethyst LWJGL 3 Android bridge", 1)[0]
+        self.assertIn("ref: v3_openjdk", checkout)
+        self.assertIn("fetch-depth: 0", checkout)
+        self.assertIn("submodules: false", checkout)
+        self.assertIn('git -C "$UPSTREAM" checkout --detach "$EXPECTED_COMMIT"', checkout)
+        self.assertIn('EXPECTED_COMMIT="9423d60"', checkout)
+        self.assertIn('git config --global --add url."https://github.com/".insteadOf "git@github.com:"', checkout)
+        self.assertIn("submodule update --init --recursive --jobs 4", checkout)
+        self.assertIn('for attempt in 1 2 3; do', checkout)
+        self.assertIn('submodule status --recursive', checkout)
+
     def test_ci_sdk_setup_and_failure_diagnostics_are_fail_closed(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
         for package in ("platforms;android-35", "platforms;android-37.0", "build-tools;36.0.0",
