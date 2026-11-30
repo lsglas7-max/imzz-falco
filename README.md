@@ -4,6 +4,8 @@ AXIS remains the launcher, application shell, UI, instance manager, runtime coor
 
 ## v1.35.2 source corrections
 
+- Fixed `ID runtime tidak valid.` on **Test JVM** and **Launch**: runtime folder ids such as `arm64-21.0.1-1a2b3c4d` contain the Java version's dots, which the instance-id validator rejected. Runtime ids now use their own validator (`isSafeRuntimeId`); already-installed runtimes keep working. See `docs/ENGINE_IMPLEMENTATION_STATUS.md`.
+
 - Corrected `JREUtils.setupBridgeWindow` to the exact Amethyst JNI descriptor `(Ljava/lang/Object;)V`; using Android `Surface` as the Java parameter changes the descriptor and can break native method lookup for `org.lwjgl.glfw`.
 - Added SHA-256 verification for every imported Amethyst native bridge dependency before staging the game bridge.
 - Corrected the bridge contract verifier so it checks the actual LWJGL artifact selector and actual JAR entry path format.

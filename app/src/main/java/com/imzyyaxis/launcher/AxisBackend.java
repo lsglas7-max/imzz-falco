@@ -2170,7 +2170,7 @@ final class AxisBackend {
     }
 
     String testRuntimeHost(String runtimeId) {
-        if (!isSafeId(runtimeId)) return error("ID runtime tidak valid.");
+        if (!isSafeRuntimeId(runtimeId)) return error("ID runtime tidak valid.");
         io.execute(() -> {
             JSONObject result;
             File runtimeBase = new File(runtimesDir, runtimeId);
@@ -2375,7 +2375,7 @@ final class AxisBackend {
                         + " belum terpasang atau tidak valid. Download atau impor Java " + required + " di halaman Java Core.");
             }
             String runtimeId = selected.optString("id", "");
-            if (!isSafeId(runtimeId)) throw new SecurityException("ID runtime tidak valid.");
+            if (!isSafeRuntimeId(runtimeId)) throw new SecurityException("ID runtime tidak valid.");
             File runtimeBase = new File(runtimesDir, runtimeId).getCanonicalFile();
             if (!runtimeBase.isDirectory() || !runtimeBase.getParentFile().equals(runtimesDir.getCanonicalFile())) {
                 throw new IllegalStateException("Folder runtime tidak ditemukan atau keluar dari penyimpanan AXIS.");
@@ -2763,6 +2763,19 @@ final class AxisBackend {
 
     private boolean isSafeId(String id) {
         return id != null && id.matches("[A-Za-z0-9_-]{6,40}");
+    }
+
+    /**
+     * Runtime folders are named "arm64-<javaVersion>-<8 hex>" (for example "arm64-21.0.1-1a2b3c4d"),
+     * so the Java version legitimately contains dots. The generic instance-id validator rejects dots
+     * and made Test JVM and Launch fail with "ID runtime tidak valid". Dots are accepted here, but
+     * path separators, "..", and leading dots (hidden staging folders) are still rejected; callers
+     * additionally verify the canonical parent directory.
+     */
+    private boolean isSafeRuntimeId(String id) {
+        return id != null
+                && id.matches("[A-Za-z0-9][A-Za-z0-9._-]{5,95}")
+                && !id.contains("..");
     }
 
     private String sanitizeFileName(String value) {

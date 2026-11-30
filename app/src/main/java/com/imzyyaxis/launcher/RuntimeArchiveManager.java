@@ -187,8 +187,10 @@ final class RuntimeArchiveManager {
         if (requiredMajor > 0 && javaMajor != requiredMajor) {
             throw new IllegalArgumentException("Paket runtime seharusnya Java " + requiredMajor + ", tetapi release file melaporkan Java " + (javaMajor == 0 ? "tidak diketahui" : javaMajor) + ".");
         }
-        String id = "arm64-" + (version.isEmpty() ? "custom" : version.replaceAll("[^A-Za-z0-9._-]", "_"))
-                + "-" + UUID.randomUUID().toString().substring(0, 8);
+        // Folder id must stay accepted by AxisBackend.isSafeRuntimeId: [A-Za-z0-9][A-Za-z0-9._-]{5,95}, no "..".
+        String idVersion = version.isEmpty() ? "custom" : version.replaceAll("[^A-Za-z0-9._-]", "_").replaceAll("\\.{2,}", "_");
+        if (idVersion.length() > 40) idVersion = idVersion.substring(0, 40);
+        String id = "arm64-" + idVersion + "-" + UUID.randomUUID().toString().substring(0, 8);
         File destination = new File(runtimesDir, id);
 
         JSONObject info = new JSONObject();

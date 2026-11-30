@@ -1,5 +1,14 @@
 # Engine implementation status — v1.32.0 (historical v1.31.0 notes retained)
 
+## v1.35.2 runtime id validator fix ("ID runtime tidak valid")
+
+- Device report: pressing **Test JVM** on an installed `Java 21.0.1` runtime showed the toast `ID runtime tidak valid.`
+- Cause: the installer names runtime folders `arm64-<javaVersion>-<8 hex>` (for example `arm64-21.0.1-1a2b3c4d`), but `testRuntimeHost` and `runMinecraftLaunch` validated that id with `isSafeId`, an instance-id check (`[A-Za-z0-9_-]{6,40}`) that rejects the dots of the Java version. Test JVM and Launch were therefore both blocked for every runtime whose version contains a dot.
+- Change: added `AxisBackend.isSafeRuntimeId` (`[A-Za-z0-9][A-Za-z0-9._-]{5,95}`, no `..`, no leading dot, no separators) for runtime ids only. Instance, server and other ids keep the strict `isSafeId`. Both runtime call sites still verify that the canonical runtime folder is a direct child of the AXIS runtimes directory. `RuntimeArchiveManager` now collapses `..` and caps the version part of newly generated ids at 40 characters so a generated id can never fall outside the validator. Runtimes that are already installed keep working without re-import.
+- Regression test: `tests/test_runtime_bootstrap.py::test_runtime_folder_ids_are_accepted_by_runtime_id_validator`.
+- Not changed: UI, menus, features, design, renderer/LWJGL/GLFW selection and the pinned native stack.
+- Not claimed: this removes the id rejection only. Whether `java -version` then passes through `linker64` and whether Minecraft reaches a rendered world still requires an on-device run.
+
 ## v1.35.2 launch gate aligned with the real execution path
 
 - Device report: `Launch Minecraft gagal: Runtime Android/Bionic Java 21 belum lulus Test JVM pada perangkat` even with an imported, structurally valid Java 21 runtime.
