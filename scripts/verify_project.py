@@ -332,14 +332,16 @@ def main() -> int:
     if "-DANDROID_STL=c++_shared" not in gradle or "libc++_shared.so" not in (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8"):
         fail("Shared Android C++ runtime is not selected and verified in the APK")
     workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-    package_line = next((line for line in workflow.splitlines() if "packages:" in line), "")
-    package_tokens = set(package_line.split("packages:", 1)[-1].strip().strip("'\"").split())
-    required_packages = {
-        "platforms;android-35", "platforms;android-37", "build-tools;36.0.0",
-        "ndk;28.2.13676358", "ndk;27.3.13750724", "cmake;3.22.1",
-    }
-    if not required_packages.issubset(package_tokens):
+    required_sdk_packages = (
+        '"platforms;android-35"', '"build-tools;36.0.0"',
+        '"ndk;28.2.13676358"', '"ndk;27.3.13750724"', '"cmake;3.22.1"',
+    )
+    if "sdkmanager --install" not in workflow or any(package not in workflow for package in required_sdk_packages):
         fail("GitHub Actions does not install the exact Android SDK/NDK/CMake packages")
+    if "platforms;android-37" in workflow or "platforms/android-37" in workflow:
+        fail("GitHub Actions requests an unnecessary or invalid Android 37 platform package; this app compiles against API 35")
+    if "compileSdk 35" not in gradle or 'test -d "$ANDROID_HOME/platforms/android-35"' not in workflow:
+        fail("Android SDK platform installation does not match the app compileSdk")
     if "sdkmanager --licenses" in workflow or "yes | sdkmanager" in workflow:
         fail("SDK license acceptance must be handled by setup-android, not hidden in a best-effort shell command")
     if 'tee "$RUNNER_TEMP/axis-gradle-build.log"' not in workflow or "set -euo pipefail" not in workflow:

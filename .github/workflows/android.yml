@@ -38,23 +38,36 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Set up Android SDK and install the pinned toolchain
+      - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platforms;android-35 platforms;android-37 build-tools;36.0.0 ndk;28.2.13676358 ndk;27.3.13750724 cmake;3.22.1'
+          packages: 'platform-tools'
+
+      - name: Install pinned Android build packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          # AXIS compileSdk is 35. Android 37 is not needed for this build.
+          # Keep package IDs as individual quoted SDK-style arguments.
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358" \
+            "ndk;27.3.13750724" \
+            "cmake;3.22.1"
+          sdkmanager --list_installed
 
       - name: Verify Android SDK toolchain
         shell: bash
         run: |
           set -euo pipefail
           test -d "$ANDROID_HOME/platforms/android-35"
-          test -d "$ANDROID_HOME/platforms/android-37"
           test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
           test -x "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           test -x "$ANDROID_HOME/ndk/27.3.13750724/ndk-build"
           test -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake"
           "$ANDROID_HOME/cmake/3.22.1/bin/cmake" --version
-          sdkmanager --list_installed | grep -E 'platforms;android-35|platforms;android-37|build-tools;36.0.0|ndk;28.2.13676358|ndk;27.3.13750724|cmake;3.22.1'
+          sdkmanager --list_installed | grep -E 'platforms;android-35|build-tools;36.0.0|ndk;28.2.13676358|ndk;27.3.13750724|cmake;3.22.1'
 
       - name: Checkout pinned Android/Bionic LWJGL source
         uses: actions/checkout@v7

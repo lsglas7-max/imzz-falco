@@ -171,7 +171,15 @@ class NativeStackClaimTests(unittest.TestCase):
 
     def test_ci_sdk_setup_and_failure_diagnostics_are_fail_closed(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-        self.assertIn("platforms;android-35 platforms;android-37 build-tools;36.0.0 ndk;28.2.13676358 ndk;27.3.13750724 cmake;3.22.1", workflow)
+        self.assertIn("packages: 'platform-tools'", workflow)
+        self.assertIn("sdkmanager --install", workflow)
+        for package in (
+            '"platforms;android-35"', '"build-tools;36.0.0"',
+            '"ndk;28.2.13676358"', '"ndk;27.3.13750724"', '"cmake;3.22.1"',
+        ):
+            self.assertIn(package, workflow)
+        self.assertNotIn("platforms;android-37", workflow)
+        self.assertIn('test -d "$ANDROID_HOME/platforms/android-35"', workflow)
         self.assertNotIn("sdkmanager --licenses", workflow)
         self.assertIn('tee "$RUNNER_TEMP/axis-gradle-build.log"', workflow)
         self.assertIn("Upload Gradle diagnostics even when a build step fails", workflow)
