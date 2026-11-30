@@ -15,7 +15,9 @@ SUFFIXES = {
 }
 # Do not rewrite or enforce AXIS formatting rules on vendored/upstream sources.
 # GitHub Actions checks out pinned LWJGL under third_party/ before this check.
-EXCLUDED_PARTS = {".git", ".gradle", "build", "dist", "third_party", "vendor"}
+# third_party_licenses holds upstream license texts copied verbatim into the app
+# assets (for example Amethyst's LGPL-3.0 LICENSE); they must stay byte-for-byte.
+EXCLUDED_PARTS = {".git", ".gradle", "build", "dist", "third_party", "third_party_licenses", "vendor"}
 
 def collect_files(root: Path = ROOT) -> list[Path]:
     files: list[Path] = []
