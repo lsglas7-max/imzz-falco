@@ -1,21 +1,17 @@
 package net.kdt.pojavlaunch.utils;
 
-import androidx.annotation.Keep;
+import android.view.Surface;
 
-/** Minimal AXIS-owned JNI facade matching Amethyst/Pojav's exact native ABI. */
-@Keep
+import org.lwjgl.glfw.CallbackBridge;
+
+/** Exact JNI symbol holder required by the pinned Amethyst EGL/ANativeWindow bridge. */
 public final class JREUtils {
     static {
-        // Also loaded by CallbackBridge; System.loadLibrary is idempotent per class loader.
-        System.loadLibrary("pojavexec");
+        CallbackBridge.ensureLoaded();
     }
 
     private JREUtils() { }
 
-    /** Keep Object: upstream JNI descriptor is (Ljava/lang/Object;)V. */
-    @Keep
-    public static native void setupBridgeWindow(Object surface);
-
-    @Keep
+    public static native void setupBridgeWindow(Surface surface);
     public static native void releaseBridgeWindow();
 }

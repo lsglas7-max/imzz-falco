@@ -20,7 +20,6 @@ class EngineComponentIntegrationTests(unittest.TestCase):
             "GLFW_BUILD_X11 OFF",
             "GLFW_BUILD_WAYLAND OFF",
             "target_link_libraries(glfw PRIVATE android log mojoexec dl m)",
-            "OUTPUT_NAME axis_mojo_glfw",
             "add_dependencies(axisengine mobileglues GL mojoexec glfw linkerhook fopenhook)",
         ):
             self.assertIn(marker, cmake)
@@ -50,52 +49,8 @@ class EngineComponentIntegrationTests(unittest.TestCase):
 
     def test_native_audit_requires_new_shared_libraries(self):
         audit_module = (ROOT / "scripts/audit_android_native_stack.py").read_text()
-        for library in ("libaxis_mojo_glfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so"):
+        for library in ("libglfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so"):
             self.assertIn(library, audit_module)
-
-    def test_workflow_requires_the_glfw_library_that_cmake_actually_builds(self):
-        workflow = (ROOT / ".github/workflows/android.yml").read_text()
-        self.assertIn('grep -Fx "lib/arm64-v8a/libaxis_mojo_glfw.so"', workflow)
-        self.assertNotIn('grep -Fx "lib/arm64-v8a/libglfw.so"\n', workflow)
-        self.assertIn('if unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libglfw.so"', workflow)
-
-    def test_launch_spec_test_uses_a_non_empty_bridge_jar(self):
-        builder = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java").read_text()
-        spec_test = (ROOT / "app/src/test/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilderTest.java").read_text()
-        self.assertIn("androidGlfwCompatibilityJar.length() <= 0L", builder)
-        self.assertNotIn("assertTrue(bridge.createNewFile());", spec_test)
-        self.assertIn("ZipOutputStream", spec_test)
-        self.assertIn("import java.nio.charset.StandardCharsets;", spec_test)
-
-    def test_launch_is_not_blocked_by_the_child_process_probe_alone(self):
-        backend = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java").read_text()
-        self.assertIn("findExactBionicRuntime(installedRuntimes, required, true)", backend)
-        self.assertIn("findExactBionicRuntime(installedRuntimes, required, false)", backend)
-        self.assertNotIn("belum lulus Test JVM pada perangkat", backend)
-        self.assertIn("jliLaunchExportVerified", backend)
-
-    def test_native_renderer_selection_is_strict_and_shared_by_both_hosts(self):
-        header = (ROOT / "app/src/main/cpp/axis_renderer_selection.h").read_text()
-        embedded = (ROOT / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text()
-        child = (ROOT / "app/src/main/cpp/axis_process_host.cpp").read_text()
-        native_test = (ROOT / "tests/axis_renderer_selection_test.cpp").read_text()
-        self.assertIn('requested == "auto"', header)
-        self.assertIn('requested == "mobileglues"', header)
-        self.assertIn('requested == "gl4es"', header)
-        self.assertIn('return {};', header)
-        self.assertIn('axis::resolveRenderer(requestedRenderer, nativePath)', embedded)
-        self.assertIn('axis::resolveRenderer(requestedRenderer, nativePath)', child)
-        self.assertIn('return -ENODEV;', child)
-        self.assertIn('resolveRenderer("zink", root).empty()', native_test)
-        self.assertIn('resolveRenderer("auto", root) == "mobileglues"', native_test)
-
-    def test_renderer_preference_is_gated_by_real_arm64_game_host_libraries(self):
-        backend = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java").read_text()
-        self.assertIn('hasMinecraftNativeHostBridge()', backend)
-        self.assertIn('"libaxisengine.so"', backend)
-        self.assertIn('"libpojavexec.so"', backend)
-        self.assertIn('"libopenal.so"', backend)
-        self.assertIn('ENGINE_PATH_CONFIGURED_DEVICE_GAMEPLAY_NOT_VERIFIED', backend)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

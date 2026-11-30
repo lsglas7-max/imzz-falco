@@ -17,8 +17,8 @@ android {
         applicationId 'com.imzyyaxis.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 39
-        versionName '1.35.2-axis-stability-hardening'
+        versionCode 41
+        versionName '1.38.0-native-bundle-fix'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
         externalNativeBuild {
@@ -40,16 +40,6 @@ android {
 
     buildFeatures {
         buildConfig true
-    }
-
-    // The child Bionic JVM loads libaxisengine.so, libopenal.so and the renderer
-    // libraries through java.library.path, and the launcher checks nativeLibraryDir
-    // on disk. AGP otherwise stores .so files uncompressed inside the APK and does
-    // not extract them, which leaves nativeLibraryDir empty on the device.
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-        }
     }
 
     compileOptions {
@@ -120,8 +110,6 @@ tasks.named('check').configure {
 
 dependencies {
     implementation project(':axis-runtime-bridge')
-    // @Keep is used by the Android-side JNI entry points in JREUtils and CallbackBridge.
-    implementation 'androidx.annotation:annotation:1.11.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.1'
     implementation 'org.apache.commons:commons-compress:1.28.0'
     implementation 'org.tukaani:xz:1.10'

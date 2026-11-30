@@ -1,49 +1,39 @@
-# IMZYY AXIS LAUNCHER LITE — v1.35.2 AXIS Stability Hardening + GLFW JNI ABI Fix
+# IMZYY AXIS LAUNCHER LITE — v1.38.0 Android native bundle fix
 
-AXIS remains the launcher, application shell, UI, instance manager, runtime coordinator, file manager, mod/version manager and control surface. This release does not replace AXIS with another launcher.
+AXIS remains Imzyy's launcher: the existing AXIS design, menu, navigation, launcher features and instance flows are retained. This release corrects Android/Bionic LWJGL 3.3.3 native-module selection and verifies that the generated native bundle is embedded in the final APK. It does not replace AXIS with another launcher application.
 
-## v1.35.2 source corrections
+## v1.38.0 changes
 
-- Fixed `ID runtime tidak valid.` on **Test JVM** and **Launch**: runtime folder ids such as `arm64-21.0.1-1a2b3c4d` contain the Java version's dots, which the instance-id validator rejected. Runtime ids now use their own validator (`isSafeRuntimeId`); already-installed runtimes keep working. See `docs/ENGINE_IMPLEMENTATION_STATUS.md`.
+- Keeps AXIS UI, menus, design, instance manager and launcher features unchanged.
+- Uses LWJGL's system allocator on Android/Bionic (`-Dorg.lwjgl.system.allocator=system`) because the pinned Android build does not ship a `jemalloc` JNI library. This matches the Android runtime policy used by Amethyst when jemalloc is unavailable.
+- Removes `jemalloc` from required Android JNI bundle roles while retaining other Mojang-declared LWJGL modules and exact version matching.
+- Uses one shared module-requirement policy for launch preflight and the Java Core status screen, preventing a verified bundle from being reported differently by the two paths.
+- Checks the existing bundle against every module required by the selected Minecraft instance before deciding that the embedded APK bundle is unnecessary. An incomplete imported bundle can no longer block importing the complete built-in bundle.
+- Reports missing required modules and fails with a specific diagnostic instead of a generic "bundle tidak tersedia" message.
+- GitHub Actions extracts the native bundle back out of the finished APK and verifies its manifest, exact LWJGL version, ELF64/AArch64 identity, file sizes and SHA-256 values.
+- Release metadata is aligned to Android `versionCode 41`, runtime bridge `1.38.0`, desktop module `1.38.0`, native stack lock and GitHub Actions artifacts.
 
-- Corrected `JREUtils.setupBridgeWindow` to the exact Amethyst JNI descriptor `(Ljava/lang/Object;)V`; using Android `Surface` as the Java parameter changes the descriptor and can break native method lookup for `org.lwjgl.glfw`.
-- Added SHA-256 verification for every imported Amethyst native bridge dependency before staging the game bridge.
-- Corrected the bridge contract verifier so it checks the actual LWJGL artifact selector and actual JAR entry path format.
-- Added regression coverage for the `Object` JNI signature to prevent reintroducing the ABI mismatch.
+## Runtime/build model
 
-## JVM permission-denied correction
+The source ZIP intentionally contains no fabricated `.so` or `.jar` binaries. GitHub Actions checks out pinned upstream sources, cross-builds the Android/Bionic ARM64 LWJGL natives, embeds the resulting ZIP under `assets/runtime/`, and verifies that the final APK actually contains it. The Minecraft `org.lwjgl.glfw` Java compatibility layer and Android platform `libglfw.so` remain separate interfaces; a packaged library is not presented as a proven game-render path. The existing AXIS renderer libraries and selective Android bridge components remain separate dependencies.
 
-- Changed **Test JVM** to run `libjli.so` and `libjvm.so` through AXIS embedded JLI in its own Android process (`:axis_jvm_probe`), using the same execution path as Minecraft launch. It no longer tries to execute `files/axis/.../bin/java` directly, avoiding the app-private executable-permission failure shown in the Java Core screen.
-- Kept the runtime validation for ARM64/Bionic ELF, Java version, `JNI_CreateJavaVM`, and `JLI_Launch`. The `bin/java` file must be present/readable for runtime validation, but it no longer needs an executable bit for the embedded JLI flow.
-- Kept the Axis UI, menus, renderer choices, and existing launcher features unchanged. The change only adjusts JVM probing and runtime validation.
+## Verification boundary
 
-## v1.35.2 changes
+Source-level tests verify module filtering, launch arguments, archive integrity, workflow structure and source checksums. This workspace cannot run the hosted GitHub Actions Android SDK/NDK pipeline or a physical-device Minecraft session. A green CI APK build proves packaging, not a playable world: real `dlopen`, GLFW initialization, EGL context ownership, renderer frames, audio and touch/keyboard gameplay still require an ARM64 Android device test. AXIS must not display those runtime stages as proven until they pass.
 
-- Bumped the application to versionCode 39 and synchronized Android, runtime bridge, desktop module, native stack lock, GitHub Actions artifact names and APK provenance metadata.
-- Added a strict release-metadata verifier so CI rejects mismatched version names, version codes, module JAR names and artifact labels before building the APK.
-- Added unit tests for the release metadata contract and wired them into the existing Python CI suite.
-- Updated the dashboard version label and clarified the runtime status: the AXIS Android runtime host is available, but the Minecraft LWJGL window bridge is not yet device-verified. The UI layout and existing launcher features are retained.
-- Added a source-grounded native-renderer audit and a local-validation report to this archive.
-- Updated the Termux instructions for this JVM fix, including ZIP/source-checksum verification, offline checks, the `ISI_TOKEN` push template and GitHub Actions handoff.
+## Validate
 
-## Existing AXIS features retained
+```bash
+./scripts/verify_source_checksums.sh
+python3 -m unittest tests/test_amethyst_backend_packager.py tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py -v
+python3 scripts/clean_format.py --check
+python3 scripts/verify_workflow_yaml.py .github/workflows/android.yml
+python3 scripts/verify_gradle_bootstrap.py
+python3 scripts/verify_project.py
+python3 scripts/verify_engine_components.py
+python3 scripts/verify_amethyst_backend.py --source-only
+```
 
-- Minecraft versions, instances, game assets and library installation.
-- Java runtime import/download and Android/Bionic runtime validation.
-- Embedded JLI host and foreground process lifecycle handling.
-- Android Surface, touch controls, keyboard and mouse input routing.
-- MobileGlues and GL4ES native source-build paths.
-- OpenAL Soft source-build path and LWJGL audio adapter source.
-- Mod/shader workflows, Skin Studio, World Atlas, instance backup and multiplayer invite handoff.
+See `docs/LOCAL_VALIDATION_V1_38.0.md`, `docs/THIRD_PARTY.md` and `native-stack/STACK_LOCK.json` for upstream pins, test scope and integration boundaries.
 
-## Important runtime status
-
-This is a **source/build-hardening update**, not a claim that Minecraft gameplay is already stable. The source contains a pinned Amethyst import/build pipeline and an AXIS-owned Android callback host. The bridge JNI window parameter ABI has been corrected and imported native dependencies are hash-checked, but the generated upstream JAR/native bundle and the complete Java-to-EGL-to-Minecraft flow are not built or device-verified in this environment; the end-to-end game window is not proven end-to-end. MobileGlues/GL4ES are renderer libraries; packaging them does not prove Minecraft has created the correct EGL context or rendered a world. LWJGL 2 coverage, the full Mojang Android/Bionic native dependency set, in-game audio/input, multiplayer join, and sustained device testing remain gates.
-
-The Play flow must continue to report precise errors rather than treating a successful Gradle build, native library package, or JLI process start as proof of a playable Minecraft world. See `docs/GLFW_JNI_ABI_CORRECTION_V1_35.2.md`, `docs/NATIVE_RENDERER_BLOCKER_AUDIT_V1_35.2.md` and `docs/FEATURE_MATRIX.md`.
-
-## Validation
-
-Run `bash scripts/verify_source_checksums.sh`, `python3 -m unittest discover -s tests -p 'test_*.py' -v`, `python3 scripts/clean_format.py --check`, `python3 scripts/verify_workflow_yaml.py .github/workflows/android.yml`, `python3 scripts/verify_release_metadata.py`, `python3 scripts/verify_gradle_bootstrap.py`, `python3 scripts/verify_project.py`, and `python3 scripts/verify_engine_components.py`. GitHub Actions then performs the pinned Android SDK/NDK build, native ELF dependency audit, APK checks and artifact upload.
-
-A green hosted workflow and successful real-device Minecraft world render are not asserted by this source ZIP.
+The verified native bundle does not by itself make Minecraft's GLFW initialization playable; the matching Java/JNI window contract, EGL lifecycle and an actual device-side world-render test remain separate requirements.

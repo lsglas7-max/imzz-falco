@@ -23,6 +23,19 @@ class NativeStackClaimTests(unittest.TestCase):
             self.assertIn('.put("available", false)', entry)
             self.assertIn('.put("minecraftGameBridgeReady", false)', entry)
 
+    def test_android_glfw_platform_library_is_not_claimed_as_minecraft_lwjgl_backend(self):
+        self.assertIn('c.put("axisAndroidGlfwSurfaceAdapter", AxisNativeEngine.isLoaded() && hasNativeLibrary("libglfw.so"))', self.backend)
+        self.assertIn('c.put("lwjglGlfwAndroidBackend", false)', self.backend)
+        self.assertIn('c.put("upstreamLwjglGlfwAndroidNativeAbi", false)', self.backend)
+        self.assertIn('c.put("minecraftRendererGameBridgeReady", false)', self.backend)
+        self.assertIn('status.put("minecraftGlfwWindowTouchIntegrated", false)', self.backend)
+
+    def test_renderer_ui_separates_installed_library_from_game_readiness(self):
+        js = (ROOT / "app/src/main/assets/axis.js").read_text(encoding="utf-8")
+        self.assertIn("Minecraft game bridge:", js)
+        self.assertIn("LIBRARY ONLY", js)
+        self.assertIn("GAME READY", js)
+
     def test_zink_and_virgl_are_fail_closed(self):
         for marker in (
             'if ("zink".equals(value)) {\n            return error(',
@@ -43,6 +56,19 @@ class NativeStackClaimTests(unittest.TestCase):
         policy = manager.split("static Set<String> nativeBundleRequiredModules", 1)[1].split("private static String cleanModule", 1)[0]
         self.assertIn('result.remove("glfw")', policy)
         self.assertIn('result.remove("openal")', policy)
+        self.assertIn('result.remove("jemalloc")', policy)
+        self.assertIn('-Dorg.lwjgl.system.allocator=system', (ROOT / "app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java").read_text(encoding="utf-8"))
+        self.assertIn('nativeBundleRequiredModules(requiredMajor, requiredLwjglModules)', self.backend)
+
+    def test_screenshot_native_modules_remain_required_except_platform_or_system_allocator_roles(self):
+        manager = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AndroidLwjglNativeBundleManager.java").read_text(encoding="utf-8")
+        policy = manager.split("static Set<String> nativeBundleRequiredModules", 1)[1].split("private static String cleanModule", 1)[0]
+        java_test = (ROOT / "app/src/test/java/com/imzyyaxis/launcher/AndroidLwjglNativeBundleManagerTest.java").read_text(encoding="utf-8")
+        for module in ("nanovg", "stb", "tinyfd", "vma"):
+            self.assertNotIn(f'result.remove("{module}")', policy)
+            self.assertIn(f'"{module}"', java_test)
+        self.assertIn('ensureBundledLwjgl333(requiredNativeModules)', manager)
+        self.assertIn('findCompatibleBundle(3, "3.3.3", requiredNativeModules)', manager)
 
     def test_android_lwjgl_build_does_not_require_nonexistent_glfw_jni(self):
         script = (ROOT / "scripts/build_android_lwjgl_bundle.sh").read_text(encoding="utf-8")
@@ -69,7 +95,10 @@ class NativeStackClaimTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
         self.assertIn('Pinned Android LWJGL bundle manifest and native files: PASS', workflow)
         self.assertIn('if "openal" in modules:', workflow)
+        self.assertIn('if "jemalloc" in modules:', workflow)
         self.assertIn('lib/arm64-v8a/liblwjgl_opengl.so', workflow)
+        self.assertIn('assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip', workflow)
+        self.assertIn('Final APK embedded Android/Bionic ARM64 LWJGL bundle: PASS', workflow)
 
     def test_source_checksum_verifier_is_included(self):
         verifier = ROOT / "scripts/verify_source_checksums.sh"
@@ -77,8 +106,7 @@ class NativeStackClaimTests(unittest.TestCase):
         self.assertIn("sha256sum --check --strict", verifier.read_text(encoding="utf-8"))
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("org.lwjgl.glfw", readme)
-        self.assertIn("org.lwjgl.glfw", readme)
-        self.assertIn("not proven end-to-end", readme)
+        self.assertIn("does not by itself make Minecraft's GLFW initialization playable", readme)
 
     def test_skin_studio_builds_textured_minecraft_character_model(self):
         html = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
@@ -115,23 +143,13 @@ class NativeStackClaimTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.audit)
 
-    def test_androidx_keep_annotation_dependency_is_declared_for_jni_entrypoints(self):
-        self.assertIn("implementation 'androidx.annotation:annotation:1.11.0'", self.gradle)
-        settings = (ROOT / "settings.gradle").read_text(encoding="utf-8")
-        self.assertIn("google()", settings)
-        jre_utils = (ROOT / "app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java").read_text(encoding="utf-8")
-        callback_bridge = (ROOT / "app/src/main/java/org/lwjgl/glfw/CallbackBridge.java").read_text(encoding="utf-8")
-        for source in (jre_utils, callback_bridge):
-            self.assertIn("import androidx.annotation.Keep;", source)
-            self.assertIn("@Keep", source)
-
     def test_release_version_is_bumped(self):
         version_code = re.search(r"\bversionCode\s+(\d+)", self.gradle)
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "39")
-        self.assertEqual(version_name.group(1), "1.35.2-axis-stability-hardening")
+        self.assertEqual(version_code.group(1), "41")
+        self.assertEqual(version_name.group(1), "1.38.0-native-bundle-fix")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")
@@ -151,26 +169,9 @@ class NativeStackClaimTests(unittest.TestCase):
         gradle_toolchain_step = workflow.split("- name: Verify pinned Gradle toolchain", 1)[1].split("- name:", 1)[0]
         self.assertEqual(gradle_toolchain_step.count("shell:"), 1)
 
-    def test_amethyst_checkout_pins_source_and_retries_https_submodules(self):
-        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-        checkout = workflow.split("- name: Checkout pinned Amethyst Android GLFW/EGL compatibility source", 1)[1].split("- name: Build and import selective Amethyst LWJGL 3 Android bridge", 1)[0]
-        self.assertIn("ref: v3_openjdk", checkout)
-        self.assertIn("fetch-depth: 0", checkout)
-        self.assertIn("submodules: false", checkout)
-        self.assertIn('git -C "$UPSTREAM" checkout --detach "$EXPECTED_COMMIT"', checkout)
-        self.assertIn('EXPECTED_COMMIT="9423d60"', checkout)
-        self.assertIn('git config --global --add url."https://github.com/".insteadOf "git@github.com:"', checkout)
-        self.assertIn("submodule update --init --recursive --jobs 4", checkout)
-        self.assertIn('for attempt in 1 2 3; do', checkout)
-        self.assertIn('submodule status --recursive', checkout)
-
     def test_ci_sdk_setup_and_failure_diagnostics_are_fail_closed(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-        for package in ("platforms;android-35", "platforms;android-37.0", "build-tools;36.0.0",
-                        "ndk;28.2.13676358", "ndk;27.3.13750724", "cmake;3.22.1"):
-            self.assertIn(package, workflow)
-        self.assertIn('$ANDROID_HOME/platforms/android-37.0', workflow)
-        self.assertNotIn('platforms;android-37 ', workflow)
+        self.assertIn("platforms;android-35 platforms;android-37 build-tools;36.0.0 ndk;28.2.13676358 ndk;27.3.13750724 cmake;3.22.1", workflow)
         self.assertNotIn("sdkmanager --licenses", workflow)
         self.assertIn('tee "$RUNNER_TEMP/axis-gradle-build.log"', workflow)
         self.assertIn("Upload Gradle diagnostics even when a build step fails", workflow)

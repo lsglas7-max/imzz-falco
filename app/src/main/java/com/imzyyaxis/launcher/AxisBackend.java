@@ -80,8 +80,7 @@ final class AxisBackend {
     private final File runtimesDir;
     private final RuntimeArchiveManager runtimeManager;
     private final AndroidLwjglNativeBundleManager lwjglNativeBundles;
-    private final AxisJvmHost jvmHost;
-    private final AxisJvmProbeHost jvmProbeHost;
+    private final AxisJvmHost jvmHost = new AxisJvmHost();
     private final InstanceAssetManager instanceAssets;
     private final InstanceBackupManager instanceBackups;
     private final GuestProfileStore guestProfiles;
@@ -98,8 +97,6 @@ final class AxisBackend {
     AxisBackend(Context context, Callback callback) {
         this.context = context.getApplicationContext();
         this.callback = callback;
-        this.jvmHost = new AxisJvmHost();
-        this.jvmProbeHost = new AxisJvmProbeHost(this.context);
         this.prefs = this.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         this.rootDir = new File(this.context.getFilesDir(), "axis");
         this.instancesDir = new File(rootDir, "instances");
@@ -179,7 +176,7 @@ final class AxisBackend {
         File instance = resolveInstanceDir(instanceId);
         if (instance == null || worldFolder == null || worldFolder.trim().isEmpty()) return null;
         try {
-            File saves = new File(InstanceAssetManager.ensureGameLayout(instance), "saves").getCanonicalFile();
+            File saves = new File(instance, "saves").getCanonicalFile();
             File world = new File(saves, worldFolder).getCanonicalFile();
             if (!world.getParentFile().equals(saves) || !world.isDirectory()
                     || !new File(world, "level.dat").isFile()) return null;
@@ -242,8 +239,10 @@ final class AxisBackend {
         c.put("crossProcessInputIpc", AxisNativeEngine.isLoaded());
         c.put("lwjglInputEventConsumer", true);
         c.put("axisGlfwCallbackProvider", true);
-        c.put("lwjglGlfwAndroidBackend", true); // Android GLFW surface JNI is loaded by the dedicated game process.
-        c.put("upstreamLwjglGlfwAndroidNativeAbi", true); // Pinned Android/Bionic LWJGL modules are source-built and bundled by CI.
+        c.put("axisAndroidGlfwSurfaceAdapter", AxisNativeEngine.isLoaded() && hasNativeLibrary("libglfw.so"));
+        c.put("lwjglGlfwAndroidBackend", false); // Platform GLFW is not Minecraft's org.lwjgl.glfw Java/JNI compatibility backend.
+        c.put("upstreamLwjglGlfwAndroidNativeAbi", false); // The pinned bundle supplies core/OpenGL; the game-compatible GLFW ABI is still missing.
+        c.put("minecraftRendererGameBridgeReady", false);
         c.put("worldAtlasOfflineIndex", true);
         c.put("androidBionicJvmChildProcess", AxisNativeEngine.isLoaded());
         c.put("embeddedAndroidJvmExecution", false); // JLI path is implemented; physical-device execution is not verified.
@@ -383,11 +382,9 @@ final class AxisBackend {
             if (entries != null) for (int moduleIndex = 0; moduleIndex < entries.length(); moduleIndex++) {
                 modules.add(entries.optString(moduleIndex, ""));
             }
-            Set<String> requiredNativeModules = new HashSet<>(requiredLwjglModules);
-            if (requiredLwjglVersion.startsWith("3.")) {
-                requiredNativeModules.remove("openal");
-                requiredNativeModules.remove("glfw");
-            }
+            int requiredMajor = requiredLwjglVersion.startsWith("3.") ? 3 : 2;
+            Set<String> requiredNativeModules = AndroidLwjglNativeBundleManager
+                    .nativeBundleRequiredModules(requiredMajor, requiredLwjglModules);
             if (modules.containsAll(requiredNativeModules)) {
                 exactLwjglBundleAvailable = true;
                 exactLwjglBundle = bundle;
@@ -427,8 +424,10 @@ final class AxisBackend {
         status.put("axisGlfwCallbackProvider", true);
         status.put("axisMultiTouchControllerPresent", true);
         status.put("axisTouchOverlayDiagnosticOnly", false);
-        status.put("lwjglGlfwAndroidBackend", hasNativeLibrary("libpojavexec.so"));
-        status.put("upstreamLwjglGlfwAndroidNativeAbi", hasNativeLibrary("libpojavexec.so") && exactLwjglBundleAvailable);
+        status.put("axisAndroidGlfwSurfaceLibraryPackaged", hasNativeLibrary("libglfw.so"));
+        status.put("lwjglGlfwAndroidBackend", false);
+        status.put("upstreamLwjglGlfwAndroidNativeAbi", false);
+        status.put("minecraftRendererGameBridgeReady", false);
         status.put("lwjglIntegrated", false);
         status.put("eglSurfaceHostAvailable", true);
         status.put("eglSurfaceIntegrated", true);
@@ -448,7 +447,7 @@ final class AxisBackend {
         status.put("virglHostTransportPackaged", hasNativeLibrary("libvirglrenderer.so") && hasNativeLibrary("libaxis-virgl-host.so"));
         status.put("minecraftGlfwWindowTouchIntegrated", false);
         status.put("mojangAndroidBionicNativeSetAvailable", exactLwjglBundleAvailable);
-        status.put("glfwInputDispatchSourceAvailable", hasNativeLibrary("libpojavexec.so"));
+        status.put("glfwInputDispatchSourceAvailable", hasNativeLibrary("libglfw.so"));
         status.put("gameInputIntegrated", false);
         status.put("gameInputDeviceVerified", false);
         status.put("minecraftReady", false);
@@ -457,8 +456,8 @@ final class AxisBackend {
                 : compatibleRuntime == null
                 ? "Instance aktif membutuhkan Java " + requiredJavaMajor + ". Belum ada arsip runtime dengan major version yang cocok."
                 : compatibleRuntime.optBoolean("executionVerified", false)
-                ? "JVM Java " + requiredJavaMajor + " berhasil diuji sebagai proses anak. AXIS menyiapkan GLFW/EGL bridge Android, renderer dan input, tetapi inisialisasi Minecraft, audio serta world rendering tetap harus dibuktikan di perangkat."
-                : "Arsip Java " + requiredJavaMajor + " cocok dan host JLI tersedia. Test JVM bersifat diagnostik; Launch Minecraft tetap bisa dicoba dan akan melaporkan error JVM yang sebenarnya.");
+                ? "Runtime Java " + requiredJavaMajor + " berhasil diuji. JLI host, Android Surface/EGL dan platform GLFW tersedia sebagai fondasi, tetapi binding Java/JNI org.lwjgl.glfw untuk Minecraft dan jalur renderer dari client belum tersambung; Minecraft belum siap dimainkan."
+                : "Arsip Java " + requiredJavaMajor + " cocok dan host proses JVM tersedia. Jalankan Test JVM untuk memastikan runtime ini dapat dieksekusi di perangkat.");
         return status;
     }
 
@@ -506,12 +505,6 @@ final class AxisBackend {
         return version >= (major << 16);
     }
 
-    private boolean hasMinecraftNativeHostBridge() {
-        return hasNativeLibrary("libaxisengine.so")
-                && hasNativeLibrary("libpojavexec.so")
-                && hasNativeLibrary("libopenal.so");
-    }
-
     private boolean hasVulkanHardwareFeature() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false;
         return context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL);
@@ -531,26 +524,18 @@ final class AxisBackend {
         boolean virgl = hasNativeLibrary("libvirglrenderer.so")
                 && hasNativeLibrary("libaxis-virgl-host.so");
         boolean angle = hasNativeLibrary("libEGL_angle.so");
-        boolean gameHostBridge = hasMinecraftNativeHostBridge();
-        boolean mobileGluesSelectable = gles3 && mobileGlues && gameHostBridge;
-        boolean gl4esSelectable = gles2 && gl4es && gameHostBridge;
         try {
             result.put(new JSONObject().put("id", "mobileglues").put("name", "MobileGlues")
                     .put("hardware", gles3).put("installed", mobileGlues)
-                    .put("available", false).put("selectable", mobileGluesSelectable)
-                    .put("minecraftGameBridgeReady", false)
+                    .put("available", false).put("minecraftGameBridgeReady", false)
                     .put("reason", !gles3 ? "Perangkat membutuhkan OpenGL ES 3.0 minimum." : !mobileGlues
-                            ? "libmobileglues.so belum terpaket di APK ini." : !gameHostBridge
-                            ? "Native host game ARM64 belum lengkap: axisengine, Amethyst/Pojav GLFW bridge, dan OpenAL harus tersedia."
-                            : "Jalur renderer MobileGlues + GLFW/Surface AXIS sudah disiapkan; world Minecraft tetap perlu validasi di perangkat."));
+                            ? "libmobileglues.so belum terpaket di APK ini."
+                            : "libmobileglues.so terpasang, tetapi belum tersedia untuk gameplay karena native LWJGL/GLFW Minecraft belum terhubung."));
             result.put(new JSONObject().put("id", "gl4es").put("name", "GL4ES")
                     .put("hardware", gles2).put("installed", gl4es)
-                    .put("available", false).put("selectable", gl4esSelectable)
-                    .put("minecraftGameBridgeReady", false)
+                    .put("available", false).put("minecraftGameBridgeReady", false)
                     .put("reason", !gles2 ? "OpenGL ES 2.0 tidak terdeteksi." : !gl4es
-                            ? "libGL.so belum terpaket di APK ini." : !gameHostBridge
-                            ? "Native host game ARM64 belum lengkap: axisengine, Amethyst/Pojav GLFW bridge, dan OpenAL harus tersedia."
-                            : "Jalur renderer GL4ES + GLFW/Surface AXIS sudah disiapkan; world Minecraft tetap perlu validasi di perangkat."));
+                            ? "libGL.so belum terpaket di APK ini." : "libGL.so terpasang, tetapi belum tersedia untuk gameplay karena native GLFW/LWJGL Minecraft belum terhubung."));
             result.put(new JSONObject().put("id", "zink").put("name", "Zink (OpenGL over Vulkan)")
                     .put("hardware", vulkan).put("installed", mesaZink)
                     .put("available", false).put("minecraftGameBridgeReady", false)
@@ -962,8 +947,7 @@ final class AxisBackend {
         File dir = new File(instancesDir, id);
         try {
             if (!dir.mkdirs()) return error("Folder instance gagal dibuat.");
-            InstanceAssetManager.ensureGameLayout(dir);
-            String[] children = {"mod-library", "controls/imported"};
+            String[] children = {"mods", "config", "resourcepacks", "shaderpacks", "saves", "screenshots", "logs", "mod-library", "controls/imported"};
             for (String child : children) {
                 File childDir = new File(dir, child);
                 if (!childDir.mkdirs() && !childDir.isDirectory()) throw new IllegalStateException("Tidak bisa membuat folder " + child);
@@ -1138,33 +1122,35 @@ final class AxisBackend {
             if (!hasNativeLibrary("libmobileglues.so") || !supportsGles(3)) {
                 return error("MobileGlues memerlukan libmobileglues.so dan OpenGL ES 3.0+ pada perangkat.");
             }
-            if (!hasMinecraftNativeHostBridge()) {
-                return error("Native host game ARM64 belum lengkap. Pastikan libaxisengine.so, libpojavexec.so, dan libopenal.so tersedia di build APK.");
-            }
-        } else if ("gl4es".equals(value)) {
+            return error("Library MobileGlues terpasang, tetapi belum dapat dipilih untuk gameplay sampai LWJGL/GLFW Android memakai Surface dan EGL Minecraft yang sama.");
+        }
+        if ("gl4es".equals(value)) {
             if (!hasNativeLibrary("libGL.so") || !supportsGles(2)) {
                 return error("GL4ES memerlukan libGL.so dan OpenGL ES 2.0+ pada perangkat.");
             }
-            if (!hasMinecraftNativeHostBridge()) {
-                return error("Native host game ARM64 belum lengkap. Pastikan libaxisengine.so, libpojavexec.so, dan libopenal.so tersedia di build APK.");
-            }
-        } else if ("zink".equals(value)) {
-            return error("Zink belum dapat dipilih: renderer Minecraft Android belum dibangun dan diverifikasi di AXIS.");
-        } else if ("virgl".equals(value)) {
-            return error("VirGL belum dapat dipilih: QEMU guest dan virtio host transport belum menjadi bagian runtime AXIS.");
-        } else if ("angle".equals(value)) {
-            return error("ANGLE belum terintegrasi ke EGL/GLFW Minecraft AXIS; library saja tidak cukup.");
-        } else if ("vulkan".equals(value)) {
-            return error("Vulkan langsung belum memiliki renderer LWJGL Minecraft di AXIS.");
+            return error("Library GL4ES terpasang, tetapi belum dapat dipilih untuk gameplay sampai GLFW/LWJGL Android memakai Surface dan EGL Minecraft yang sama.");
         }
+        if ("zink".equals(value)) {
+            return error("Zink belum dapat dipilih: Mesa Gallium/Zink, profil fitur Vulkan perangkat dan jalur EGL Minecraft belum dibangun serta diuji.");
+        }
+        if ("virgl".equals(value)) {
+            return error("VirGL belum dapat dipilih: AXIS belum memiliki QEMU guest dan virtio host transport.");
+        }
+        if ("angle".equals(value)) {
+            if (!hasNativeLibrary("libEGL_angle.so") || !supportsGles(3)) {
+                return error("ANGLE memerlukan libEGL_angle.so dan OpenGL ES 3.0+ pada perangkat.");
+            }
+            return error("ANGLE terpasang, tetapi belum dapat dipilih untuk gameplay sampai GLFW/LWJGL Android memakai Surface dan EGL Minecraft yang sama.");
+        }
+        if ("vulkan".equals(value)) return error("Vulkan langsung belum memiliki renderer adapter Minecraft di AXIS.");
         try {
             ref.item.put("rendererPreference", value);
             ref.item.put("rendererPreferenceStatus", "auto".equals(value)
-                    ? "AUTO_DEVICE_DEFAULT" : "ENGINE_PATH_CONFIGURED_DEVICE_GAMEPLAY_NOT_VERIFIED");
+                    ? "AUTO_DEVICE_DEFAULT" : "NATIVE_LIBRARY_FOUND_CHILD_JVM_ENV_SET_GAME_ABI_PENDING");
             writeAtomic(new File(new File(instancesDir, instanceId), "instance.json"), ref.item.toString(2).getBytes(StandardCharsets.UTF_8));
             saveInstances(ref.item, instanceId, false);
             dispatchState();
-            String message = "Preferensi " + value + " disimpan. Saat launch AXIS mencocokkan library renderer, LWJGL Android, dan Surface game; keberhasilan masuk world tetap harus dikonfirmasi pada perangkat ini.";
+            String message = "Preferensi " + value + " disimpan. Pilihan auto tidak menjamin renderer tertentu aktif; native GLFW/LWJGL Minecraft belum terhubung.";
             return success(message, ref.item);
         } catch (Exception e) { return error("Gagal menyimpan renderer preference: " + safeMessage(e)); }
     }
@@ -1648,7 +1634,7 @@ final class AxisBackend {
                 String loader = cleanLabel(ref.item.optString("loader", "vanilla"), 16).toLowerCase(Locale.ROOT);
                 if (loader.equals("vanilla")) throw new IllegalStateException("Instance ini masih Vanilla. Siapkan Fabric, Forge, NeoForge, atau Quilt sebelum memasang mod.");
                 File instanceDir = new File(instancesDir, instanceId);
-                File modsDir = new File(InstanceAssetManager.ensureGameLayout(instanceDir), "mods");
+                File modsDir = new File(instanceDir, "mods");
                 if (!modsDir.exists() && !modsDir.mkdirs()) throw new IllegalStateException("Folder mods tidak dapat dibuat.");
                 staging = new File(instanceDir, ".axis-modrinth-stage-" + UUID.randomUUID());
                 if (!staging.mkdirs()) throw new IllegalStateException("Folder staging mod tidak dapat dibuat.");
@@ -1700,7 +1686,7 @@ final class AxisBackend {
                 payload.put("ok", true);
                 payload.put("count", installed.length());
                 payload.put("files", installed);
-                payload.put("message", installed.length() + " file mod/dependency baru berhasil dipasang dan checksum diverifikasi di folder mods game (.minecraft/mods). File yang sudah ada dilewati bila hash-nya sama.");
+                payload.put("message", installed.length() + " file mod/dependency baru berhasil dipasang dan checksum diverifikasi di folder mods/. File yang sudah ada dilewati bila hash-nya sama.");
                 callback.onResult("modInstall", payload);
                 callback.onResult("instanceAssets", getInstanceAssets(instanceId));
             } catch (Exception e) {
@@ -1804,29 +1790,12 @@ final class AxisBackend {
             try {
                 InstanceRef ref = findInstance(instanceId, getInstances());
                 if (!ref.isValid) throw new IllegalArgumentException("Instance tujuan tidak ditemukan.");
-                result = instanceAssets.importModPackage(uri, new File(instancesDir, instanceId), ref.item.optString("loader", "vanilla"));
+                result = instanceAssets.importModPackage(uri, new File(instancesDir, instanceId));
                 callback.onResult("assetImport", result);
                 callback.onResult("instanceAssets", getInstanceAssets(instanceId));
             } catch (Exception e) {
                 result = message(safeMessage(e));
                 try { result.put("ok", false).put("kind", "mods"); } catch (JSONException ignored) { }
-                callback.onResult("assetImport", result);
-            }
-        });
-    }
-
-    void importResourcePack(Uri uri, String instanceId) {
-        io.execute(() -> {
-            JSONObject result;
-            try {
-                InstanceRef ref = findInstance(instanceId, getInstances());
-                if (!ref.isValid) throw new IllegalArgumentException("Instance tujuan tidak ditemukan.");
-                result = instanceAssets.importResourcePack(uri, new File(instancesDir, instanceId));
-                callback.onResult("assetImport", result);
-                callback.onResult("instanceAssets", getInstanceAssets(instanceId));
-            } catch (Exception e) {
-                result = message(safeMessage(e));
-                try { result.put("ok", false).put("kind", "resourcepack"); } catch (JSONException ignored) { }
                 callback.onResult("assetImport", result);
             }
         });
@@ -2191,7 +2160,7 @@ final class AxisBackend {
     }
 
     String testRuntimeHost(String runtimeId) {
-        if (!isSafeRuntimeId(runtimeId)) return error("ID runtime tidak valid.");
+        if (!isSafeId(runtimeId)) return error("ID runtime tidak valid.");
         io.execute(() -> {
             JSONObject result;
             File runtimeBase = new File(runtimesDir, runtimeId);
@@ -2213,15 +2182,15 @@ final class AxisBackend {
                 }
                 File probeDir = new File(cacheDir, "jvm-probes/" + runtimeId);
                 File logFile = new File(probeDir, "java-version.log");
-                result = jvmProbeHost.probeRuntime(root, new File(context.getApplicationInfo().nativeLibraryDir),
+                result = jvmHost.probeRuntime(root, new File(context.getApplicationInfo().nativeLibraryDir),
                         new File(probeDir, "work"), logFile);
                 metadata.put("executionVerified", result.optBoolean("runtimeExecutionVerified", false));
                 metadata.put("lastProbeAt", System.currentTimeMillis());
                 metadata.put("lastProbe", result);
                 metadata.put("launchReady", false);
                 metadata.put("note", result.optBoolean("runtimeExecutionVerified", false)
-                        ? "java -version passed through embedded JLI in a dedicated probe process. Minecraft graphics/audio/input integration still requires device validation."
-                        : result.optString("message", "Embedded JLI probe failed."));
+                        ? "java -version passed through Android linker64. Minecraft game bootstrap and graphics/audio/input backend still require integration."
+                        : result.optString("message", "JVM process probe failed."));
                 writeAtomic(metadataFile, metadata.toString(2).getBytes(StandardCharsets.UTF_8));
             } catch (Exception exception) {
                 result = new JSONObject();
@@ -2236,7 +2205,7 @@ final class AxisBackend {
             callback.onResult("runtimeHostProbe", result);
             dispatchState();
         });
-        return success("Tes JVM Android/Bionic berbasis embedded JLI dimulai di proses terpisah. Hasilnya akan muncul setelah pemeriksaan selesai.", null);
+        return success("Tes JVM Android/Bionic dimulai di proses terpisah. Hasilnya akan muncul setelah pemeriksaan selesai.", null);
     }
 
     String startMicrosoftLogin() {
@@ -2379,22 +2348,12 @@ final class AxisBackend {
             if (required < 8) {
                 throw new IllegalStateException("Pilih instance Minecraft yang memiliki metadata resmi dan client JAR lengkap.");
             }
-            JSONArray installedRuntimes = runtimeManager.listRuntimes();
-            // Test JVM and Minecraft launch both use embedded JLI in a dedicated Android process.
-            // The probe verifies the same libjli/libjvm loading path with -version before game launch.
-            JSONObject selected = MinecraftRuntimeProfile.findExactBionicRuntime(installedRuntimes, required, true);
+            JSONObject selected = MinecraftRuntimeProfile.findExactBionicRuntime(runtimeManager.listRuntimes(), required, true);
             if (selected == null) {
-                selected = MinecraftRuntimeProfile.findExactBionicRuntime(installedRuntimes, required, false);
-                if (selected != null) {
-                    log("Runtime Java " + required + " belum lulus Test JVM proses anak; launch tetap dicoba lewat embedded JLI.");
-                }
-            }
-            if (selected == null) {
-                throw new IllegalStateException("Runtime Android/Bionic Java " + required
-                        + " belum terpasang atau tidak valid. Download atau impor Java " + required + " di halaman Java Core.");
+                throw new IllegalStateException("Runtime Android/Bionic Java " + required + " belum lulus Test JVM pada perangkat.");
             }
             String runtimeId = selected.optString("id", "");
-            if (!isSafeRuntimeId(runtimeId)) throw new SecurityException("ID runtime tidak valid.");
+            if (!isSafeId(runtimeId)) throw new SecurityException("ID runtime tidak valid.");
             File runtimeBase = new File(runtimesDir, runtimeId).getCanonicalFile();
             if (!runtimeBase.isDirectory() || !runtimeBase.getParentFile().equals(runtimesDir.getCanonicalFile())) {
                 throw new IllegalStateException("Folder runtime tidak ditemukan atau keluar dari penyimpanan AXIS.");
@@ -2609,8 +2568,6 @@ final class AxisBackend {
         File instanceDir = resolveInstanceDir(instanceId);
         if (instanceDir == null) throw new IOException("Folder instance tidak valid.");
         File canonicalInstance = instanceDir.getCanonicalFile();
-        // Make sure mods/, resourcepacks/, shaderpacks/, config/ and saves/ exist where Minecraft reads them.
-        InstanceAssetManager.ensureGameLayout(canonicalInstance);
         File gameDir = new File(canonicalInstance, ".minecraft").getCanonicalFile();
         if (!isCanonicalChild(gameDir, canonicalInstance) || !gameDir.isDirectory()) {
             throw new IOException("Folder .minecraft instance tidak ditemukan atau berada di luar direktori instance.");
@@ -2634,11 +2591,12 @@ final class AxisBackend {
         int lwjglMajor = MinecraftLaunchSpecBuilder.requiredLwjglMajor(versionId);
         String lwjglVersion = MinecraftLaunchSpecBuilder.requiredLwjglVersion(metadata);
         Set<String> requiredLwjglModules = MinecraftLaunchSpecBuilder.requiredLwjglModules(metadata);
+        File amethystGlfwStubJar = AxisAmethystBackendInstaller.installGlfwStub(context, lwjglVersion);
+        AxisAmethystBackendInstaller.verifyNativeLibraries(apkNativeLibraryDir);
         File nativeLibraryDir = lwjglNativeBundles.prepareChildNativeDirectory(
                 apkNativeLibraryDir, lwjglMajor, lwjglVersion, requiredLwjglModules);
+        AxisAmethystBackendInstaller.verifyNativeLibraries(nativeLibraryDir);
         File runtimeNativeDir = new File(new File(cacheDir, "minecraft-native"), instanceId + File.separator + versionId);
-        File androidGlfwCompatibilityJar = AxisAndroidGameBridgeAssets.prepare(
-                context, lwjglMajor, lwjglVersion, nativeLibraryDir, runtimeNativeDir);
         boolean autoPerformanceEnabled = active.item.optBoolean("autoPerformanceEnabled", true);
         if (autoPerformanceEnabled) {
             MinecraftPerformanceOptimizer.Profile performanceProfile = detectAutomaticPerformanceProfile();
@@ -2664,7 +2622,7 @@ final class AxisBackend {
                 runtimeNativeDir, context.getResources().getDisplayMetrics().widthPixels,
                 context.getResources().getDisplayMetrics().heightPixels, minMemory, maxMemory,
                 extraJvmArgs, serverAddress, rendererPreference, fpsLimit, renderScale, vsync,
-                androidGlfwCompatibilityJar);
+                amethystGlfwStubJar);
     }
 
     private MinecraftPerformanceOptimizer.Profile detectAutomaticPerformanceProfile() {
@@ -2784,19 +2742,6 @@ final class AxisBackend {
 
     private boolean isSafeId(String id) {
         return id != null && id.matches("[A-Za-z0-9_-]{6,40}");
-    }
-
-    /**
-     * Runtime folders are named "arm64-<javaVersion>-<8 hex>" (for example "arm64-21.0.1-1a2b3c4d"),
-     * so the Java version legitimately contains dots. The generic instance-id validator rejects dots
-     * and made Test JVM and Launch fail with "ID runtime tidak valid". Dots are accepted here, but
-     * path separators, "..", and leading dots (hidden staging folders) are still rejected; callers
-     * additionally verify the canonical parent directory.
-     */
-    private boolean isSafeRuntimeId(String id) {
-        return id != null
-                && id.matches("[A-Za-z0-9][A-Za-z0-9._-]{5,95}")
-                && !id.contains("..");
     }
 
     private String sanitizeFileName(String value) {

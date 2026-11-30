@@ -43,7 +43,7 @@ final class WorldExplorer {
         JSONObject result = new JSONObject();
         JSONArray worlds = new JSONArray();
         try {
-            File saves = new File(InstanceAssetManager.ensureGameLayout(instanceDir), "saves");
+            File saves = new File(instanceDir, "saves");
             File[] entries = saves.listFiles();
             if (entries != null) {
                 List<File> sorted = new ArrayList<>();
@@ -63,9 +63,9 @@ final class WorldExplorer {
             result.put("ok", true);
             result.put("worlds", worlds);
             result.put("message", worlds.length() == 0
-                    ? "Belum ada save Java Edition di folder .minecraft/saves."
+                    ? "Belum ada save Java Edition di folder instance/saves."
                     : worlds.length() + " world ditemukan.");
-        } catch (JSONException | java.io.IOException exception) {
+        } catch (JSONException exception) {
             return error("Gagal membuat daftar world: " + exception.getMessage());
         }
         return result;

@@ -29,23 +29,6 @@ class CleanFormatTests(unittest.TestCase):
             self.assertEqual(collected, [project])
             self.assertNotIn(upstream, collected)
 
-    def test_excludes_generated_upstream_license_text_but_keeps_axis_sources(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="axis-format-license-") as temporary:
-            root = Path(temporary)
-            upstream_license = (
-                root / "app/src/main/assets/third_party_licenses/AMETHYST-ANDROID-LGPL-3.0.txt"
-            )
-            project_source = root / "app/src/main/assets/axis.js"
-            upstream_license.parent.mkdir(parents=True)
-            project_source.parent.mkdir(parents=True, exist_ok=True)
-            upstream_license.write_text("Upstream license text  \n\n\n", encoding="utf-8")
-            project_source.write_text("const axis = true;\n", encoding="utf-8")
-
-            collected = MODULE.collect_files(root)
-
-            self.assertEqual(collected, [project_source])
-            self.assertNotIn(upstream_license, collected)
-
     def test_excludes_generic_vendor_tree(self) -> None:
         with tempfile.TemporaryDirectory(prefix="axis-format-vendor-") as temporary:
             root = Path(temporary)

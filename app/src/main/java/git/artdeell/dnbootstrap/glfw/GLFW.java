@@ -36,7 +36,7 @@ public final class GLFW {
             return true;
         }
         try {
-            System.loadLibrary("axis_mojo_glfw");
+            System.loadLibrary("glfw");
             initialize();
             loaded = true;
             return true;

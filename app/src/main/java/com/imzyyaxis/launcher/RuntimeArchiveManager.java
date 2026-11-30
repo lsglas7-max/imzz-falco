@@ -170,6 +170,10 @@ final class RuntimeArchiveManager {
         if (!jliElf.optBoolean("ok", false) || !jliElf.optBoolean("jliLaunchExport", false)) {
             throw new IllegalArgumentException("libjli.so tidak valid atau tidak mengekspor JLI_Launch untuk embedded JVM.");
         }
+        if (!javaBinary.setExecutable(true, false)) {
+            throw new IllegalArgumentException("bin/java tidak dapat diberi izin executable dalam direktori runtime.");
+        }
+
         File runtimeRoot = javaBinary.getParentFile().getParentFile();
         String runtimeRootCanonical = runtimeRoot.getCanonicalPath();
         String jvmCanonical = jvmLibrary.getCanonicalPath();
@@ -183,10 +187,8 @@ final class RuntimeArchiveManager {
         if (requiredMajor > 0 && javaMajor != requiredMajor) {
             throw new IllegalArgumentException("Paket runtime seharusnya Java " + requiredMajor + ", tetapi release file melaporkan Java " + (javaMajor == 0 ? "tidak diketahui" : javaMajor) + ".");
         }
-        // Folder id must stay accepted by AxisBackend.isSafeRuntimeId: [A-Za-z0-9][A-Za-z0-9._-]{5,95}, no "..".
-        String idVersion = version.isEmpty() ? "custom" : version.replaceAll("[^A-Za-z0-9._-]", "_").replaceAll("\\.{2,}", "_");
-        if (idVersion.length() > 40) idVersion = idVersion.substring(0, 40);
-        String id = "arm64-" + idVersion + "-" + UUID.randomUUID().toString().substring(0, 8);
+        String id = "arm64-" + (version.isEmpty() ? "custom" : version.replaceAll("[^A-Za-z0-9._-]", "_"))
+                + "-" + UUID.randomUUID().toString().substring(0, 8);
         File destination = new File(runtimesDir, id);
 
         JSONObject info = new JSONObject();
@@ -218,12 +220,12 @@ final class RuntimeArchiveManager {
         info.put("executionVerified", false);
         info.put("launchReady", false);
         info.put("embeddedJliAvailable", true);
-        info.put("executionMode", "ANDROID_JLI_EMBEDDED_PROBE_PROCESS");
-        info.put("note", "Struktur ELF AArch64, PT_INTERP Android/Bionic, JNI_CreateJavaVM dan JLI_Launch tervalidasi. Test JVM memakai embedded JLI di proses probe terpisah; integrasi LWJGL/GLFW/Surface/EGL tetap wajib.");
+        info.put("executionMode", "ANDROID_LINKER64_CHILD_PROCESS");
+        info.put("note", "Struktur ELF AArch64, PT_INTERP Android/Bionic dan ekspor JNI_CreateJavaVM tervalidasi. Uji java -version di perangkat dan integrasi LWJGL/GLFW/Surface/EGL tetap wajib.");
         writeText(new File(staging, "axis-runtime.json"), info.toString(2));
         if (!staging.renameTo(destination)) throw new IllegalStateException("Runtime lolos validasi tetapi gagal dipindahkan.");
         return new JSONObject().put("ok", true)
-                .put("message", "Runtime Android/Bionic ARM64 berhasil diimpor dan divalidasi. Jalankan Test JVM berbasis embedded JLI sebelum runtime dipakai untuk game.")
+                .put("message", "Runtime Android/Bionic ARM64 berhasil diimpor dan divalidasi. Jalankan Test JVM di perangkat sebelum runtime dipakai untuk game.")
                 .put("runtime", info);
     }
 
@@ -344,7 +346,7 @@ final class RuntimeArchiveManager {
             connection.setReadTimeout(45_000);
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("Accept", "application/octet-stream");
-            connection.setRequestProperty("User-Agent", "IMZYY-AXIS-LAUNCHER/1.35.2");
+            connection.setRequestProperty("User-Agent", "IMZYY-AXIS-LAUNCHER/1.38.0");
             int status = connection.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) throw new IOException("Server runtime mengembalikan HTTP " + status + ".");
             URL finalUrl = connection.getURL();

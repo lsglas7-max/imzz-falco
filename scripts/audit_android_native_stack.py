@@ -15,14 +15,13 @@ from pathlib import Path
 
 SYSTEM_LIBRARIES = {
     "libandroid.so", "liblog.so", "libc.so", "libm.so", "libdl.so", "libz.so",
-    "libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so", "libaaudio.so", "libvulkan.so",
-    "libjnigraphics.so", "libmediandk.so", "libnativewindow.so", "libcamera2ndk.so",
-    "libatomic.so", "libsync.so", "libhardware.so", "libbinder_ndk.so", "libbase.so",
-    "libutils.so", "libc++_shared.so",
+    "libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libOpenSLES.so", "libvulkan.so",
+    "libjnigraphics.so", "libmediandk.so", "libaaudio.so", "libnativewindow.so",
+    "libcamera2ndk.so", "libatomic.so", "libsync.so", "libhardware.so",
+    "libbinder_ndk.so", "libc++_shared.so",
 }
 REQUIRED_LIBRARIES = {
-    "libaxisengine.so", "libopenal.so", "libGL.so", "libmobileglues.so", "libaxis_mojo_glfw.so",
-    "libpojavexec.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so", "libc++_shared.so"
+    "libaxisengine.so", "libopenal.so", "libGL.so", "libmobileglues.so", "libglfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so", "libc++_shared.so"
 }
 
 def fail(message: str) -> None:

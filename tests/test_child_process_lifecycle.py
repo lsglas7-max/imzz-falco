@@ -76,22 +76,29 @@ class ChildProcessLifecycleTests(unittest.TestCase):
         self.assertIn('requestGameNotificationPermission();\n            return backend.launchMinecraft();', self.activity)
         self.assertIn('requestGameNotificationPermission();\n            return backend.launchMinecraftToServer(serverAddress);', self.activity)
 
-    def test_embedded_jli_process_owns_surface_and_amethyst_glfw(self):
+    def test_embedded_jli_process_owns_surface_and_native_glfw(self):
         game_surface = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java").read_text(encoding="utf-8")
         native_jli = (ROOT / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text(encoding="utf-8")
-        jre_utils = (ROOT / "app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java").read_text(encoding="utf-8")
-        callback = (ROOT / "app/src/main/java/org/lwjgl/glfw/CallbackBridge.java").read_text(encoding="utf-8")
-        self.assertIn('AxisNativeEngine.setGameSurface(surface)', game_surface)
+        surface_bridge = (ROOT / "app/src/main/cpp/axis_surface_bridge.cpp").read_text(encoding="utf-8")
+        # The game Activity now uses the pinned Android GLFW compatibility
+        # backend instead of treating the older AXIS diagnostic GLFW surface
+        # adapter as Minecraft's org.lwjgl.glfw implementation.
+        self.assertIn('CallbackBridge.ensureLoaded()', game_surface)
         self.assertIn('JREUtils.setupBridgeWindow(surface)', game_surface)
         self.assertIn('JREUtils.releaseBridgeWindow()', game_surface)
         self.assertIn('AxisNativeEngine.launchEmbeddedJvm(', game_surface)
         self.assertIn('CallbackBridge.sendKey(', game_surface)
         self.assertIn('CallbackBridge.sendMouseButton(', game_surface)
         self.assertIn('CallbackBridge.sendScroll(', game_surface)
-        self.assertIn('System.loadLibrary("pojavexec")', jre_utils)
-        self.assertIn('setupBridgeWindow(Object surface)', jre_utils)
-        self.assertIn('nativeSendKey(int key, int scancode, int action, int modifiers)', callback)
         self.assertIn('dlsym(gJliHandle, "JLI_Launch")', native_jli)
+        self.assertIn('ANativeWindow_fromSurface(env, surface)', surface_bridge)
+        callback_bridge = (ROOT / "app/src/main/java/org/lwjgl/glfw/CallbackBridge.java").read_text(encoding="utf-8")
+        self.assertIn('System.loadLibrary("pojavexec")', callback_bridge)
+        self.assertIn('nativeSendKey(', callback_bridge)
+        self.assertIn('nativeSendScreenSize(', callback_bridge)
+        installer = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisAmethystBackendInstaller.java").read_text(encoding="utf-8")
+        self.assertIn('org/lwjgl/glfw/GLFW.class', installer)
+        self.assertIn('org/lwjgl/glfw/CallbackBridge.class', installer)
 
     def test_native_exec_failure_is_reported_before_child_pid_is_returned(self):
         for marker in ('pipe(execPipe)', 'FD_CLOEXEC', 'childReportExecFailure', 'read(execPipe[0]', 'execve(', 'PR_SET_PDEATHSIG, SIGKILL'):

@@ -30,11 +30,9 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_INSTANCE_EXPORT = 4114;
     private static final int REQUEST_INSTANCE_IMPORT = 4115;
     private static final int REQUEST_LWJGL_BUNDLE = 4116;
-    private static final int REQUEST_RESOURCE_PACK = 4117;
     private String pendingCurseForgeInstance = "";
     private String pendingOptiFineInstance = "";
     private String pendingModInstance = "";
-    private String pendingResourcePackInstance = "";
     private String pendingMrpackInstance = "";
     private String pendingControlInstance = "";
     private String pendingExportInstance = "";
@@ -183,17 +181,6 @@ public final class MainActivity extends Activity {
         catch (ActivityNotFoundException e) { Toast.makeText(this, "File picker tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show(); }
     }
 
-    private void requestResourcePackPicker(String instanceId) {
-        pendingResourcePackInstance = instanceId;
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try { startActivityForResult(intent, REQUEST_RESOURCE_PACK); }
-        catch (ActivityNotFoundException e) { Toast.makeText(this, "File picker tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show(); }
-    }
-
     private void requestMrpackPicker(String instanceId) {
         pendingMrpackInstance = instanceId;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -258,9 +245,6 @@ public final class MainActivity extends Activity {
             } else if (requestCode == REQUEST_MOD_PACKAGE) {
                 backend.importModPackage(data.getData(), pendingModInstance);
                 pendingModInstance = "";
-            } else if (requestCode == REQUEST_RESOURCE_PACK) {
-                backend.importResourcePack(data.getData(), pendingResourcePackInstance);
-                pendingResourcePackInstance = "";
             } else if (requestCode == REQUEST_MRPACK) {
                 backend.importMrpack(data.getData(), pendingMrpackInstance);
                 pendingMrpackInstance = "";
@@ -437,11 +421,6 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void requestModPackageImport(String instanceId) {
             runOnUiThread(() -> requestModPackagePicker(instanceId));
-        }
-
-        @JavascriptInterface
-        public void requestResourcePackImport(String instanceId) {
-            runOnUiThread(() -> requestResourcePackPicker(instanceId));
         }
 
         @JavascriptInterface

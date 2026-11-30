@@ -263,7 +263,7 @@
     $('#renderer-device-title').textContent = device.device || 'Android graphics capability';
     $('#renderer-device-summary').textContent = 'OpenGL ES ' + (device.glesVersion || 'unknown') + ' · Vulkan hardware feature: ' + (device.vulkanHardwareFeature ? 'detected' : 'not detected') + ' · ABI ' + (device.abi || 'unknown');
     root.innerHTML = items.map(item => `
-      <article class="renderer-card"><div class="renderer-icon">${item.id === 'zink' || item.id === 'vulkan' ? 'VK' : item.id === 'virgl' ? 'VG' : item.id === 'gl4es' ? 'GL' : item.id === 'mobileglues' ? 'MG' : item.id === 'angle' ? 'AN' : 'ES'}</div><div class="renderer-main"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.reason || 'Adapter status unavailable.')}</small><small>Device support: ${item.hardware ? 'detected' : 'not detected'} · Adapter package: ${item.installed ? 'installed' : 'not bundled'}</small></div><span class="renderer-badge">${item.installed ? 'INSTALLED' : (item.hardware ? 'HW DETECTED' : 'NO HW SIGNAL')}</span></article>`).join('') || '<div class="empty-state">Belum ada adapter renderer yang terdaftar.</div>';
+      <article class="renderer-card"><div class="renderer-icon">${item.id === 'zink' || item.id === 'vulkan' ? 'VK' : item.id === 'virgl' ? 'VG' : item.id === 'gl4es' ? 'GL' : item.id === 'mobileglues' ? 'MG' : item.id === 'angle' ? 'AN' : 'ES'}</div><div class="renderer-main"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.reason || 'Adapter status unavailable.')}</small><small>Device support: ${item.hardware ? 'detected' : 'not detected'} · Library: ${item.installed ? 'installed' : 'not bundled'}</small><small>Minecraft game bridge: ${item.minecraftGameBridgeReady ? 'READY' : 'NOT CONNECTED'}</small></div><span class="renderer-badge">${item.minecraftGameBridgeReady ? 'GAME READY' : (item.installed ? 'LIBRARY ONLY' : (item.hardware ? 'HW DETECTED' : 'NO HW SIGNAL'))}</span></article>`).join('') || '<div class="empty-state">Belum ada adapter renderer yang terdaftar.</div>';
   }
   function renderServers() {
     const root = $('#server-list');
@@ -412,20 +412,17 @@
     if (!root) return;
     const list = Array.isArray(items) ? items : [];
     root.innerHTML = list.length ? list.map(file => `
-      <div class="asset-file-row"><div class="asset-file-symbol">${type === 'mod' ? 'JAR' : type === 'resourcepack' ? 'RSP' : type === 'shader' ? 'SHD' : 'JSON'}</div><div class="asset-file-main"><b>${escapeHtml(file.name)}</b><small>${(Number(file.size || 0) / 1024 / 1024).toFixed(2)} MB · local instance file</small></div><button class="icon-action danger" data-action="remove-asset" data-type="${type}" data-name="${escapeHtml(file.name)}" title="Remove file">×</button></div>`).join('') : `<div class="empty-state">${escapeHtml(emptyText)}</div>`;
+      <div class="asset-file-row"><div class="asset-file-symbol">${type === 'mod' ? 'JAR' : type === 'shader' ? 'SHD' : 'JSON'}</div><div class="asset-file-main"><b>${escapeHtml(file.name)}</b><small>${(Number(file.size || 0) / 1024 / 1024).toFixed(2)} MB · local instance file</small></div><button class="icon-action danger" data-action="remove-asset" data-type="${type}" data-name="${escapeHtml(file.name)}" title="Remove file">×</button></div>`).join('') : `<div class="empty-state">${escapeHtml(emptyText)}</div>`;
   }
   function renderInstanceAssets() {
     const assets = state.instanceAssets || {};
     const mods = assets.mods || [];
     const shaders = assets.shaders || [];
-    const resourcepacks = assets.resourcepacks || [];
     const controls = (assets.controls || []).filter(file => !String(file.name).endsWith('.axis.json'));
     if ($('#installed-mod-count')) $('#installed-mod-count').textContent = mods.length + (mods.length === 1 ? ' file' : ' files');
-    if ($('#installed-resourcepack-count')) $('#installed-resourcepack-count').textContent = resourcepacks.length + (resourcepacks.length === 1 ? ' file' : ' files');
     if ($('#installed-shader-count')) $('#installed-shader-count').textContent = shaders.length + (shaders.length === 1 ? ' file' : ' files');
     if ($('#control-layout-count')) $('#control-layout-count').textContent = controls.length + (controls.length === 1 ? ' file' : ' files');
     renderAssetList('#installed-mod-list', mods, 'mod', 'Folder mods/ masih kosong. Import JAR, ZIP, atau MRPACK.');
-    renderAssetList('#installed-resourcepack-list', resourcepacks, 'resourcepack', 'Folder resourcepacks/ masih kosong. Import resource pack berformat ZIP.');
     renderAssetList('#installed-shader-list', shaders, 'shader', 'Belum ada shaderpack di folder shaderpacks/.');
     renderAssetList('#control-layout-list', controls, 'control', 'Belum ada layout kontrol JSON yang diimpor.');
     if ($('#control-button-count')) $('#control-button-count').textContent = ((state.controls.layout && state.controls.layout.buttons) || []).length + ' buttons';
@@ -1329,10 +1326,6 @@
       if (!id) { toast('Pilih instance terlebih dahulu.'); return; }
       if (!window.confirm('Import file JAR atau ZIP berisi JAR ke folder mods/. Hanya file dari sumber tepercaya yang sebaiknya dipasang.')) return;
       call('requestModPackageImport', id);
-    } else if (action === 'import-resourcepack') {
-      const id = $('#mod-instance').value;
-      if (!id) { toast('Pilih instance terlebih dahulu.'); return; }
-      call('requestResourcePackImport', id);
     } else if (action === 'import-mrpack') {
       const id = $('#mod-instance').value;
       if (!id) { toast('Pilih instance terlebih dahulu.'); return; }

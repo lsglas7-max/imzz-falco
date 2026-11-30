@@ -86,7 +86,7 @@ if(NOT TARGET glfw)
     message(FATAL_ERROR "Pinned Android GLFW source did not create the glfw target")
 endif()
 set_target_properties(glfw PROPERTIES
-        OUTPUT_NAME axis_mojo_glfw
+        OUTPUT_NAME glfw
         VERSION ""
         SOVERSION ""
         C_STANDARD 11

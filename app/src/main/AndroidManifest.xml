@@ -14,11 +14,6 @@
         android:usesCleartextTraffic="false"
         android:supportsRtl="true">
         <service
-            android:name=".AxisJvmProbeService"
-            android:enabled="true"
-            android:exported="false"
-            android:process=":axis_jvm_probe" />
-        <service
             android:name=".AxisGameRuntimeService"
             android:enabled="true"
             android:exported="false"

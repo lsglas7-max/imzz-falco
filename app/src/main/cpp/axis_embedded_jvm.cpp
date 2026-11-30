@@ -1,7 +1,5 @@
 #include <jni.h>
 
-#include "axis_renderer_selection.h"
-
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -16,7 +14,6 @@
 #include <regex>
 #include <string>
 #include <vector>
-#include <sys/stat.h>
 
 namespace {
 using JliLaunch = jint (*)(int, char**, int, const char**, int, const char**,
@@ -100,60 +97,51 @@ void setEnv(const char* name, const std::string& value) {
     if (!value.empty()) setenv(name, value.c_str(), 1);
 }
 
-void clearRendererEnv() {
-    const char* names[] = {
-        "AMETHYST_RENDERER", "POJAV_NATIVEDIR", "POJAVEXEC_EGL", "POJAV_RENDERER",
-        "LIBGL_EGL", "LIBGL_ES", "LIBGL_GLES", "SDL_OPENGL_LIBRARY",
-        "SDL_EGL_LIBRARY", "AXIS_RENDERER_EGL_LIBRARY", "MG_DIR_PATH", "MG_COUNT_LAUNCH",
-        "AXIS_RENDERER_BACKEND", "AXIS_RENDERER_LIBRARY"
-    };
-    for (const char* name : names) unsetenv(name);
+std::string rendererValue(const std::string& requested, const std::string& nativePath) {
+    if (requested == "mobileglues" || requested == "gl4es") return requested;
+    if (access((nativePath + "/libmobileglues.so").c_str(), R_OK) == 0) return "mobileglues";
+    if (access((nativePath + "/libGL.so").c_str(), R_OK) == 0) return "gl4es";
+    return "auto";
 }
 
-bool ensurePrivateDirectory(const std::string& path) {
-    if (mkdir(path.c_str(), 0700) == 0 || errno == EEXIST) {
-        struct stat info{};
-        return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
-    }
-    return false;
-}
-
-bool configureEnvironment(const std::string& root, const std::string& work,
+void configureEnvironment(const std::string& root, const std::string& work,
         const std::string& nativePath, const std::string& socket, const std::string& renderer) {
     setEnv("JAVA_HOME", root);
     setEnv("HOME", work);
     setEnv("TMPDIR", work);
     setEnv("PATH", root + "/bin:/system/bin:/system/xbin");
     setEnv("LD_LIBRARY_PATH", libraryPath(nativePath, root));
+    setEnv("POJAV_NATIVEDIR", nativePath);
     setEnv("AXIS_NATIVE_LIBRARY", nativePath + "/libaxisengine.so");
     setEnv("AXIS_INPUT_SOCKET", socket);
     setEnv("ALSOFT_DRIVERS", "opensl");
     setEnv("ALSOFT_LOGLEVEL", "0");
-    clearRendererEnv();
     setEnv("AXIS_RENDERER_BACKEND", renderer);
-    setEnv("POJAV_NATIVEDIR", nativePath);
     if (renderer == "mobileglues") {
-        const std::string graphicsLibrary = nativePath + "/libmobileglues.so";
-        const std::string configRoot = work + "/.config";
-        const std::string configDir = configRoot + "/MobileGlues";
-        if (!ensurePrivateDirectory(configRoot) || !ensurePrivateDirectory(configDir)) return false;
-        setEnv("AXIS_RENDERER_LIBRARY", graphicsLibrary);
-        setEnv("AMETHYST_RENDERER", "opengles_mobileglues");
-        setEnv("MG_DIR_PATH", configDir);
+        setEnv("AXIS_RENDERER_LIBRARY", nativePath + "/libmobileglues.so");
+        setEnv("MG_DIR_PATH", work + "/.config/MobileGlues");
         setEnv("MG_COUNT_LAUNCH", "1");
         setEnv("POJAVEXEC_EGL", "libmobileglues.so");
+        setEnv("POJAV_RENDERER", "opengles3_mobileglues");
+        setEnv("AMETHYST_RENDERER", "opengles_mobileglues");
+        setEnv("LIBGL_EGL", "libmobileglues.so");
         setEnv("LIBGL_ES", "3");
-        setEnv("SDL_OPENGL_LIBRARY", graphicsLibrary);
-        setEnv("SDL_EGL_LIBRARY", graphicsLibrary);
+        setEnv("LIBGL_GLES", nativePath + "/libmobileglues.so");
+        setEnv("LIBGL_NOERROR", "1");
+        setEnv("LIBGL_NOINTOVLHACK", "1");
+        setEnv("LIBGL_NORMALIZE", "1");
+        setEnv("FORCE_VSYNC", "true");
     } else if (renderer == "gl4es") {
-        const std::string graphicsLibrary = nativePath + "/libGL.so";
-        setEnv("AXIS_RENDERER_LIBRARY", graphicsLibrary);
+        setEnv("AXIS_RENDERER_LIBRARY", nativePath + "/libGL.so");
+        setEnv("POJAVEXEC_EGL", "libGL.so");
+        setEnv("POJAV_RENDERER", "opengles2");
         setEnv("AMETHYST_RENDERER", "opengles2");
+        setEnv("LIBGL_EGL", "libGL.so");
         setEnv("LIBGL_ES", "2");
-        setEnv("SDL_OPENGL_LIBRARY", graphicsLibrary);
-        // GL4ES does not provide EGL. Let libpojavexec use the system EGL bridge.
+        setEnv("LIBGL_NOERROR", "1");
+        setEnv("LIBGL_NOINTOVLHACK", "1");
+        setEnv("LIBGL_NORMALIZE", "1");
     }
-    return true;
 }
 
 struct FdRedirect {
@@ -218,17 +206,10 @@ Java_com_imzyyaxis_launcher_AxisNativeEngine_nativeLaunchEmbeddedJvm(
         return -23;
     }
 
-    const std::string renderer = axis::resolveRenderer(requestedRenderer, nativePath);
-    if (renderer != "mobileglues" && renderer != "gl4es") {
-        chdir(currentDirectory);
-        gJvmLaunchStarted.store(false);
-        return -44;
-    }
-    if (!configureEnvironment(runtimeRoot, workDir, nativePath, socketPath, renderer)) {
-        chdir(currentDirectory);
-        gJvmLaunchStarted.store(false);
-        return -45;
-    }
+    const std::string renderer = rendererValue(requestedRenderer, nativePath);
+    configureEnvironment(runtimeRoot, workDir, nativePath, socketPath, renderer);
+    const std::string customEgl = renderer == "mobileglues" ? "libmobileglues.so" : "libGL.so";
+    if (renderer == "mobileglues" || renderer == "gl4es") setEnv("AXIS_RENDERER_EGL_LIBRARY", customEgl);
 
     FdRedirect logRedirect(logPath);
     void* jvmHandle = nullptr;

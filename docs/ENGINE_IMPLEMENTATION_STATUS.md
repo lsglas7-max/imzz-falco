@@ -1,30 +1,5 @@
 # Engine implementation status — v1.32.0 (historical v1.31.0 notes retained)
 
-## v1.35.2 Java Core permission-denied correction
-
-- Device report: the Java Core screen showed `Permission denied` while trying to execute the runtime's app-private `bin/java` during **Test JVM**.
-- Cause: the previous diagnostic launched `bin/java` as a child executable through `/system/bin/linker64`, while Minecraft launch already uses `libjli.so`/`JLI_Launch` from AXIS's embedded host. That diagnostic path could fail on app-private executable restrictions and did not match the real game path.
-- Change: **Test JVM** now starts the new non-exported `AxisJvmProbeService` in the dedicated `:axis_jvm_probe` process and invokes `AxisNativeEngine.launchEmbeddedJvm()` with `-version`. It checks the actual `libjli.so`/`libjvm.so` loading path used by game launch, returns the captured version output, and terminates its probe process afterward. Runtime import no longer requires setting the executable bit on `bin/java`; ARM64/Bionic ELF, `JNI_CreateJavaVM`, `JLI_Launch`, and Java major-version checks remain enforced.
-- Not changed: Axis UI, menus, visual design, renderer selection, Minecraft features, or the bundled native engine. No launcher application was copied; the probe uses Axis's existing embedded JLI host.
-- Not claimed: this source-level fix is not a substitute for running Test JVM on the target phone, a successful hosted GitHub Actions APK build, or testing an actual Minecraft world.
-
-## v1.35.2 runtime id validator fix ("ID runtime tidak valid")
-
-- Device report: pressing **Test JVM** on an installed `Java 21.0.1` runtime showed the toast `ID runtime tidak valid.`
-- Cause: the installer names runtime folders `arm64-<javaVersion>-<8 hex>` (for example `arm64-21.0.1-1a2b3c4d`), but `testRuntimeHost` and `runMinecraftLaunch` validated that id with `isSafeId`, an instance-id check (`[A-Za-z0-9_-]{6,40}`) that rejects the dots of the Java version. Test JVM and Launch were therefore both blocked for every runtime whose version contains a dot.
-- Change: added `AxisBackend.isSafeRuntimeId` (`[A-Za-z0-9][A-Za-z0-9._-]{5,95}`, no `..`, no leading dot, no separators) for runtime ids only. Instance, server and other ids keep the strict `isSafeId`. Both runtime call sites still verify that the canonical runtime folder is a direct child of the AXIS runtimes directory. `RuntimeArchiveManager` now collapses `..` and caps the version part of newly generated ids at 40 characters so a generated id can never fall outside the validator. Runtimes that are already installed keep working without re-import.
-- Regression test: `tests/test_runtime_bootstrap.py::test_runtime_folder_ids_are_accepted_by_runtime_id_validator`.
-- Not changed: UI, menus, features, design, renderer/LWJGL/GLFW selection and the pinned native stack.
-- Not claimed: this removes the id rejection only. Whether `java -version` then passes through `linker64` and whether Minecraft reaches a rendered world still requires an on-device run.
-
-## v1.35.2 launch gate aligned with the real execution path
-
-- Device report: `Launch Minecraft gagal: Runtime Android/Bionic Java 21 belum lulus Test JVM pada perangkat` even with an imported, structurally valid Java 21 runtime.
-- Cause: `Test JVM` runs `java -version` as a child process through `/system/bin/linker64` and is the only thing that sets `executionVerified`, but the game itself is started through the embedded JLI host in `AxisGameSurfaceActivity`. A different execution path was gating Launch.
-- Change: `runMinecraftLaunch` still prefers a runtime that passed Test JVM, and now also accepts a runtime that passed the Android/Bionic ELF + `JLI_Launch` export validation. The real JVM result is reported by the embedded host status (`awaitStage`) instead of being blocked up front. Test JVM stays available as a diagnostic.
-- Not changed: UI, menus, features, design, renderer/LWJGL selection, and the built-in LWJGL 3.3.3 Android bundle auto-install.
-- Not claimed: this does not prove Minecraft reaches gameplay on a device; that still requires an on-device run.
-
 ## v1.31.0 Android Java 21 runtime bootstrap
 
 - Added a built-in downloader for the ARM64 Android/Bionic Java 21 JRE distributed for Amethyst. The exact GitHub release asset URL and SHA-256 are pinned in `RuntimeArchiveManager`; the installer rejects a checksum mismatch before extraction.
@@ -216,20 +191,32 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 - Skin Studio now normalizes imported local PNG textures and previews the Minecraft head, torso, arms and legs with UV texture regions. Classic/Slim arm models and rotation controls are available. Legacy 64×32 skins duplicate their right-limb UV regions into the modern left-limb slots for a complete preview.
 - Host-side source checks are not a substitute for the GitHub Android NDK/APK build or on-device Minecraft audio/window/render testing.
 
-## v1.35.2 AXIS release/build hardening
-
-- Kept AXIS as the sole launcher UI and application engine; no Zalith, Pojav, Amethyst or other launcher UI/account/instance system is imported.
-- Synchronized versionCode 39 / `1.35.2-axis-stability-hardening` across Android app, runtime bridge, desktop module, native stack lock, GitHub Actions labels and APK provenance.
-- Added a release metadata verifier and regression tests so stale artifact names or mismatched module versions stop CI before APK assembly.
-- Clarified the dashboard state without removing or rearranging AXIS UI: the AXIS Android runtime host exists, while the Minecraft LWJGL window bridge remains unverified.
-- Added a source-level renderer audit. Existing MobileGlues, GL4ES, GLFW, MojoExec and LWJGL source pins remain unchanged; no new external renderer has been falsely declared integrated.
-- Validation is limited to the local source/Python/Java/C++ checks recorded in `docs/LOCAL_VALIDATION_V1_35.2.md`. Android APK assembly still requires the hosted Android SDK/NDK workflow, and Minecraft world rendering/audio/input must be tested on an ARM64 Android device.
-
----
-
 ## v1.35.1 source-format CI regression fix
 
 - GitHub Actions checks out the pinned upstream LWJGL repository under `third_party/lwjgl3-android` before running source formatting validation.
 - The AXIS formatter now excludes `third_party/` and `vendor/` dependency trees, so upstream files are not treated as first-party formatting violations and are never rewritten by `--fix`.
 - Added `tests/test_clean_format.py` to prove upstream dependency trees are excluded while AXIS-owned source files remain checked. The new test is included in the CI unittest and Python compilation commands.
 - Source-level checks can verify this exclusion, but a green hosted GitHub Actions run and successful APK build still require a new push and CI execution.
+
+## v1.36.0 renderer bridge readiness audit
+
+- Aligned release metadata to `1.36.0-renderer-bridge-audit` / versionCode `39` across the Android app, runtime bridge, desktop module, native stack lock, GitHub Actions packaging and diagnostics.
+- Corrected capability telemetry so Android `libglfw.so`/AXIS surface adapter is not reported as Minecraft's `org.lwjgl.glfw` Java/JNI backend. `minecraftRendererGameBridgeReady` and `minecraftGlfwWindowTouchIntegrated` remain fail-closed.
+- Updated the Renderer UI to distinguish a present native library (`LIBRARY ONLY`) from a working Minecraft renderer bridge (`GAME READY`).
+- Added regression tests and a source verifier assertion for this distinction.
+- This release does not complete the missing LWJGL GLFW Java/JNI compatibility layer or connect a Minecraft world render loop to the EGL renderer. Android SDK/NDK build, hosted CI and physical-device gameplay remain unverified.
+
+# Engine implementation status — v1.38.0
+
+## v1.38.0 LWJGL native bundle correction
+
+- Pinned AngelAuraMC/Amethyst-Android at commit prefix `9423d60` (upstream GNU LGPL v3) and added a CI-only source checkout.
+- GitHub Actions builds `:jre_lwjgl3glfw:build`, `:app_pojavlauncher:externalNativeBuildDebug`, and `:app_pojavlauncher:mergeDebugNativeLibs`, then packages only the LWJGL 3.3.3 GLFW compatibility JAR and required ARM64 PojavExec helper libraries into AXIS inputs. The launcher app/activities/account/instance UI are not imported.
+- Added SHA-256/size/class/ELF verification for the generated JAR/native bridge manifest and an LGPL notice asset.
+- `AxisBackend` installs the version-matched stub, validates native bridge files, merges APK and LWJGL native libraries into the child-JVM path, and passes the stub JAR into the Minecraft classpath.
+- `AxisGameSurfaceActivity` loads the Android-side callback bridge, attaches its `Surface` through `JREUtils.setupBridgeWindow`, forwards AXIS controls through `CallbackBridge`, and starts the embedded JLI VM in the Surface-owning process.
+- Version metadata is aligned to `1.38.0-native-bundle-fix` / versionCode `41`.
+- LWJGL 3.3.3 Android/Bionic launch args select `-Dorg.lwjgl.system.allocator=system`; `jemalloc` is not a native bundle role for this build, while other metadata-required JNI modules remain mandatory.
+- Bundle readiness and launch preflight now share the same module-role filter. The embedded APK bundle is compared against the complete required role set so a partial imported bundle cannot suppress fallback import.
+- GitHub Actions verifies the final APK itself contains the bundle and rechecks its manifest, version, ELF64/AArch64 files, sizes and SHA-256 values. This validates package contents only; Android `dlopen` and gameplay are still unverified.
+- Local tests verify source wiring and packaging behavior using synthetic test fixtures only. The Android upstream build outputs are generated in GitHub Actions, not included as placeholders in the source ZIP. A successful APK build plus a real device test entering a Minecraft world, rendering frames, playing audio and accepting touch/keyboard input remain required before gameplay can be called proven.

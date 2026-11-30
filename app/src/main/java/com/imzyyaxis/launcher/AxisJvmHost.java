@@ -17,7 +17,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.Set;
 
-/** Owns the legacy child-JVM process lifecycle helpers used by AXIS. */
+/**
+ * Owns the Android-side child-JVM launch boundary. ART remains in the launcher
+ * process; the independent Bionic JVM is started as a child through linker64.
+ */
 final class AxisJvmHost {
     private static final String ANDROID_LINKER64 = "/system/bin/linker64";
     private static final int MAX_LOG_BYTES = 256 * 1024;
@@ -43,6 +46,67 @@ final class AxisJvmHost {
             this.processId = processId;
             this.sessionId = sessionId;
             this.inputSocketPath = inputSocketPath;
+        }
+    }
+
+    JSONObject probeRuntime(File runtimeRoot, File nativeLibraryDir, File workDir, File logFile) {
+        try {
+            if (runtimeRoot == null || nativeLibraryDir == null || workDir == null || logFile == null) {
+                return failure("jvm_probe_paths_missing", "Folder runtime, native library, kerja dan log wajib tersedia.");
+            }
+            File root = runtimeRoot.getCanonicalFile();
+            File javaBinary = new File(root, "bin/java").getCanonicalFile();
+            if (!javaBinary.isFile() || !javaBinary.getPath().startsWith(root.getPath() + File.separator)) {
+                return failure("runtime_java_missing", "bin/java tidak ditemukan di root runtime.");
+            }
+            if (!javaBinary.canRead() || (!javaBinary.canExecute() && !javaBinary.setExecutable(true, false))
+                    || !javaBinary.canExecute()) {
+                return failure("runtime_java_not_executable", "bin/java tidak dapat disiapkan untuk dijalankan oleh Android linker.");
+            }
+            File linker = new File(ANDROID_LINKER64);
+            if (!linker.isFile() || !linker.canRead() || !linker.canExecute()) {
+                return failure("android_linker_missing", "Android /system/bin/linker64 tidak tersedia atau tidak dapat dieksekusi di perangkat ini.");
+            }
+            if (!nativeLibraryDir.isDirectory()) {
+                return failure("native_library_dir_missing", "Folder nativeLibraryDir aplikasi tidak ditemukan.");
+            }
+            File engineLibrary = new File(nativeLibraryDir, "libaxisengine.so");
+            if (!engineLibrary.isFile() || !engineLibrary.canRead()) {
+                return failure("native_engine_library_missing", "libaxisengine.so tidak ditemukan di folder nativeLibraryDir aplikasi.");
+            }
+            if (!workDir.isDirectory() && !workDir.mkdirs()) {
+                return failure("runtime_workdir_failed", "Folder kerja JVM tidak dapat dibuat.");
+            }
+            File logParent = logFile.getParentFile();
+            if (logParent != null && !logParent.isDirectory() && !logParent.mkdirs()) {
+                return failure("runtime_logdir_failed", "Folder log JVM tidak dapat dibuat.");
+            }
+            if (logFile.exists() && !logFile.delete()) {
+                return failure("runtime_log_reset_failed", "Log JVM lama tidak dapat dibersihkan.");
+            }
+
+            int pid = AxisNativeEngine.spawnJvmProcess(ANDROID_LINKER64, javaBinary.getAbsolutePath(),
+                    root.getAbsolutePath(), workDir.getAbsolutePath(), nativeLibraryDir.getAbsolutePath(),
+                    logFile.getAbsolutePath(), "", new String[]{"-version"});
+            if (pid <= 0) {
+                return failure("jvm_spawn_failed", "Native JVM host gagal membuat proses. Kode: " + pid);
+            }
+            int exitCode = AxisNativeEngine.waitJvmProcess(pid);
+            String output = readBounded(logFile);
+            boolean verified = exitCode == 0 && (output.contains("version") || output.contains("openjdk"));
+            JSONObject result = new JSONObject();
+            result.put("ok", verified);
+            result.put("runtimeExecutionVerified", verified);
+            result.put("processId", pid);
+            result.put("exitCode", exitCode);
+            result.put("output", output);
+            result.put("executionMode", "ANDROID_LINKER64_CHILD_PROCESS");
+            result.put("message", verified
+                    ? "JVM Android/Bionic berhasil berjalan sebagai proses anak dan mengembalikan versi Java."
+                    : "Proses JVM berhenti atau tidak menghasilkan banner versi. Periksa log runtime.");
+            return result;
+        } catch (Exception exception) {
+            return failure("jvm_probe_exception", exception.getClass().getSimpleName() + ": " + exception.getMessage());
         }
     }
 

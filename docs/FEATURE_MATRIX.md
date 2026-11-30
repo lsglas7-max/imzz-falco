@@ -1,4 +1,4 @@
-# Feature matrix — v1.35.2
+# Feature matrix — v1.38.0
 
 | Area | Status | Evidence and boundary |
 |---|---|---|
@@ -28,3 +28,6 @@ Terminology: source-pinned is not the same as built; built is not packaged; pack
 | Foreground process notification | source implemented; Android device test pending | `AxisGameRuntimeService` shows `LAUNCHER BY IMZYY`, tracks child PID, offers stop, and removes the notification after process completion. Android permission/device behavior still requires testing. |
 | Child process exec handshake | source implemented; host JNI smoke configured in CI | CLOEXEC pipe reports pre-exec `chdir`/stdio/`execve` failure synchronously. It does not prove JVM initialization or game rendering. |
 | Background Activity destruction | source lifecycle fixed; device test pending | `MainActivity.onDestroy()` no longer detaches the native game host during an active service session; backend cleanup is deferred until the process monitor finishes. |
+
+| Minecraft `org.lwjgl.glfw` Java/JNI bridge | not ready | Android platform `libglfw.so` and AXIS Surface/input adapter are not interchangeable with the LWJGL Java/JNI binding. | Supply the matching Android LWJGL GLFW Java/JNI compatibility module and prove `glfwInit`/window creation on device. |
+| Minecraft renderer frame path | not ready | EGL host and GL4ES/MobileGlues libraries can be built/diagnosed, but Minecraft client rendering is not connected to an AXIS renderer plugin or verified game context. | Connect the client's GL calls to a compatible backend and render an actual world on device. |

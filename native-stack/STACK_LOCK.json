@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "projectVersion": "1.35.2-axis-stability-hardening",
+  "projectVersion": "1.38.0-native-bundle-fix",
   "targetAbi": [
     "arm64-v8a"
   ],
@@ -218,11 +218,23 @@
       "license": "BSD-3-Clause",
       "buildDefinition": "scripts/build_android_lwjgl_bundle.sh; scripts/package_android_lwjgl_bundle.py",
       "buildFromSource": true,
-      "status": "pinned-source-cross-build-configured-in-GitHub-Actions;APK-auto-bundle-import-wired;native-load-and-gameplay-unverified",
-      "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages core, OpenGL and additional available JNI module DSOs into an AXIS manifest with per-file SHA-256; Android GLFW (libglfw.so) and OpenAL Soft (libopenal.so) are built separately by APK CMake and are not LWJGL bundle module roles. The app auto-imports the embedded bundle only when Minecraft metadata declares exactly LWJGL 3.3.3. This is not an assertion that native dlopen or Minecraft rendering/audio have passed on a device."
+      "status": "pinned-source-cross-build-configured-in-GitHub-Actions;APK-auto-bundle-import-wired;system-allocator-no-jemalloc;final-APK-bundle-verified-in-CI;native-load-and-gameplay-unverified",
+      "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages core, OpenGL and additional emitted JNI module DSOs into an AXIS manifest with per-file SHA-256. The fork does not ship jemalloc; AXIS selects the system allocator and excludes that native role. Android GLFW (libglfw.so) and OpenAL Soft (libopenal.so) are built separately by APK CMake and are not LWJGL bundle module roles. The app imports the embedded bundle only when Minecraft metadata requires LWJGL 3.3.3 and its full required native-module set. CI reopens the finished APK and verifies the embedded bundle. This is not an assertion that native dlopen or Minecraft rendering/audio have passed on a device."
+    },
+    {
+      "id": "amethyst-android-glfw-jni-bridge",
+      "source": "https://github.com/AngelAuraMC/Amethyst-Android",
+      "pinType": "git-commit-prefix",
+      "pin": "9423d60",
+      "license": "LGPL-3.0-or-later; upstream dependency licenses retained in packaged notices",
+      "buildDefinition": "scripts/package_amethyst_android_backend.py;.github/workflows/android.yml",
+      "buildFromSource": true,
+      "status": "GLFW-3.3.3-stub-JAR-and-PojavExec-ARM64-native-bridge-built-in-CI; device-render-test-pending",
+      "evidence": "CI checks out pinned Amethyst Android source, builds :jre_lwjgl3glfw:build and app_pojavlauncher ARM64 native bridge outputs, then copies only GLFW stub JAR plus required native bridge libraries into AXIS APK inputs. No Amethyst launcher UI/account/instance manager is included. Physical-device Minecraft world rendering and audio/input remain required. The checkout pin is verified by the seven-character commit prefix before packaging.",
+      "version": "LWJGL 3.3.3 Android GLFW stub + PojavExec bridge"
     }
   ],
-  "versionCode": 39,
+  "versionCode": 41,
   "runtimeDistributions": [
     {
       "id": "android-openjdk-21-arm64",
@@ -239,7 +251,10 @@
     }
   ],
   "build": {
-    "launcher": "1.35.2-axis-stability-hardening",
-    "versionCode": 39
+    "launcher": "1.38.0-native-bundle-fix",
+    "versionCode": 41
+  },
+  "release": {
+    "launcher": "1.38.0-native-bundle-fix"
   }
 }
