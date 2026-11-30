@@ -455,7 +455,7 @@ final class AxisBackend {
                 ? "Instance aktif membutuhkan Java " + requiredJavaMajor + ". Belum ada arsip runtime dengan major version yang cocok."
                 : compatibleRuntime.optBoolean("executionVerified", false)
                 ? "JVM Java " + requiredJavaMajor + " berhasil diuji sebagai proses anak. AXIS menyiapkan GLFW/EGL bridge Android, renderer dan input, tetapi inisialisasi Minecraft, audio serta world rendering tetap harus dibuktikan di perangkat."
-                : "Arsip Java " + requiredJavaMajor + " cocok dan host proses JVM tersedia. Jalankan Test JVM untuk memastikan runtime ini dapat dieksekusi di perangkat.");
+                : "Arsip Java " + requiredJavaMajor + " cocok dan host JLI tersedia. Test JVM bersifat diagnostik; Launch Minecraft tetap bisa dicoba dan akan melaporkan error JVM yang sebenarnya.");
         return status;
     }
 
@@ -2358,9 +2358,21 @@ final class AxisBackend {
             if (required < 8) {
                 throw new IllegalStateException("Pilih instance Minecraft yang memiliki metadata resmi dan client JAR lengkap.");
             }
-            JSONObject selected = MinecraftRuntimeProfile.findExactBionicRuntime(runtimeManager.listRuntimes(), required, true);
+            JSONArray installedRuntimes = runtimeManager.listRuntimes();
+            // Test JVM memeriksa jalur proses anak linker64, sedangkan game berjalan lewat embedded JLI
+            // di Activity AXIS. Runtime yang sudah lulus Test JVM tetap diprioritaskan; runtime yang
+            // hanya lolos validasi Android/Bionic + JLI boleh dicoba, dan kegagalan JVM yang sebenarnya
+            // dilaporkan presisi oleh status embedded host di bawah.
+            JSONObject selected = MinecraftRuntimeProfile.findExactBionicRuntime(installedRuntimes, required, true);
             if (selected == null) {
-                throw new IllegalStateException("Runtime Android/Bionic Java " + required + " belum lulus Test JVM pada perangkat.");
+                selected = MinecraftRuntimeProfile.findExactBionicRuntime(installedRuntimes, required, false);
+                if (selected != null) {
+                    log("Runtime Java " + required + " belum lulus Test JVM proses anak; launch tetap dicoba lewat embedded JLI.");
+                }
+            }
+            if (selected == null) {
+                throw new IllegalStateException("Runtime Android/Bionic Java " + required
+                        + " belum terpasang atau tidak valid. Download atau impor Java " + required + " di halaman Java Core.");
             }
             String runtimeId = selected.optString("id", "");
             if (!isSafeId(runtimeId)) throw new SecurityException("ID runtime tidak valid.");

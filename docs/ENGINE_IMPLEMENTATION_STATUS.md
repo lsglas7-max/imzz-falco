@@ -1,5 +1,13 @@
 # Engine implementation status — v1.32.0 (historical v1.31.0 notes retained)
 
+## v1.35.2 launch gate aligned with the real execution path
+
+- Device report: `Launch Minecraft gagal: Runtime Android/Bionic Java 21 belum lulus Test JVM pada perangkat` even with an imported, structurally valid Java 21 runtime.
+- Cause: `Test JVM` runs `java -version` as a child process through `/system/bin/linker64` and is the only thing that sets `executionVerified`, but the game itself is started through the embedded JLI host in `AxisGameSurfaceActivity`. A different execution path was gating Launch.
+- Change: `runMinecraftLaunch` still prefers a runtime that passed Test JVM, and now also accepts a runtime that passed the Android/Bionic ELF + `JLI_Launch` export validation. The real JVM result is reported by the embedded host status (`awaitStage`) instead of being blocked up front. Test JVM stays available as a diagnostic.
+- Not changed: UI, menus, features, design, renderer/LWJGL selection, and the built-in LWJGL 3.3.3 Android bundle auto-install.
+- Not claimed: this does not prove Minecraft reaches gameplay on a device; that still requires an on-device run.
+
 ## v1.31.0 Android Java 21 runtime bootstrap
 
 - Added a built-in downloader for the ARM64 Android/Bionic Java 21 JRE distributed for Amethyst. The exact GitHub release asset URL and SHA-256 are pinned in `RuntimeArchiveManager`; the installer rejects a checksum mismatch before extraction.

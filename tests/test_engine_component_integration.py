@@ -67,6 +67,13 @@ class EngineComponentIntegrationTests(unittest.TestCase):
         self.assertIn("ZipOutputStream", spec_test)
         self.assertIn("import java.nio.charset.StandardCharsets;", spec_test)
 
+    def test_launch_is_not_blocked_by_the_child_process_probe_alone(self):
+        backend = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java").read_text()
+        self.assertIn("findExactBionicRuntime(installedRuntimes, required, true)", backend)
+        self.assertIn("findExactBionicRuntime(installedRuntimes, required, false)", backend)
+        self.assertNotIn("belum lulus Test JVM pada perangkat", backend)
+        self.assertIn("jliLaunchExportVerified", backend)
+
     def test_native_renderer_selection_is_strict_and_shared_by_both_hosts(self):
         header = (ROOT / "app/src/main/cpp/axis_renderer_selection.h").read_text()
         embedded = (ROOT / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text()
