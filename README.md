@@ -11,6 +11,12 @@ AXIS remains the launcher, application shell, UI, instance manager, runtime coor
 - Corrected the bridge contract verifier so it checks the actual LWJGL artifact selector and actual JAR entry path format.
 - Added regression coverage for the `Object` JNI signature to prevent reintroducing the ABI mismatch.
 
+## JVM permission-denied correction
+
+- Changed **Test JVM** to run `libjli.so` and `libjvm.so` through AXIS embedded JLI in its own Android process (`:axis_jvm_probe`), using the same execution path as Minecraft launch. It no longer tries to execute `files/axis/.../bin/java` directly, avoiding the app-private executable-permission failure shown in the Java Core screen.
+- Kept the runtime validation for ARM64/Bionic ELF, Java version, `JNI_CreateJavaVM`, and `JLI_Launch`. The `bin/java` file must be present/readable for runtime validation, but it no longer needs an executable bit for the embedded JLI flow.
+- Kept the Axis UI, menus, renderer choices, and existing launcher features unchanged. The change only adjusts JVM probing and runtime validation.
+
 ## v1.35.2 changes
 
 - Bumped the application to versionCode 39 and synchronized Android, runtime bridge, desktop module, native stack lock, GitHub Actions artifact names and APK provenance metadata.
@@ -18,7 +24,7 @@ AXIS remains the launcher, application shell, UI, instance manager, runtime coor
 - Added unit tests for the release metadata contract and wired them into the existing Python CI suite.
 - Updated the dashboard version label and clarified the runtime status: the AXIS Android runtime host is available, but the Minecraft LWJGL window bridge is not yet device-verified. The UI layout and existing launcher features are retained.
 - Added a source-grounded native-renderer audit and a local-validation report to this archive.
-- Updated the Termux instructions to verify the ZIP and source manifest, run all offline checks, use an `ISI_TOKEN` placeholder through a temporary Git askpass helper, and push without embedding a PAT in the remote URL.
+- Updated the Termux instructions for this JVM fix, including ZIP/source-checksum verification, offline checks, the `ISI_TOKEN` push template and GitHub Actions handoff.
 
 ## Existing AXIS features retained
 

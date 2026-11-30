@@ -1,5 +1,13 @@
 # Engine implementation status — v1.32.0 (historical v1.31.0 notes retained)
 
+## v1.35.2 Java Core permission-denied correction
+
+- Device report: the Java Core screen showed `Permission denied` while trying to execute the runtime's app-private `bin/java` during **Test JVM**.
+- Cause: the previous diagnostic launched `bin/java` as a child executable through `/system/bin/linker64`, while Minecraft launch already uses `libjli.so`/`JLI_Launch` from AXIS's embedded host. That diagnostic path could fail on app-private executable restrictions and did not match the real game path.
+- Change: **Test JVM** now starts the new non-exported `AxisJvmProbeService` in the dedicated `:axis_jvm_probe` process and invokes `AxisNativeEngine.launchEmbeddedJvm()` with `-version`. It checks the actual `libjli.so`/`libjvm.so` loading path used by game launch, returns the captured version output, and terminates its probe process afterward. Runtime import no longer requires setting the executable bit on `bin/java`; ARM64/Bionic ELF, `JNI_CreateJavaVM`, `JLI_Launch`, and Java major-version checks remain enforced.
+- Not changed: Axis UI, menus, visual design, renderer selection, Minecraft features, or the bundled native engine. No launcher application was copied; the probe uses Axis's existing embedded JLI host.
+- Not claimed: this source-level fix is not a substitute for running Test JVM on the target phone, a successful hosted GitHub Actions APK build, or testing an actual Minecraft world.
+
 ## v1.35.2 runtime id validator fix ("ID runtime tidak valid")
 
 - Device report: pressing **Test JVM** on an installed `Java 21.0.1` runtime showed the toast `ID runtime tidak valid.`

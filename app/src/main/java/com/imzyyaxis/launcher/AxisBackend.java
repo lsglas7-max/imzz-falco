@@ -80,7 +80,8 @@ final class AxisBackend {
     private final File runtimesDir;
     private final RuntimeArchiveManager runtimeManager;
     private final AndroidLwjglNativeBundleManager lwjglNativeBundles;
-    private final AxisJvmHost jvmHost = new AxisJvmHost();
+    private final AxisJvmHost jvmHost;
+    private final AxisJvmProbeHost jvmProbeHost;
     private final InstanceAssetManager instanceAssets;
     private final InstanceBackupManager instanceBackups;
     private final GuestProfileStore guestProfiles;
@@ -97,6 +98,8 @@ final class AxisBackend {
     AxisBackend(Context context, Callback callback) {
         this.context = context.getApplicationContext();
         this.callback = callback;
+        this.jvmHost = new AxisJvmHost();
+        this.jvmProbeHost = new AxisJvmProbeHost(this.context);
         this.prefs = this.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         this.rootDir = new File(this.context.getFilesDir(), "axis");
         this.instancesDir = new File(rootDir, "instances");
@@ -2210,15 +2213,15 @@ final class AxisBackend {
                 }
                 File probeDir = new File(cacheDir, "jvm-probes/" + runtimeId);
                 File logFile = new File(probeDir, "java-version.log");
-                result = jvmHost.probeRuntime(root, new File(context.getApplicationInfo().nativeLibraryDir),
+                result = jvmProbeHost.probeRuntime(root, new File(context.getApplicationInfo().nativeLibraryDir),
                         new File(probeDir, "work"), logFile);
                 metadata.put("executionVerified", result.optBoolean("runtimeExecutionVerified", false));
                 metadata.put("lastProbeAt", System.currentTimeMillis());
                 metadata.put("lastProbe", result);
                 metadata.put("launchReady", false);
                 metadata.put("note", result.optBoolean("runtimeExecutionVerified", false)
-                        ? "java -version passed through Android linker64. Minecraft game bootstrap and graphics/audio/input backend still require integration."
-                        : result.optString("message", "JVM process probe failed."));
+                        ? "java -version passed through embedded JLI in a dedicated probe process. Minecraft graphics/audio/input integration still requires device validation."
+                        : result.optString("message", "Embedded JLI probe failed."));
                 writeAtomic(metadataFile, metadata.toString(2).getBytes(StandardCharsets.UTF_8));
             } catch (Exception exception) {
                 result = new JSONObject();
@@ -2233,7 +2236,7 @@ final class AxisBackend {
             callback.onResult("runtimeHostProbe", result);
             dispatchState();
         });
-        return success("Tes JVM Android/Bionic dimulai di proses terpisah. Hasilnya akan muncul setelah pemeriksaan selesai.", null);
+        return success("Tes JVM Android/Bionic berbasis embedded JLI dimulai di proses terpisah. Hasilnya akan muncul setelah pemeriksaan selesai.", null);
     }
 
     String startMicrosoftLogin() {
@@ -2377,10 +2380,8 @@ final class AxisBackend {
                 throw new IllegalStateException("Pilih instance Minecraft yang memiliki metadata resmi dan client JAR lengkap.");
             }
             JSONArray installedRuntimes = runtimeManager.listRuntimes();
-            // Test JVM memeriksa jalur proses anak linker64, sedangkan game berjalan lewat embedded JLI
-            // di Activity AXIS. Runtime yang sudah lulus Test JVM tetap diprioritaskan; runtime yang
-            // hanya lolos validasi Android/Bionic + JLI boleh dicoba, dan kegagalan JVM yang sebenarnya
-            // dilaporkan presisi oleh status embedded host di bawah.
+            // Test JVM and Minecraft launch both use embedded JLI in a dedicated Android process.
+            // The probe verifies the same libjli/libjvm loading path with -version before game launch.
             JSONObject selected = MinecraftRuntimeProfile.findExactBionicRuntime(installedRuntimes, required, true);
             if (selected == null) {
                 selected = MinecraftRuntimeProfile.findExactBionicRuntime(installedRuntimes, required, false);

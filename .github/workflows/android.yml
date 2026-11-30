@@ -292,6 +292,8 @@ jobs:
           test -s docs/TOUCH_INPUT_IMPLEMENTATION.md
           test -s axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisTouchControllerTest.java
           test -s app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java
+          test -s app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeHost.java
+          test -s app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeService.java
           test -s app/src/main/java/com/imzyyaxis/launcher/AxisEmbeddedGameHost.java
           test -s app/src/main/cpp/axis_embedded_jvm.cpp
           test -s app/src/main/cpp/axis_surface_bridge.cpp

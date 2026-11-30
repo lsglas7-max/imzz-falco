@@ -96,6 +96,25 @@ class RuntimeBootstrapTests(unittest.TestCase):
         self.assertIn('.replaceAll("\\\\.{2,}", "_")', self.manager)
         self.assertIn("idVersion.substring(0, 40)", self.manager)
 
+    def test_jvm_probe_uses_the_same_embedded_jli_path_as_minecraft(self):
+        host = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeHost.java").read_text(encoding="utf-8")
+        service = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeService.java").read_text(encoding="utf-8")
+        native_jli = (ROOT / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text(encoding="utf-8")
+        manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        probe = host.split("JSONObject probeRuntime(", 1)[1].split("private static File findNamedFile", 1)[0]
+        self.assertIn('AxisJvmProbeService.start(context, session.request)', probe)
+        self.assertIn('new org.json.JSONArray().put("-version")', probe)
+        self.assertNotIn('spawnJvmProcess(', probe)
+        self.assertIn('AxisNativeEngine.launchEmbeddedJvm(', service)
+        self.assertIn('"-version".equals(arguments[0])', service)
+        self.assertIn('android:process=":axis_jvm_probe"', manifest)
+        self.assertIn('dlsym(gJliHandle, "JLI_Launch")', native_jli)
+        self.assertIn('ANDROID_JLI_EMBEDDED_PROBE_PROCESS', host)
+        self.assertIn('isRequestPathAllowed(this, requestFile)', service)
+        self.assertIn('new File(getCacheDir(), "axis/jvm-probes")', service)
+        self.assertIn('new File(cacheDir, "jvm-probes/" + runtimeId)', self.backend)
+        self.assertNotIn('javaBinary.setExecutable(true, false)', self.manager)
+
     def test_archive_dependencies_are_declared(self):
         self.assertIn("org.apache.commons:commons-compress:1.28.0", self.gradle)
         self.assertIn("org.tukaani:xz:1.10", self.gradle)

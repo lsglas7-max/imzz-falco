@@ -1,10 +1,10 @@
-774777ea101cf39761f7be8ea7b9f19319e2740b19a24b88e7829cf205542781  ./.github/workflows/android.yml
+f38831c410bccdfb427982d4fbb5003105af5f3b6bdfba84449504b698835b19  ./.github/workflows/android.yml
 378329d3b44910e52a9824383c1b9558901f3a9e96ab3a888e5db60fd02c67ab  ./.gitignore
 68f2d9def6c00ad89ed6330f7e06e86d3d1624459173474cd6fe30fd66024370  ./ARCHIVE-CHECKSUM-NOTE.txt
-2d13b7675339186b41816e35a8ae5df390c925cd9d1d6c1bbf44ffd2ca5210d8  ./README.md
+b3da0b2e271bdbb147cd692d1c1cc845a7fa264d482f80185127df353f48b724  ./README.md
 7a346c0cfdf3757fc8df4df8d4d45da259fec88817a86c8110847023a332a4d7  ./app/build.gradle
 24ec4c096b26c06b9ca46cc289c358abad27df11213eb885ba7af5bbcd884296  ./app/proguard-rules.pro
-4152faca47a3e4f0987f1995005705b0b8c79cddeb4e3f52fbead46ef44588d6  ./app/src/main/AndroidManifest.xml
+d244b59449c1419179dfeadeed779715b24834217fb10f46dd086fa0ffa54eff  ./app/src/main/AndroidManifest.xml
 9c39c89ff3e83471279faac3e52157233814cace5307bade39be6c4774bd3131  ./app/src/main/assets/axis-premium.css
 ed17ec607693ace1a83d5bbc5980db35876510469e5bab055df40029f5002872  ./app/src/main/assets/axis.css
 24db0b35ef4ed4d5fb48be5f89e1e552025b797a555d00fb2d6d62a4ee1fc1cd  ./app/src/main/assets/axis.js
@@ -27,7 +27,7 @@ f49647f18c743824c848f22ac70703ace25c5cb40ce40ca770ab7317c74befb8  ./app/src/main
 81ec37c62014b1bb40803722af7a67a60177a019db333036cf92f092a04763c1  ./app/src/main/cpp/mojoexec-compat/paths.h
 9e89e9ddd72a5a0cc026d0912b7dde1451b1c75efd28768d3d94b765fe1f58b3  ./app/src/main/java/com/imzyyaxis/launcher/AndroidLwjglNativeBundleManager.java
 311728bc31b34629927a9c90065377c4b23ee525c156f4b3451386085a2af464  ./app/src/main/java/com/imzyyaxis/launcher/AxisAndroidGameBridgeAssets.java
-48ddb7afd12f2bd9e0e25acf309de5dd6d8260494532e3ed4a128a9d99093b5d  ./app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java
+251b6ee2e8b0f1af77849980305731870544b0a1a7ef14db08ffebbc5c207b43  ./app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java
 6012c27f1dfc4189f8b56f345180d2123b96499534d0c88543339363e1602d03  ./app/src/main/java/com/imzyyaxis/launcher/AxisEglContextHost.java
 87d7b7abde58505e9502d0a545d9f76b16b8914682c838e23c5594de6f62e302  ./app/src/main/java/com/imzyyaxis/launcher/AxisEmbeddedGameHost.java
 dba458ebaae3d69070a58cc1aab73ddb2830d4fc842a55166092e78d866d11df  ./app/src/main/java/com/imzyyaxis/launcher/AxisGameInputHostPort.java
@@ -35,7 +35,7 @@ db65f667a3e142bf73e60bce5561f0bc70fdceb653ace240652acd5bb726adff  ./app/src/main
 d6b7b5661b2fa84a226f0f14fdd19f7dda73fd971844003acae16c5d948e6b7e  ./app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java
 6a2c2a480e4f44b8ef6b2bb5c8ba3c640480c67ccf7be0b7c651d27662ecf069  ./app/src/main/java/com/imzyyaxis/launcher/AxisInviteCode.java
 f283d8cf951394a036fc9b4187b954624a5375d1c1e25c0aeba5119a69947e47  ./app/src/main/java/com/imzyyaxis/launcher/AxisInviteService.java
-8e11b99a35b0a404c8383062d2ce3f3c4035834d72997082bd86701e088495d5  ./app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java
+672d85594aece7a989a56684a4050165965833eba325bcf368e7e663afd254b8  ./app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java
 84c8d8a1ba688f895cbe997cda0368934e4bfaaf7d869563e2c5b1993285950b  ./app/src/main/java/com/imzyyaxis/launcher/AxisLanInvite.java
 5a262bdb0c56d354471643fed23343578c1f15368dc384f1f1d4726f46128832  ./app/src/main/java/com/imzyyaxis/launcher/AxisMicrosoftAuthManager.java
 7d86afc69c5748484ecbf6c412d58b5b4be78e9c5809b5ff1c72e1ed0922a500  ./app/src/main/java/com/imzyyaxis/launcher/AxisNativeEngine.java
@@ -52,7 +52,7 @@ c0dab39d0e98234cb6558a6b1f6ccaa1719cfda500ceb072f8cac9e37d7ac5ed  ./app/src/main
 fa3e37907f66db7ca9ba78e9e42929baea9125615cd8ac93fbc599e8de405952  ./app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java
 63a885603e37b23dc722311bb5693d14d5bd22b8dfb8a57196d1c76badef409b  ./app/src/main/java/com/imzyyaxis/launcher/MinecraftRuntimeProfile.java
 e8a05d3dc3f91f0d86b04a1060b6ebdf9050f934ad0af0a2bb4c5d8565ad80ec  ./app/src/main/java/com/imzyyaxis/launcher/MojangGameInstaller.java
-ece3f5e2a61992162351ba0c5a2761b97ce604ce1b87c01b431f83cbceb44a0e  ./app/src/main/java/com/imzyyaxis/launcher/RuntimeArchiveManager.java
+402e2a8c178c37236d11f6047de97c441a82aa3821c14f3389a1a6c6c17f41cb  ./app/src/main/java/com/imzyyaxis/launcher/RuntimeArchiveManager.java
 c058b0b61db64fe0ed2063e1d3377f23efaab509b0eac9192de90ee2b2c29032  ./app/src/main/java/com/imzyyaxis/launcher/WorldExplorer.java
 888146f34f503896464798e07439540113e9d8077f0b50b65c77bf27f69f1851  ./app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFW.java
 de1f35e2607e2b8ea6f8ef268d53690ff73490b33dd6555f8a5358c545f9d3e1  ./app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFWCursor.java
@@ -98,7 +98,7 @@ ba5096760ea62ab8941f2d51b90ab9000fa754dbb885ee549ce56316128e1695  ./docs/AMETHYS
 d7708c7f3783376d831529a47dd3bbb704b99f263d9c8e6704d993dfad8f96e9  ./docs/ARCHITECTURE.md
 b7535ce294b1f3aa2bc40114c4ec26e6ab831a87e59d0c008a390034118f7dde  ./docs/AXIS_RENDERER_SELECTION_HARDENING_V1_35.2.md
 26110da4ce2e380860270c808f2593a070e371e23803cb38dff0f91d065e7ac5  ./docs/CI_FORMAT_LICENSE_EXCLUSION_V1_35.2.md
-7db0646caa6554f9b9b2cb615fb3b61662c81ef1e576eec201eee38d2f00522b  ./docs/ENGINE_IMPLEMENTATION_STATUS.md
+ce2f01ee89040ae37503662c102f7ce78ec1ca50b0f6ed29e76331e341fb0995  ./docs/ENGINE_IMPLEMENTATION_STATUS.md
 cd5dbe614daea18eed350573e18ff4ad1a6c60f2b91f514dfc43ff63dcec125c  ./docs/FEATURE_MATRIX.md
 7c429e1e638703a30d290dd08eeda4e00a6c64272ca884353368e6a5110e8a1f  ./docs/GLFW_JNI_ABI_CORRECTION_V1_35.2.md
 b906e247b5f8f084880d21ed26a09404f36431fca06cd0a45a1f02ab64a0dd77  ./docs/LOCAL_VALIDATION_V1_26.0.md
@@ -119,7 +119,7 @@ f536ac6f505020240057385c629109b299f60d0ad89460f43676854860ff2e93  ./docs/NATIVE_
 59725678d84121f01b0aab8fdda0fd49278919a6bcdc5a60bb175a884bfbe6ee  ./docs/NATIVE_RENDERER_BLOCKER_AUDIT_V1_35.2.md
 40ebcf645303e8d9fc261ef53670ed0d2632f0b79da98485010987fe1928e471  ./docs/NATIVE_STACK_INTEGRATION_ROADMAP.md
 02d7817cfdb02bd6bc066b0f7f56c797605058fd788939f9615db94a54bac8bc  ./docs/RUNTIME_PROCESS_LIFECYCLE_V1_30.0.md
-f8716e3a4183b0523d743a9e2e159cd306f82879027a9f1efe77535993b82faf  ./docs/TERMUX_GITHUB_COMMANDS.md
+4965d224f050a61e9245156e1afb676b21e65996d985fecc242293be47f0a46a  ./docs/TERMUX_GITHUB_COMMANDS.md
 1b39d00e1c206c2cbffd6956619fdd28298f405f585c981436238d538490f981  ./docs/THIRD_PARTY.md
 7f62984a00f6f2a38f4cc0b1c44c47e419d16e73c053a974b8efe05ae3260783  ./docs/TOUCH_INPUT_IMPLEMENTATION.md
 a9fba9ca7e18bee643c30359687ea557726a44cc040a4f0d8b1667b0b8e75c84  ./gradle.properties
@@ -139,7 +139,7 @@ d00e11aa92e0052488d222ad60eea8424b97fd3043c296cc664e31346287290d  ./scripts/impo
 d8adad9e8bbb29b129eac75a14c473088bf286b0e3662131219eccbee90e6404  ./scripts/verify_axis_game_bridge.py
 1e2ac8fb83b9826abe9f9743b65a21882191a47c37325675ef73645dcf887f6e  ./scripts/verify_engine_components.py
 d22e5fe84f9d1f05e89ebfced3645dffeed37f910652060b21ad3c906fb60679  ./scripts/verify_gradle_bootstrap.py
-288e30be6f15c0dbcf14daec78844a590a8c1b7627baa62a7925aac9d4e79744  ./scripts/verify_project.py
+1c1e7493bb9f74b88f9f18a52dcb8ab174924958b556988e8f67112773bcfacd  ./scripts/verify_project.py
 a54a7ceebf88588a51e765771acb9809920fc02f6f2b071c7bde4561c222d392  ./scripts/verify_release_metadata.py
 53d73f44ca79cb171ec5ac761542ccd72900bb43c08869f1e3b460abc469a383  ./scripts/verify_source_checksums.sh
 87412bc799e95fc04dfa4283e32d9e3c21076c1a0c02fa02a444f11be5050e20  ./scripts/verify_workflow_yaml.py
@@ -168,5 +168,7 @@ a4e1be86efa37fcbacd2e562ed1f74f6ec13a6014aceab21b6f6901fbd4a4a80  ./tests/test_c
 e79971f21a1a3a4d99070644210f9bc047d1c2af31fff1564d5e3482ff096748  ./tests/test_gradle_bootstrap.py
 fd91dd9984099f17a2f03772d77c9ffd390b1ee14ba388af7f6425b0323f4b3c  ./tests/test_native_stack_claims.py
 166fe48f3c8c18f19ec40fcf8a5f0b0557915893ea591311d9fe091d2a43e7c9  ./tests/test_release_metadata.py
-001ee15bccda1e6b9de7eb8c91133301eddbff02d25a92a94675cd90493534c6  ./tests/test_runtime_bootstrap.py
+bea5a4f084bb9f147a14e6b23b2c139f2265142a9eed282749b4010031910308  ./tests/test_runtime_bootstrap.py
 cd8b7c25631029fa4cf9930bef81571a76a431ad22d4c561220ce9b524de32a9  ./tests/ui_contract_v1_16.json
+42cfe172bf5c60255c9ab7ab326a11a25ba9fad49b1772c0593d0dcb85aacec2  ./app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeHost.java
+e13fb3b7a6036d07169b4fb37ff99df69eedac7136f4e5b353cc90d459864891  ./app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeService.java

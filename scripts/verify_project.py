@@ -49,6 +49,8 @@ def main() -> int:
         "app/src/main/cpp/axis_input_ipc.cpp",
         "app/src/main/java/com/imzyyaxis/launcher/AxisNativeEngine.java",
         "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java",
+        "app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeHost.java",
+        "app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeService.java",
         "app/src/main/java/com/imzyyaxis/launcher/RuntimeArchiveManager.java",
         "app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java",
         "app/src/test/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizerTest.java",
@@ -372,11 +374,15 @@ def main() -> int:
         if marker not in workflow:
             fail("GitHub Actions is missing JVM/IPC/consumer verification marker: " + marker)
     host_java = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java").read_text(encoding="utf-8")
-    for marker in ("probeRuntime", "launchMainClass", "waitForExit", "stopActive", "startGameInputIpc", "attachGameHost", "JNI_CreateJavaVM"):
+    probe_java = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeHost.java").read_text(encoding="utf-8")
+    for marker in ("launchMainClass", "waitForExit", "stopActive", "startGameInputIpc", "attachGameHost", "JNI_CreateJavaVM"):
         if marker not in host_java:
             fail(f"Android/Bionic child-JVM host API is missing: {marker}")
-    if "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java" not in workflow:
-        fail("GitHub Actions does not compile-check the Android/Bionic JVM host")
+    for marker in ("probeRuntime", "AxisJvmProbeService.start", "ANDROID_JLI_EMBEDDED_PROBE_PROCESS"):
+        if marker not in probe_java:
+            fail(f"Embedded JLI runtime probe is missing: {marker}")
+    if "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java" not in workflow or "app/src/main/java/com/imzyyaxis/launcher/AxisJvmProbeHost.java" not in workflow:
+        fail("GitHub Actions does not verify the Android/Bionic JVM host and embedded probe")
     for marker in ("launchMinecraftToServer", "stopMinecraft", "ANDROID_JLI_EMBEDDED_GAME_PROCESS"):
         if marker not in workflow:
             fail("GitHub Actions is missing the playable-process handoff check: " + marker)
