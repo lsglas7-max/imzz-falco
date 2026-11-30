@@ -329,7 +329,7 @@ def main() -> int:
         fail("Shared Android C++ runtime is not selected and verified in the APK")
     workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
     required_android_packages = (
-        "platforms;android-35", "platforms;android-37", "build-tools;36.0.0",
+        "platforms;android-35", "platforms;android-37.0", "build-tools;36.0.0",
         "ndk;28.2.13676358", "ndk;27.3.13750724", "cmake;3.22.1",
     )
     if any(package not in workflow for package in required_android_packages):
