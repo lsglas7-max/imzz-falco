@@ -3,6 +3,7 @@ package com.imzyyaxis.launcher;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.io.FileOutputStream;
 import java.util.Arrays;
 
 /** Host-side test for safe child-JVM command construction. */
@@ -13,10 +14,15 @@ public final class AxisJvmHostLaunchSpecTest {
         File root = Files.createTempDirectory("axis-jvm-launch-spec").toFile();
         File bridge = new File(root, "axis-runtime-bridge.jar");
         File nativeDir = new File(root, "native");
+        File renderer = new File(nativeDir, "libng_gl4es.so");
+        File status = new File(root, "status.json");
         if (!bridge.createNewFile() || !nativeDir.mkdirs()) {
             throw new AssertionError("Unable to create temporary JVM launch-spec files");
         }
         try {
+            try (FileOutputStream output = new FileOutputStream(renderer)) {
+                output.write(new byte[8192]);
+            }
             String gameClasspath = "/game/client.jar" + File.pathSeparator + "/game/libraries/*";
             String[] built = AxisJvmHost.buildJavaArguments(bridge, nativeDir, gameClasspath,
                     "net.minecraft.client.main.Main", new String[]{"-Xmx2G", "-Dfile.encoding=UTF-8"},
@@ -39,11 +45,52 @@ public final class AxisJvmHostLaunchSpecTest {
             assertRejected(bridge, nativeDir, gameClasspath, "bad class name!", new String[0]);
             assertRejected(bridge, nativeDir, gameClasspath, "net.minecraft.Main", new String[]{"-cp"});
             assertRejected(bridge, nativeDir, "  ", "net.minecraft.Main", new String[0]);
-            System.out.println("AXIS child-JVM launch argument tests passed");
+
+            String selected = AxisJvmHost.resolveRenderer("auto", nativeDir, false, true);
+            if (!"gl4es".equals(selected)) throw new AssertionError("Auto renderer did not select the available GLES2 backend");
+            String[] embedded = AxisJvmHost.buildEmbeddedGameArguments(bridge, nativeDir,
+                    gameClasspath, "net.minecraft.client.main.Main", new String[]{"-Xmx2G"},
+                    new String[]{"--username", "Player"}, status, "gl4es");
+            if (!"-Xmx2G".equals(embedded[0])) throw new AssertionError("Embedded launch did not preserve user JVM options");
+            if (!contains(embedded, "-Daxis.game.rendererLibrary=libng_gl4es.so")
+                    || !contains(embedded, "-Daxis.game.rendererPath=" + renderer.getCanonicalPath())
+                    || !contains(embedded, "-Dorg.lwjgl.opengl.libname=libng_gl4es.so")
+                    || !contains(embedded, "-Dorg.lwjgl.librarypath=" + nativeDir.getCanonicalPath())
+                    || !contains(embedded, "-Daxis.game.statusFile=" + status.getCanonicalPath())) {
+                throw new AssertionError("Embedded game bootstrap did not receive renderer/status properties");
+            }
+            if (!"com.imzyyaxis.runtime.AxisGameBootstrap".equals(embedded[embedded.length - 4])) {
+                throw new AssertionError("Embedded child JVM main class is not AXIS bootstrap: " + Arrays.toString(embedded));
+            }
+            if (!"net.minecraft.client.main.Main".equals(embedded[embedded.length - 3])
+                    || !"--username".equals(embedded[embedded.length - 2])
+                    || !"Player".equals(embedded[embedded.length - 1])) {
+                throw new AssertionError("Minecraft main class/arguments were not delegated by bootstrap: " + Arrays.toString(embedded));
+            }
+            assertRendererRejected( nativeDir, "mobileglues", false, true);
+            assertRendererRejected(nativeDir, "zink", true, true);
+            System.out.println("AXIS child-JVM launch argument and native renderer selection tests passed");
         } finally {
             bridge.delete();
+            renderer.delete();
             nativeDir.delete();
+            status.delete();
             root.delete();
+        }
+    }
+
+    private static boolean contains(String[] values, String expected) {
+        for (String value : values) if (expected.equals(value)) return true;
+        return false;
+    }
+
+    private static void assertRendererRejected(File nativeDir, String renderer,
+            boolean gles3, boolean gles2) throws Exception {
+        try {
+            AxisJvmHost.resolveRenderer(renderer, nativeDir, gles3, gles2);
+            throw new AssertionError("Unsupported renderer selection was accepted: " + renderer);
+        } catch (IllegalArgumentException | IllegalStateException expected) {
+            // Expected: unavailable renderer or unsupported device API.
         }
     }
 

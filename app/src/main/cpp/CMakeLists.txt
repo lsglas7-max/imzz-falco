@@ -291,7 +291,7 @@ set_target_properties(OpenAL PROPERTIES
         SOVERSION ""
         LIBRARY_OUTPUT_DIRECTORY "${AXIS_ANDROID_LIBRARY_OUTPUT_DIRECTORY}")
 set_target_properties(GL PROPERTIES
-        OUTPUT_NAME GL
+        OUTPUT_NAME ng_gl4es
         SUFFIX ".so"
         VERSION ""
         SOVERSION ""

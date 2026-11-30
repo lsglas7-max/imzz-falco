@@ -137,6 +137,7 @@ std::vector<std::string> buildEnvironment(const std::string& home, const std::st
     const std::string overridden[] = {"JAVA_HOME=", "HOME=", "TMPDIR=", "LD_LIBRARY_PATH=", "PATH=",
         "AXIS_INPUT_SOCKET=", "AXIS_NATIVE_LIBRARY=", "AXIS_RENDERER_BACKEND=", "AXIS_RENDERER_LIBRARY=",
         "MG_DIR_PATH=", "MG_COUNT_LAUNCH=", "POJAVEXEC_EGL=", "POJAV_RENDERER=",
+        "AMETHYST_RENDERER=", "SDL_OPENGL_LIBRARY=", "SDL_EGL_LIBRARY=",
         "LIBGL_EGL=", "LIBGL_ES=", "LIBGL_GLES="};
     for (char** item = environ; item != nullptr && *item != nullptr; ++item) {
         const std::string entry(*item);
@@ -169,19 +170,19 @@ std::vector<std::string> buildEnvironment(const std::string& home, const std::st
                 putEnvironment(&result, "MG_DIR_PATH", configDir);
                 putEnvironment(&result, "MG_COUNT_LAUNCH", "1");
                 putEnvironment(&result, "POJAVEXEC_EGL", "libmobileglues.so");
-                putEnvironment(&result, "POJAV_RENDERER", "opengles3_mobileglues");
-                putEnvironment(&result, "LIBGL_EGL", "libmobileglues.so");
+                putEnvironment(&result, "AMETHYST_RENDERER", "opengles_mobileglues");
+                putEnvironment(&result, "SDL_OPENGL_LIBRARY", "libmobileglues.so");
+                putEnvironment(&result, "SDL_EGL_LIBRARY", library);
                 putEnvironment(&result, "LIBGL_ES", "3");
-                putEnvironment(&result, "LIBGL_GLES", library);
             }
         }
     } else if (renderer == "gl4es" && !nativePath.empty()) {
-        const std::string library = nativePath + "/libGL.so";
+        const std::string library = nativePath + "/libng_gl4es.so";
         if (access(library.c_str(), R_OK) == 0) {
             putEnvironment(&result, "AXIS_RENDERER_BACKEND", "gl4es");
             putEnvironment(&result, "AXIS_RENDERER_LIBRARY", library);
-            putEnvironment(&result, "POJAVEXEC_EGL", "libGL.so");
-            putEnvironment(&result, "LIBGL_EGL", "libGL.so");
+            putEnvironment(&result, "AMETHYST_RENDERER", "opengles2");
+            putEnvironment(&result, "SDL_OPENGL_LIBRARY", "libng_gl4es.so");
             putEnvironment(&result, "LIBGL_ES", "2");
         }
     }

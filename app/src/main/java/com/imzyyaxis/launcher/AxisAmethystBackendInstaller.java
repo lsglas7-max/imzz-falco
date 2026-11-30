@@ -19,6 +19,10 @@ final class AxisAmethystBackendInstaller {
     private static final String[] REQUIRED_NATIVE = {
             "libpojavexec.so", "libandroidnsbypass.so", "libbytehook.so", "libexithook.so"
     };
+    private static final String[] REQUIRED_GAME_NATIVE = {
+            "libaxisengine.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so",
+            "libc++_shared.so", "liblwjgl.so", "liblwjgl_opengl.so", "libopenal.so"
+    };
 
     private AxisAmethystBackendInstaller() { }
 
@@ -29,7 +33,7 @@ final class AxisAmethystBackendInstaller {
         JSONObject manifest = readManifest(context);
         if (!"AXIS_AMETHYST_ANDROID_BACKEND_V1".equals(manifest.optString("format", ""))
                 || !manifest.optString("upstream", "").equals("AngelAuraMC/Amethyst-Android")
-                || !manifest.optString("upstreamCommit", "").startsWith("9423d60")
+                || !manifest.optString("upstreamCommit", "").equals("7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc")
                 || !"arm64-v8a".equals(manifest.optString("abi", ""))
                 || !lwjglVersion.equals(manifest.optString("lwjglVersion", ""))) {
             throw new SecurityException("Manifest backend Android Amethyst tidak cocok dengan pin AXIS.");
@@ -86,6 +90,60 @@ final class AxisAmethystBackendInstaller {
             if (!library.isFile() || library.length() < 4096L || !isArm64ElfSharedObject(library)) {
                 throw new IllegalStateException("Native Amethyst bridge belum terpaket atau bukan ARM64 ELF: " + name);
             }
+        }
+    }
+
+    static void verifyGameRuntimeLibraries(File directory, String renderer) throws Exception {
+        verifyNativeLibraries(directory);
+        if (!"mobileglues".equals(renderer) && !"gl4es".equals(renderer)) {
+            throw new IllegalArgumentException("Renderer game AXIS tidak dikenal: " + renderer);
+        }
+        for (String name : REQUIRED_GAME_NATIVE) verifyRequiredGameLibrary(directory, name);
+        verifyRequiredGameLibrary(directory, "mobileglues".equals(renderer)
+                ? "libmobileglues.so" : "libng_gl4es.so");
+    }
+
+    static boolean isGameBridgePackaged(Context context) {
+        if (context == null) return false;
+        try {
+            JSONObject manifest = readManifest(context);
+            if (!"AXIS_AMETHYST_ANDROID_BACKEND_V1".equals(manifest.optString("format", ""))
+                    || !"AngelAuraMC/Amethyst-Android".equals(manifest.optString("upstream", ""))
+                    || !"7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc".equals(manifest.optString("upstreamCommit", ""))
+                    || !"arm64-v8a".equals(manifest.optString("abi", ""))
+                    || !"3.3.3".equals(manifest.optString("lwjglVersion", ""))) return false;
+            JSONObject jarInfo = manifest.optJSONObject("glfwStubJar");
+            if (jarInfo == null || !JAR_ASSET.equals(jarInfo.optString("path", ""))
+                    || !jarInfo.optString("sha256", "").matches("[0-9a-fA-F]{64}")
+                    || jarInfo.optLong("size", -1L) < 1L) return false;
+            boolean glfwClass = false;
+            boolean callbackClass = false;
+            try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(
+                    context.getAssets().open(JAR_ASSET))) {
+                java.util.zip.ZipEntry entry;
+                while ((entry = zip.getNextEntry()) != null) {
+                    if ("org/lwjgl/glfw/GLFW.class".equals(entry.getName())) glfwClass = true;
+                    if ("org/lwjgl/glfw/CallbackBridge.class".equals(entry.getName())) callbackClass = true;
+                    if (glfwClass && callbackClass) break;
+                }
+            }
+            if (!glfwClass || !callbackClass) return false;
+            verifyNativeLibraries(new File(context.getApplicationInfo().nativeLibraryDir));
+            return true;
+        } catch (Exception unavailable) {
+            return false;
+        }
+    }
+
+    private static void verifyRequiredGameLibrary(File directory, String name) throws Exception {
+        if (directory == null || !directory.isDirectory() || !name.matches("lib[A-Za-z0-9_.-]+\\.so")) {
+            throw new IllegalArgumentException("Direktori atau nama library game tidak valid.");
+        }
+        File root = directory.getCanonicalFile();
+        File library = new File(root, name).getCanonicalFile();
+        if (!library.getParentFile().equals(root) || !library.isFile() || library.length() < 4096L
+                || !isArm64ElfSharedObject(library)) {
+            throw new IllegalStateException("Library runtime Minecraft tidak tersedia/valid untuk ARM64: " + name);
         }
     }
 

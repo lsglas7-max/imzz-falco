@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "projectVersion": "1.38.0-native-bundle-fix",
+  "projectVersion": "1.39.0-game-native-integration",
   "targetAbi": [
     "arm64-v8a"
   ],
@@ -169,10 +169,10 @@
       "buildDefinition": "app/src/main/cpp/CMakeLists.txt",
       "buildFromSource": true,
       "status": "terimplementasi-build-definition",
-      "evidence": "FetchContent checks out upstream tag v1.1.6 and builds GL as an Android/GLES2 shared library. CMake writes the exact resolved Git commit to axis-gl4es-source-revision.txt; GitHub Actions verifies and publishes that revision plus generated libGL.so SHA-256. NDK build and Minecraft game consumption are not yet verified.",
+      "evidence": "FetchContent checks out upstream tag v1.1.6 and builds GL as an Android/GLES2 shared library. CMake writes the exact resolved Git commit to axis-gl4es-source-revision.txt; GitHub Actions verifies and publishes that revision plus generated libng_gl4es.so SHA-256. NDK build and Minecraft game consumption are not yet verified.",
       "version": "1.1.6",
       "sourceChecksum": "resolved-git-commit-recorded-by-ci",
-      "artifactChecksum": "sha256-generated-by-android-ci-for-libGL.so"
+      "artifactChecksum": "sha256-generated-by-android-ci-for-libng_gl4es.so"
     },
     {
       "id": "lwjgl-openal-android-jni-binding",
@@ -224,17 +224,17 @@
     {
       "id": "amethyst-android-glfw-jni-bridge",
       "source": "https://github.com/AngelAuraMC/Amethyst-Android",
-      "pinType": "git-commit-prefix",
-      "pin": "9423d60",
+      "pinType": "git-commit",
+      "pin": "7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc",
       "license": "LGPL-3.0-or-later; upstream dependency licenses retained in packaged notices",
       "buildDefinition": "scripts/package_amethyst_android_backend.py;.github/workflows/android.yml",
       "buildFromSource": true,
       "status": "GLFW-3.3.3-stub-JAR-and-PojavExec-ARM64-native-bridge-built-in-CI; device-render-test-pending",
-      "evidence": "CI checks out pinned Amethyst Android source, builds :jre_lwjgl3glfw:build and app_pojavlauncher ARM64 native bridge outputs, then copies only GLFW stub JAR plus required native bridge libraries into AXIS APK inputs. No Amethyst launcher UI/account/instance manager is included. Physical-device Minecraft world rendering and audio/input remain required. The checkout pin is verified by the seven-character commit prefix before packaging.",
+      "evidence": "CI checks out the exact full Amethyst Android commit SHA, initializes its submodules in a separate retryable step, builds :jre_lwjgl3glfw:build and app_pojavlauncher ARM64 native bridge outputs, then copies only the GLFW stub JAR plus required native bridge libraries into AXIS APK inputs. No Amethyst launcher UI/account/instance manager is included. Physical-device Minecraft world rendering and audio/input remain required.",
       "version": "LWJGL 3.3.3 Android GLFW stub + PojavExec bridge"
     }
   ],
-  "versionCode": 41,
+  "versionCode": 42,
   "runtimeDistributions": [
     {
       "id": "android-openjdk-21-arm64",
@@ -251,10 +251,10 @@
     }
   ],
   "build": {
-    "launcher": "1.38.0-native-bundle-fix",
-    "versionCode": 41
+    "launcher": "1.39.0-game-native-integration",
+    "versionCode": 42
   },
   "release": {
-    "launcher": "1.38.0-native-bundle-fix"
+    "launcher": "1.39.0-game-native-integration"
   }
 }

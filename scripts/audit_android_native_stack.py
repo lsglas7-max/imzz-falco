@@ -21,7 +21,7 @@ SYSTEM_LIBRARIES = {
     "libbinder_ndk.so", "libc++_shared.so",
 }
 REQUIRED_LIBRARIES = {
-    "libaxisengine.so", "libopenal.so", "libGL.so", "libmobileglues.so", "libglfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so", "libc++_shared.so"
+    "libaxisengine.so", "libopenal.so", "libng_gl4es.so", "libmobileglues.so", "libglfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so", "libc++_shared.so"
 }
 
 def fail(message: str) -> None:

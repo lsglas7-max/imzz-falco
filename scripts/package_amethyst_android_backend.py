@@ -17,7 +17,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-PIN_PREFIX = "9423d60"
+PINNED_REVISION = "7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc"
 LWJGL_VERSION = "3.3.3"
 JAR_NAME = "lwjgl-3.3.3-merged-modules.jar"
 REQUIRED_NATIVE = (
@@ -82,8 +82,8 @@ def package(upstream: Path, project: Path) -> dict:
         ["git", "-C", str(upstream), "rev-parse", "HEAD"],
         check=True, text=True, capture_output=True,
     ).stdout.strip()
-    if not revision.startswith(PIN_PREFIX):
-        raise RuntimeError(f"Unexpected Amethyst revision {revision}; expected {PIN_PREFIX}…")
+    if revision != PINNED_REVISION:
+        raise RuntimeError(f"Unexpected Amethyst revision {revision}; expected exactly {PINNED_REVISION}")
 
     jar_source = upstream / "app_pojavlauncher/src/main/assets/components/lwjgl3/3.3.3" / JAR_NAME
     if not jar_source.is_file():

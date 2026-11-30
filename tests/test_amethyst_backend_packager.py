@@ -45,7 +45,7 @@ class AmethystBackendPackagerTest(unittest.TestCase):
         self.temp.cleanup()
 
     def _run_package(self):
-        fake_run = SimpleNamespace(stdout=PACKAGER.PIN_PREFIX + "0" * 33 + "\n")
+        fake_run = SimpleNamespace(stdout=PACKAGER.PINNED_REVISION + "\n")
         with patch.object(PACKAGER.subprocess, "run", return_value=fake_run):
             return PACKAGER.package(self.upstream, self.project)
 
@@ -61,6 +61,14 @@ class AmethystBackendPackagerTest(unittest.TestCase):
             self.assertTrue(target.is_file())
             self.assertEqual(PACKAGER.sha256(target), next(row["sha256"] for row in manifest["nativeLibraries"] if row["file"] == name))
         self.assertTrue((self.project / "app/src/main/assets/third_party_licenses/AMETHYST-LGPL-3.0.txt").is_file())
+
+    def test_pin_is_a_full_immutable_commit_sha(self):
+        self.assertRegex(PACKAGER.PINNED_REVISION, r"^[0-9a-f]{40}$")
+        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        self.assertIn(f"ref: {PACKAGER.PINNED_REVISION}", workflow)
+        self.assertIn("submodules: false", workflow)
+        self.assertIn("git submodule update --init --recursive --jobs 4", workflow)
+        self.assertNotIn("ref: 9423d60", workflow)
 
     def test_rejects_unpinned_upstream_revision(self):
         fake_run = SimpleNamespace(stdout="deadbeef" + "0" * 32)

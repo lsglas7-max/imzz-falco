@@ -1,4 +1,17 @@
-# Feature matrix — v1.38.0
+# Feature matrix — v1.39.0
+
+## Android Minecraft native launch path
+
+| Subsystem | Source integration | Runtime proof required |
+|---|---|---|
+| Surface / ANativeWindow | Surface-owning `:axis_game` Activity, Amethyst bridge JNI | Device EGL surface creation |
+| Bionic linker | `JREUtils.setLdLibraryPath` with app + JRE directories | Native dependency resolution on device |
+| ART ↔ embedded OpenJDK | `DALVIK_APPLICATION` global Application ref + `DALVIK_JAVAVM` pointer | Device native callback interoperability |
+| GLFW / input | Amethyst `CallbackBridge` connected to Activity input events | In-world keyboard/touch/mouse test |
+| MobileGlues | GLES3 renderer and EGL provider selected before JLI | Minecraft world frames on device |
+| GL4ES | `libng_gl4es.so` GLES2 renderer; Android retains EGL | Minecraft world frames on device |
+| OpenAL Soft | `libopenal.so` loaded in the embedded JLI runtime | In-game audio playback |
+| Bootstrap / status | JLI wrapper verifies native files, classes and Minecraft main entry | Full launch/stop/relaunch test on device |
 
 | Area | Status | Evidence and boundary |
 |---|---|---|

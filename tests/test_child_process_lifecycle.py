@@ -84,6 +84,28 @@ class ChildProcessLifecycleTests(unittest.TestCase):
         # backend instead of treating the older AXIS diagnostic GLFW surface
         # adapter as Minecraft's org.lwjgl.glfw implementation.
         self.assertIn('CallbackBridge.ensureLoaded()', game_surface)
+        linker_setup = 'JREUtils.setLdLibraryPath(buildNativeLinkerSearchPath(nativeDir, runtimeRoot))'
+        self.assertIn(linker_setup, game_surface)
+
+        # Check launch ordering only inside startGameHost(). The same Surface
+        # setup call also appears earlier in rebindGameSurface(), which runs
+        # only after the Amethyst bridge has already been initialized. A
+        # whole-file index comparison confuses source order with runtime order.
+        start_start = game_surface.index('private void startGameHost(SurfaceHolder holder)')
+        start_end = game_surface.index('@Override public void onNewIntent', start_start)
+        start_game_host = game_surface[start_start:start_end]
+        self.assertLess(start_game_host.index(linker_setup), start_game_host.index("CallbackBridge.bindActivity(this)"))
+        self.assertLess(start_game_host.index("CallbackBridge.bindActivity(this)"), start_game_host.index("JREUtils.setupBridgeWindow(surface)"))
+
+        rebind_start = game_surface.index('private void rebindGameSurface(SurfaceHolder holder)')
+        rebind_end = game_surface.index('private static String buildNativeLinkerSearchPath', rebind_start)
+        rebind_surface = game_surface[rebind_start:rebind_end]
+        rebind_guard = 'if (!pojavBridgeInitialized) throw new IllegalStateException('
+        self.assertIn(rebind_guard, rebind_surface)
+        self.assertLess(rebind_surface.index(rebind_guard), rebind_surface.index('JREUtils.setupBridgeWindow(surface)'))
+        jre_utils = (ROOT / "app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java").read_text(encoding="utf-8")
+        self.assertIn('public static native void setLdLibraryPath(String ldLibraryPath)', jre_utils)
+        self.assertLess(jre_utils.index('System.loadLibrary("exithook")'), jre_utils.index('CallbackBridge.ensureLoaded()'))
         self.assertIn('JREUtils.setupBridgeWindow(surface)', game_surface)
         self.assertIn('JREUtils.releaseBridgeWindow()', game_surface)
         self.assertIn('AxisNativeEngine.launchEmbeddedJvm(', game_surface)
@@ -91,6 +113,11 @@ class ChildProcessLifecycleTests(unittest.TestCase):
         self.assertIn('CallbackBridge.sendMouseButton(', game_surface)
         self.assertIn('CallbackBridge.sendScroll(', game_surface)
         self.assertIn('dlsym(gJliHandle, "JLI_Launch")', native_jli)
+        self.assertIn('NewGlobalRef(application)', native_jli)
+        self.assertIn('setEnv("DALVIK_APPLICATION", applicationHandle)', native_jli)
+        self.assertIn('setEnv("DALVIK_JAVAVM", vmHandle)', native_jli)
+        self.assertIn('GetJavaVM(&artVm)', native_jli)
+        self.assertIn('getApplication(), AxisEmbeddedGameHost.readArguments(launchRequest)', game_surface)
         self.assertIn('ANativeWindow_fromSurface(env, surface)', surface_bridge)
         callback_bridge = (ROOT / "app/src/main/java/org/lwjgl/glfw/CallbackBridge.java").read_text(encoding="utf-8")
         self.assertIn('System.loadLibrary("pojavexec")', callback_bridge)

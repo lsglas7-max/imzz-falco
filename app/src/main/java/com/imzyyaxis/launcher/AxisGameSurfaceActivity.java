@@ -30,6 +30,7 @@ import net.kdt.pojavlaunch.utils.JREUtils;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.util.LinkedHashSet;
 import java.util.concurrent.locks.LockSupport;
 
 /** Android EGL diagnostic surface with AXIS multi-touch controls routed into the game-input IPC queue. */
@@ -396,6 +397,19 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
         }
     }
 
+    private static String buildNativeLinkerSearchPath(File nativeDirectory, File runtimeRoot) {
+        LinkedHashSet<String> paths = new LinkedHashSet<>();
+        paths.add(nativeDirectory.getAbsolutePath());
+        String[] runtimeDirectories = {
+                "lib/server", "lib/jli", "lib", "lib/aarch64/server", "lib/aarch64"
+        };
+        for (String relative : runtimeDirectories) {
+            File candidate = new File(runtimeRoot, relative);
+            if (candidate.isDirectory()) paths.add(candidate.getAbsolutePath());
+        }
+        return String.join(File.pathSeparator, paths);
+    }
+
     private void startGameHost(SurfaceHolder holder) {
         if (gameHostStarted || !gameMode) return;
         gameHostStarted = true;
@@ -415,11 +429,16 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
                         || !nativeDir.isDirectory() || !new File(nativeDir, "libaxisengine.so").isFile()) {
                     throw new IllegalStateException("Root JRE, libjli, folder game atau native engine tidak lengkap.");
                 }
-                AxisAmethystBackendInstaller.verifyNativeLibraries(nativeDir);
+                String renderer = launchRequest.optString("renderer", "");
+                AxisAmethystBackendInstaller.verifyGameRuntimeLibraries(nativeDir, renderer);
                 Surface surface = holder.getSurface();
                 if (surface == null || !surface.isValid() || !AxisNativeEngine.setGameSurface(surface)) {
                     throw new IllegalStateException("Android Surface / ANativeWindow gagal diinisialisasi.");
                 }
+                // JREUtils initializes Amethyst's exithook before its CallbackBridge
+                // class loads PojavExec. It then updates Bionic's linker namespace so
+                // OpenJDK/JLI and transitive native dependencies resolve from AXIS.
+                JREUtils.setLdLibraryPath(buildNativeLinkerSearchPath(nativeDir, runtimeRoot));
                 CallbackBridge.bindActivity(this);
                 CallbackBridge.ensureLoaded();
                 pojavBridgeInitialized = true;
@@ -434,13 +453,14 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
                 String surfaceStatus = AxisNativeEngine.getGameSurfaceStatus().optString("surfaceReady", "false");
                 if (!"true".equals(surfaceStatus)) throw new IllegalStateException("ANativeWindow tidak terikat ke SurfaceView.");
                 AxisEmbeddedGameHost.writeStatus(statusFile, new JSONObject()
-                        .put("ok", true).put("stage", "running").put("pid", Process.myPid())
-                        .put("sessionId", sessionId).put("message", "JLI host + Amethyst GLFW/JNI + ANativeWindow/EGL bridge loaded; menunggu Minecraft membuat konteks grafis."));
+                        .put("ok", true).put("stage", "jvm-starting").put("pid", Process.myPid())
+                        .put("sessionId", sessionId).put("renderer", renderer)
+                        .put("message", "Surface/EGL, Amethyst GLFW/JNI, ARM64 LWJGL/OpenAL dan renderer lolos pemeriksaan; menjalankan bootstrap JVM."));
                 showStatus("AXIS Game Engine aktif · memulai Minecraft " + launchRequest.optString("version", ""));
                 jliRunning = true;
                 int exitCode = AxisNativeEngine.launchEmbeddedJvm(jli.getAbsolutePath(), runtimeRoot.getAbsolutePath(),
                         workDir.getAbsolutePath(), nativeDir.getAbsolutePath(), logFile.getAbsolutePath(),
-                        inputSocket, renderer, AxisEmbeddedGameHost.readArguments(launchRequest));
+                        inputSocket, renderer, getApplication(), AxisEmbeddedGameHost.readArguments(launchRequest));
                 jliRunning = false;
                 AxisNativeEngine.stopGameInputIpc();
                 AxisNativeEngine.detachGameHost();
@@ -451,9 +471,13 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
                     pojavBridgeInitialized = false;
                 }
                 AxisNativeEngine.clearGameSurface();
-                AxisEmbeddedGameHost.writeStatus(statusFile, new JSONObject().put("ok", exitCode == 0)
-                        .put("stage", "finished").put("pid", Process.myPid()).put("exitCode", exitCode)
-                        .put("message", exitCode == 0 ? "Minecraft JVM selesai." : "JLI Minecraft berhenti dengan kode " + exitCode));
+                JSONObject bootstrapStatus = AxisEmbeddedGameHost.readStatus(statusFile);
+                if (!"failed".equals(bootstrapStatus.optString("stage", ""))) {
+                    AxisEmbeddedGameHost.writeStatus(statusFile, new JSONObject().put("ok", exitCode == 0)
+                            .put("stage", "finished").put("pid", Process.myPid()).put("exitCode", exitCode)
+                            .put("renderer", renderer)
+                            .put("message", exitCode == 0 ? "Minecraft JVM selesai." : "JLI Minecraft berhenti dengan kode " + exitCode));
+                }
                 runOnUiThread(() -> {
                     showStatus("Minecraft selesai (exit " + exitCode + ").");
                     finish();

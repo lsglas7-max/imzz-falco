@@ -10,7 +10,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-PIN_PREFIX = "9423d60"
+PINNED_REVISION = "7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc"
 EXPECTED_JAR = "runtime/axis-amethyst/lwjgl/3.3.3/lwjgl-3.3.3-merged-modules.jar"
 REQUIRED_NATIVE = {
     "libpojavexec.so",
@@ -67,8 +67,8 @@ def verify(root: Path, require_built_artifacts: bool = True) -> list[str]:
         for key, expected in checks.items():
             if manifest.get(key) != expected:
                 errors.append(f"Manifest {key} must be {expected!r}")
-        if not str(manifest.get("upstreamCommit", "")).startswith(PIN_PREFIX):
-            errors.append(f"Amethyst source commit must start with {PIN_PREFIX}")
+        if manifest.get("upstreamCommit") != PINNED_REVISION:
+            errors.append(f"Amethyst source commit must equal the pinned revision {PINNED_REVISION}")
 
         jar_info = manifest.get("glfwStubJar")
         if not isinstance(jar_info, dict) or jar_info.get("path") != EXPECTED_JAR:
@@ -135,15 +135,34 @@ def verify(root: Path, require_built_artifacts: bool = True) -> list[str]:
     axis_backend = (root / "app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java").read_text(encoding="utf-8")
     launch_builder = (root / "app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java").read_text(encoding="utf-8")
     game_activity = (root / "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java").read_text(encoding="utf-8")
-    for marker in ("AxisAmethystBackendInstaller.installGlfwStub", "AxisAmethystBackendInstaller.verifyNativeLibraries", "amethystGlfwStubJar"):
+    jvm_host = (root / "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java").read_text(encoding="utf-8")
+    session_host = (root / "app/src/main/java/com/imzyyaxis/launcher/AxisEmbeddedGameHost.java").read_text(encoding="utf-8")
+    game_bootstrap = (root / "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGameBootstrap.java").read_text(encoding="utf-8")
+    native_host = (root / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text(encoding="utf-8")
+    for marker in ("AxisAmethystBackendInstaller.installGlfwStub", "AxisAmethystBackendInstaller.verifyNativeLibraries", "amethystGlfwStubJar", "AxisJvmHost.resolveRenderer", "AxisJvmHost.buildEmbeddedGameArguments"):
         if marker not in axis_backend:
             errors.append(f"AXIS launch preflight is not connected to the Amethyst bridge: {marker}")
     for marker in ("androidGlfwStubJar", "org/lwjgl/glfw/GLFW.class", "classpathEntries.add(androidGlfwStubJar.getCanonicalPath())"):
         if marker not in launch_builder:
             errors.append(f"Minecraft JLI classpath does not include the Android GLFW stub: {marker}")
-    for marker in ("CallbackBridge.ensureLoaded()", "JREUtils.setupBridgeWindow(surface)", "AxisNativeEngine.launchEmbeddedJvm"):
+    jre_utils = (root / "app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java").read_text(encoding="utf-8")
+    if 'System.loadLibrary("exithook")' not in jre_utils or jre_utils.index('System.loadLibrary("exithook")') > jre_utils.index("CallbackBridge.ensureLoaded()"):
+        raise RuntimeError("Amethyst exit hook must load before the PojavExec GLFW bridge")
+    for marker in ("CallbackBridge.ensureLoaded()", "JREUtils.setLdLibraryPath(buildNativeLinkerSearchPath(nativeDir, runtimeRoot))", "JREUtils.setupBridgeWindow(surface)", "AxisNativeEngine.launchEmbeddedJvm", "AxisAmethystBackendInstaller.verifyGameRuntimeLibraries(nativeDir, renderer)", '.put("stage", "jvm-starting")'):
         if marker not in game_activity:
             errors.append(f"Android Surface/JNI/JLI lifecycle is not connected: {marker}")
+    for marker in ("createSession(Context context)", "writeRequest(SessionFiles files", "files.status.getAbsolutePath()"):
+        if marker not in session_host:
+            errors.append(f"Game launch status cannot be passed into the child-JVM bootstrap: {marker}")
+    for marker in ("static String resolveRenderer(", "static String[] buildEmbeddedGameArguments(", '"com.imzyyaxis.runtime.AxisGameBootstrap"', "axis.game.statusFile="):
+        if marker not in jvm_host:
+            errors.append(f"Minecraft JLI argument construction is missing the integrated bootstrap: {marker}")
+    for marker in ('System.load(requireNative(nativeDirectory, "liblwjgl.so")', 'System.load(requireNative(nativeDirectory, "liblwjgl_opengl.so")', 'System.load(requireNative(nativeDirectory, "libopenal.so")', 'Class.forName("org.lwjgl.glfw.CallbackBridge", true, loader)', 'Class.forName(args[0], true, loader)'):
+        if marker not in game_bootstrap:
+            errors.append(f"Minecraft bootstrap does not initialize the native runtime and GLFW bridge: {marker}")
+    for marker in ('"AMETHYST_RENDERER", "opengles_mobileglues"', '"AMETHYST_RENDERER", "opengles2"', 'dlopen(rendererPath.c_str(), RTLD_NOW | RTLD_GLOBAL)'):
+        if marker not in native_host:
+            errors.append(f"JLI native renderer environment/loader is missing: {marker}")
 
     # Branding/UI must remain AXIS-owned; no upstream launcher Activity is merged.
     html = (root / "app/src/main/assets/index.html").read_text(encoding="utf-8")

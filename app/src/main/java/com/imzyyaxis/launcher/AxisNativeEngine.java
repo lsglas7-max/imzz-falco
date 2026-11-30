@@ -1,5 +1,6 @@
 package com.imzyyaxis.launcher;
 
+import android.app.Application;
 import android.view.Surface;
 
 import org.json.JSONArray;
@@ -114,12 +115,13 @@ final class AxisNativeEngine {
     }
 
     static int launchEmbeddedJvm(String jliPath, String runtimeRoot, String workDir,
-            String nativePath, String logPath, String inputSocket, String renderer, String[] arguments) {
+            String nativePath, String logPath, String inputSocket, String renderer, Application application, String[] arguments) {
         if (!LOADED || jliPath == null || runtimeRoot == null || workDir == null
-                || nativePath == null || logPath == null || inputSocket == null || arguments == null) return -1000;
+                || nativePath == null || logPath == null || inputSocket == null || application == null
+                || arguments == null) return -1000;
         try {
             return nativeLaunchEmbeddedJvm(jliPath, runtimeRoot, workDir, nativePath,
-                    logPath, inputSocket, renderer == null ? "auto" : renderer, arguments);
+                    logPath, inputSocket, renderer == null ? "auto" : renderer, application, arguments);
         } catch (RuntimeException exception) {
             return -5;
         }
@@ -206,7 +208,7 @@ final class AxisNativeEngine {
     private static native boolean nativeDispatchGameInput(String type, String code, int x, int y, float value, int pointerId);
     private static native int nativeLaunchEmbeddedJvm(String jliPath, String runtimeRoot,
             String workDir, String nativePath, String logPath, String inputSocket,
-            String renderer, String[] arguments);
+            String renderer, Application application, String[] arguments);
     private static native boolean nativeSetGameSurface(Surface surface);
     private static native void nativeClearGameSurface();
     private static native String nativeGetGameSurfaceStatus();

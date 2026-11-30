@@ -1,4 +1,4 @@
-IMZYY AXIS LAUNCHER LITE v1.38.0 SOURCE CHECKSUMS
+IMZYY AXIS LAUNCHER LITE v1.39.0 GAME-NATIVE INTEGRATION SOURCE CHECKSUMS
 
 SOURCE-FILES.sha256 contains SHA-256 hashes for every packaged source/documentation file
 except SOURCE-FILES.sha256 itself. Verify after extraction with:

@@ -1,4 +1,4 @@
-# Architecture — v1.38.0
+# Architecture — v1.39.0
 
 AXIS remains the launcher application and user interface. It selectively adopts two low-level native components from MojoLauncher rather than importing a second launcher application: MojoExec for Android driver/namespace loading, and a GLFW Android platform fork for native window/input/surface handling. The UI, app identity, instance model, metadata/bootstrap, launcher services and process orchestration remain AXIS-owned.
 
@@ -41,3 +41,13 @@ The Android application starts `AxisGameRuntimeService` before the embedded JLI 
 For LWJGL 3.3.3 Android/Bionic, Mojang metadata may still declare the logical `jemalloc` Java artifact. The pinned Android native fork does not emit `liblwjgl_jemalloc.so`; launch args therefore set `-Dorg.lwjgl.system.allocator=system`, and `nativeBundleRequiredModules` excludes only the `jemalloc`, `glfw` and `openal` native roles. `core`, `opengl` and every other metadata-declared JNI module remain exact-version required. The Java Core badge and launch preflight share this same filter, and the APK CI gate reopens the finished APK to validate the embedded bundle.
 
 AXIS retains its existing UI and launcher services. The build selectively uses the upstream Amethyst `jre_lwjgl3glfw` stub and PojavExec ARM64 native bridge through a pinned CI build. The GLFW stub JAR is inserted into the Minecraft JLI classpath for LWJGL 3.3.3, while the game Activity attaches its `Surface` to the Android-side native bridge. This integration is source-wired and checksum-verified; physical device gameplay remains the final validation gate.
+
+## v1.39.0 ART/JLI bridge and Bionic linker namespace
+
+Before starting the embedded JLI VM, `AxisGameSurfaceActivity` calls the pinned Amethyst `JREUtils.setLdLibraryPath` JNI method with the canonical app-native directory and existing JRE library directories (`lib/server`, `lib/jli`, `lib`, and ARM64 variants). This invokes Amethyst's Android linker helper rather than relying only on a late `setenv("LD_LIBRARY_PATH", ...)`.
+
+The JNI launch boundary passes `getApplication()` to native code. The native host creates one process-lifetime ART global reference and obtains the ART `JavaVM*` from the current `JNIEnv`; the resulting handles are exported as `DALVIK_APPLICATION` and `DALVIK_JAVAVM` before `JLI_Launch`. This follows the upstream Amethyst `Tools.jObjectToString` and `Tools.getJavaVMPointer` contract used by PojavExec native callbacks.
+
+The selected renderer is loaded before JLI with `RTLD_GLOBAL`. MobileGlues is exposed as the EGL/GLES3 provider. GL4ES is exposed as `libng_gl4es.so` for GLES2 while Android/Amethyst retains EGL window ownership. The embedded bootstrap then loads LWJGL core/OpenGL, OpenAL Soft and the renderer, validates the GLFW compatibility classes and Minecraft main entry point, and writes a running status only after those checks.
+
+`AxisGameSurfaceActivity` continues to own the Surface for the entire game session and dispatches key, touch, pointer, scroll and character input to `CallbackBridge`. The process lifetime keeps the ART application global reference and embedded OpenJDK VM alive together.

@@ -41,6 +41,7 @@ def main() -> int:
         "app/src/main/cpp/axis_openal_host.cpp",
         "app/src/main/java/com/imzyyaxis/launcher/AxisEglContextHost.java",
         "app/src/main/java/com/imzyyaxis/launcher/AxisNativeRendererEngine.java",
+        "app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java",
         "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java",
         "app/src/main/java/com/imzyyaxis/launcher/AxisMicrosoftAuthManager.java",
         "app/src/main/java/com/imzyyaxis/launcher/AxisSecureTokenStore.java",
@@ -48,6 +49,7 @@ def main() -> int:
         "app/src/main/cpp/axis_process_host.cpp",
         "app/src/main/cpp/axis_input_ipc.cpp",
         "app/src/main/java/com/imzyyaxis/launcher/AxisNativeEngine.java",
+        "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGameBootstrap.java",
         "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java",
         "app/src/main/java/com/imzyyaxis/launcher/RuntimeArchiveManager.java",
         "app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java",
@@ -127,6 +129,7 @@ def main() -> int:
         "tests/test_audit_android_native_stack.py",
         "docs/ENGINE_IMPLEMENTATION_STATUS.md",
         "docs/LOCAL_VALIDATION_V1_38.0.md",
+        "docs/LOCAL_VALIDATION_V1_39.0.md",
         "docs/RUNTIME_PROCESS_LIFECYCLE_V1_30.0.md",
         "docs/LOCAL_VALIDATION_V1_30.0.md",
         "docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md",
@@ -137,6 +140,8 @@ def main() -> int:
         "app/src/main/cpp/mojoexec-compat/paths.h",
         "app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFWCursor.java",
         "tests/jni-stubs/android/view/Surface.java",
+        "tests/jni-stubs/android/app/Application.java",
+        "tests/jni-stubs/org/lwjgl/glfw/CallbackBridge.java",
         "app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFW.java",
         "app/src/main/java/git/artdeell/mojoexec/MojoExec.java",
         "app/src/main/assets/third_party_licenses/GLFW-ZLIB.txt",
@@ -258,18 +263,21 @@ def main() -> int:
     if ('assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip' not in native_workflow
             or 'Final APK embedded Android/Bionic ARM64 LWJGL bundle: PASS' not in native_workflow):
         fail("GitHub Actions must verify the native LWJGL bundle inside the final APK")
-    # Keep capability claims fail-closed until a real Minecraft GLFW/LWJGL window exists.
+    # The Amethyst GLFW/JNI bridge now sits on the real game Surface/JLI launch path.
+    # Device EGL/context/frame/audio success remains a separate runtime verification gate.
     capability_backend = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java").read_text(encoding="utf-8")
-    if capability_backend.count('c.put("minecraftGameLifecycleIntegrated", false)') != 2:
-        fail("Minecraft game lifecycle must remain unavailable until the real game window is integrated")
-    for renderer in ("mobileglues", "gl4es", "angle"):
+    if 'c.put("minecraftGameLifecycleIntegrated", amethystBridge)' not in capability_backend:
+        fail("Minecraft lifecycle is not connected to the Amethyst game Surface/JLI path")
+    for renderer in ("mobileglues", "gl4es"):
         start = capability_backend.find('.put("id", "' + renderer + '")')
         end = capability_backend.find('));', start)
         if start < 0 or end < 0:
             fail("Renderer capability record is missing: " + renderer)
         record = capability_backend[start:end]
-        if '.put("available", false)' not in record or '.put("minecraftGameBridgeReady", false)' not in record:
-            fail("Renderer must not be reported gameplay-ready before Minecraft GLFW integration: " + renderer)
+        if '.put("available", gles' not in record or '.put("minecraftGameBridgeReady", gameBridge' not in record:
+            fail("Renderer capability is not connected to the packaged Android game bridge: " + renderer)
+    if 'AxisJvmHost.buildEmbeddedGameArguments' not in capability_backend:
+        fail("Minecraft launch does not route through the integrated child-JVM bootstrap")
     if '"SAVED_ONLY;MINECRAFT_FRAME_LOOP_AND_FRAMEBUFFER_NOT_CONNECTED"' not in capability_backend:
         fail("Graphics options must report saved-only until Minecraft consumes them")
     if 'c.put("multiplayerJoin", false)' not in capability_backend:
@@ -311,8 +319,8 @@ def main() -> int:
     version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", gradle)
     if not version_code or not version_name:
         fail("Application versionCode/versionName is missing from app/build.gradle")
-    if int(version_code.group(1)) != 41 or version_name.group(1) != "1.38.0-native-bundle-fix":
-        fail("Application versionCode/versionName does not match the v1.38.0 release")
+    if int(version_code.group(1)) != 42 or version_name.group(1) != "1.39.0-game-native-integration":
+        fail("Application versionCode/versionName does not match the v1.39.0 release")
     optimizer = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java").read_text(encoding="utf-8")
     instance_assets = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/InstanceAssetManager.java").read_text(encoding="utf-8")
     graphics_ui = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
@@ -350,9 +358,9 @@ def main() -> int:
         fail("GitHub Actions must upload build diagnostics after a failed APK build")
     if 'ndk;28.2.13676358' not in workflow:
         fail("GitHub Actions does not install the project's pinned Android NDK")
-    if "1.38.0-native-bundle-fix" not in gradle or "IMZYY-AXIS-LAUNCHER-LITE-v1.38.0-debug-APK" not in workflow:
+    if "1.39.0-game-native-integration" not in gradle or "IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-debug-APK" not in workflow:
         fail("Application version and GitHub Actions artifact name are out of sync")
-    for release_marker in ("Build IMZYY AXIS Launcher Lite v1.38.0 APK", "versionCode='41'", "versionName='1.38.0-native-bundle-fix-debug'"):
+    for release_marker in ("Build IMZYY AXIS Launcher Lite v1.39.0 APK", "versionCode='42'", "versionName='1.39.0-game-native-integration-debug'"):
         if release_marker not in workflow:
             fail("GitHub Actions release metadata does not match app/build.gradle: " + release_marker)
     if "tests/axis_input_router_test.cpp" not in workflow or "axis-input-router-test" not in workflow:
@@ -407,13 +415,13 @@ def main() -> int:
     wrapper = (ROOT / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
     if "version '9.5.0'" not in root_gradle or "gradle-9.9.3-bin.zip" not in wrapper:
         fail("AGP 9.5.0 / Gradle 9.9.3 toolchain pin changed")
-    if "version = '1.38.0'" not in bridge_gradle:
+    if "version = '1.39.0'" not in bridge_gradle:
         fail("Runtime bridge release metadata is out of sync")
     desktop_gradle = (ROOT / "axis-desktop/build.gradle").read_text(encoding="utf-8")
     settings = (ROOT / "settings.gradle").read_text(encoding="utf-8")
     if "include ':app', ':axis-runtime-bridge', ':axis-desktop'" not in settings:
         fail("AXIS desktop backend module is not part of the Gradle build")
-    if "version = '1.38.0'" not in desktop_gradle or ":axis-desktop:test" not in workflow or ":axis-desktop:jar" not in workflow:
+    if "version = '1.39.0'" not in desktop_gradle or ":axis-desktop:test" not in workflow or ":axis-desktop:jar" not in workflow:
         fail("AXIS desktop backend source/tests are not versioned and run in CI")
     desktop_main = (ROOT / "axis-desktop/src/main/java/com/imzyyaxis/desktop/AxisDesktopRuntime.java").read_text(encoding="utf-8")
     for marker in ("ProcessBuilder", "java.library.path", "org.lwjgl.librarypath", "LD_LIBRARY_PATH"):
@@ -433,7 +441,7 @@ def main() -> int:
         fail("LWJGL OpenAL adapter must load OpenAL Soft + LWJGL core without a nonexistent lwjgl_openal module")
     if "AxisLwjglOpenALAdapter.java" not in workflow or "AxisLwjglOpenALAdapterTest" not in workflow:
         fail("GitHub Actions Java smoke compile omits the LWJGL OpenAL adapter or its test")
-    for marker in ("axis-desktop/build/libs/axis-desktop-1.38.0.jar", "axis-desktop-runtime-sha256.txt", "AxisDesktopRuntime.class"):
+    for marker in ("axis-desktop/build/libs/axis-desktop-1.39.0.jar", "axis-desktop-runtime-sha256.txt", "AxisDesktopRuntime.class"):
         if marker not in workflow:
             fail("GitHub Actions does not verify/package the desktop backend artifact: " + marker)
     if "version '3.22.1'" not in gradle:
@@ -446,10 +454,10 @@ def main() -> int:
         fail("GitHub Actions must use JDK 17")
 
     stack = json.loads((ROOT / "native-stack/STACK_LOCK.json").read_text(encoding="utf-8"))
-    if (stack.get("projectVersion") != "1.38.0-native-bundle-fix"
-            or stack.get("versionCode") != 41
-            or stack.get("build", {}).get("launcher") != "1.38.0-native-bundle-fix"
-            or stack.get("build", {}).get("versionCode") != 41):
+    if (stack.get("projectVersion") != "1.39.0-game-native-integration"
+            or stack.get("versionCode") != 42
+            or stack.get("build", {}).get("launcher") != "1.39.0-game-native-integration"
+            or stack.get("build", {}).get("versionCode") != 42):
         fail("Native stack inventory version is out of sync")
     runtime_pin = next((item for item in stack.get("runtimeDistributions", []) if item.get("id") == "android-openjdk-21-arm64"), None)
     if runtime_pin is None or runtime_pin.get("pinType") != "release-asset-sha256" or runtime_pin.get("targetAbi") != "arm64-v8a":
@@ -477,7 +485,7 @@ def main() -> int:
         "FetchContent_Declare(gl4es", "GIT_TAG v1.1.6",
         "FetchContent_MakeAvailable(gl4es)", "axis-gl4es-source-revision.txt",
         "AXIS_ANDROID_LIBRARY_OUTPUT_DIRECTORY", "target_link_libraries(axisengine PRIVATE OpenAL android",
-        "OUTPUT_NAME GL", 'SUFFIX ".so"',
+        "OUTPUT_NAME ng_gl4es", 'SUFFIX ".so"',
     )
     if (not gl4es_entry or gl4es_entry.get("version") != "1.1.6"
             or gl4es_entry.get("pinType") != "git-tag"
@@ -489,7 +497,7 @@ def main() -> int:
     for marker in gl4es_markers:
         if marker not in cmake_native:
             fail("GL4ES Android source build/output provenance marker is missing: " + marker)
-    if "lib/arm64-v8a/libGL.so" not in workflow or "axis-gl4es-source-revision.txt" not in workflow:
+    if "lib/arm64-v8a/libng_gl4es.so" not in workflow or "axis-gl4es-source-revision.txt" not in workflow:
         fail("GitHub Actions does not verify GL4ES library packaging and source revision")
     mobileglues_entry = next((item for item in components if item.get("id") == "mobileglues"), None)
     mobileglues_commit = "18b34b07966bf25d62135549f5fd272ad21b8680"
@@ -527,8 +535,8 @@ def main() -> int:
     for marker in ("llvm-readelf\" -d /tmp/libaxisengine.so | grep -F 'libopenal.so'", "Java_com_imzyyaxis_runtime_AxisRuntimeBridge_nativeOpenAudio", "Java_com_imzyyaxis_runtime_AxisRuntimeBridge_nativeAudioStatus"):
         if marker not in workflow:
             fail("GitHub Actions is missing the OpenAL JNI/linkage audit: " + marker)
-    if "(versionCode 41)" not in workflow:
-        fail("GitHub Actions provenance must report versionCode 41")
+    if "(versionCode 42)" not in workflow:
+        fail("GitHub Actions provenance must report versionCode 42")
     if 'GIT_LFS_SKIP_SMUDGE: "1"' not in workflow:
         fail("GitHub Actions must skip unrelated LFS assets while fetching source dependencies")
     if 'cat "$MOBILEGLUES_REVISION" >> "$EVIDENCE/provenance.txt"' not in workflow:
@@ -541,13 +549,17 @@ def main() -> int:
         fail("GitHub Actions must generate and upload APK/native SHA-256 provenance")
     amethyst_packager = (ROOT / "scripts/package_amethyst_android_backend.py").read_text(encoding="utf-8")
     amethyst_installer = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisAmethystBackendInstaller.java").read_text(encoding="utf-8")
-    if "AngelAuraMC/Amethyst-Android" not in amethyst_packager or "9423d60" not in amethyst_packager:
+    if "AngelAuraMC/Amethyst-Android" not in amethyst_packager or "7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc" not in amethyst_packager:
         fail("Pinned Amethyst Android GLFW/JNI backend source is not recorded")
     for marker in ("installGlfwStub", "verifyNativeLibraries", "backend-manifest.json", "CallbackBridge.ensureLoaded()"):
         if marker not in amethyst_installer + (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java").read_text(encoding="utf-8"):
             fail("Amethyst GLFW/JNI bridge installer/lifecycle integration is missing: " + marker)
     if "scripts/package_amethyst_android_backend.py" not in workflow or "scripts/verify_amethyst_backend.py" not in workflow:
         fail("GitHub Actions is missing Amethyst backend build/package verification")
+    if "ref: 7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc" not in workflow or "submodules: false" not in workflow or "git submodule update --init --recursive --jobs 4" not in workflow:
+        fail("GitHub Actions must pin the full Amethyst commit and fetch submodules in the retryable diagnostic step")
+    if "ref: 9423d60" in workflow or "--short=7 HEAD" in workflow:
+        fail("GitHub Actions must not checkout Amethyst using an abbreviated commit id")
     if "tests/test_amethyst_backend_packager.py" not in workflow:
         fail("GitHub Actions is missing Amethyst backend packager regression tests")
 
@@ -582,9 +594,17 @@ def main() -> int:
             fail(f"Minecraft child-process launch integration is missing: {marker}")
     if "return error(\"Minecraft launch is disabled" in backend or "Minecraft metadata preflight passed" in backend:
         fail("The former hard-coded Minecraft launch lock must not return")
-    for marker in ('c.put("lwjglGlfwAndroidBackend", false)', 'c.put("upstreamLwjglGlfwAndroidNativeAbi", false)', 'c.put("minecraftRendererGameBridgeReady", false)', 'status.put("minecraftGlfwWindowTouchIntegrated", false)'):
+    for marker in ('c.put("lwjglGlfwAndroidBackend", amethystBridge)', 'c.put("upstreamLwjglGlfwAndroidNativeAbi", amethystBridge)', 'c.put("minecraftRendererGameBridgeReady", gameRendererBridge)', 'status.put("minecraftGlfwWindowTouchIntegrated", amethystBridge)', 'AxisEmbeddedGameHost.createSession(context)', 'AxisJvmHost.buildEmbeddedGameArguments'):
         if marker not in backend:
-            fail("Minecraft GLFW/renderer readiness must remain fail-closed until the client ABI is integrated: " + marker)
+            fail("Minecraft GLFW/renderer path is not connected through the launch preflight: " + marker)
+    game_bootstrap = (ROOT / "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGameBootstrap.java").read_text(encoding="utf-8")
+    game_surface = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java").read_text(encoding="utf-8")
+    if 'Class.forName("org.lwjgl.glfw.CallbackBridge", true, loader)' not in game_bootstrap:
+        fail("JLI child JVM does not initialize the pinned Amethyst GLFW callback bridge")
+    if 'AxisAmethystBackendInstaller.verifyGameRuntimeLibraries(nativeDir, renderer)' not in game_surface:
+        fail("Game Surface Activity does not verify the complete merged ARM64 game runtime")
+    if '.put("stage", "jvm-starting")' not in game_surface:
+        fail("Game host still reports running before the JLI bootstrap has passed")
     launch_ui = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
     launch_js = (ROOT / "app/src/main/assets/axis.js").read_text(encoding="utf-8")
     for marker in ('data-action="launch"', 'data-action="stop-game"', 'PROCESS LAUNCH OPEN'):

@@ -11,24 +11,43 @@ class NativeStackClaimTests(unittest.TestCase):
         cls.audit = (ROOT / "docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md").read_text(encoding="utf-8")
         cls.gradle = (ROOT / "app/build.gradle").read_text(encoding="utf-8")
 
-    def test_game_lifecycle_is_not_claimed_integrated(self):
-        self.assertEqual(self.backend.count('c.put("minecraftGameLifecycleIntegrated", false)'), 2)
-        self.assertNotIn('c.put("minecraftGameLifecycleIntegrated", true)', self.backend)
+    def test_game_lifecycle_and_android_glfw_bridge_are_wired_to_amethyst(self):
+        self.assertIn('c.put("minecraftGameLifecycleIntegrated", amethystBridge)', self.backend)
+        self.assertIn('c.put("lwjglGlfwAndroidBackend", amethystBridge)', self.backend)
+        self.assertIn('c.put("upstreamLwjglGlfwAndroidNativeAbi", amethystBridge)', self.backend)
+        self.assertIn('c.put("minecraftRendererGameBridgeReady", gameRendererBridge)', self.backend)
+        self.assertIn('status.put("minecraftGlfwWindowTouchIntegrated", amethystBridge)', self.backend)
+        activity = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java").read_text(encoding="utf-8")
+        self.assertIn("AxisAmethystBackendInstaller.verifyGameRuntimeLibraries(nativeDir, renderer)", activity)
+        self.assertIn('.put("stage", "jvm-starting")', activity)
+        self.assertIn('AxisEmbeddedGameHost.readStatus(statusFile)', activity)
 
-    def test_mobileglues_and_gl4es_are_not_claimed_game_ready(self):
-        for renderer in ("mobileglues", "gl4es", "angle"):
+    def test_mobileglues_and_gl4es_are_connected_game_renderers(self):
+        for renderer in ("mobileglues", "gl4es"):
             start = self.backend.index(f'.put("id", "{renderer}")')
             end = self.backend.index('));', start)
             entry = self.backend[start:end]
-            self.assertIn('.put("available", false)', entry)
-            self.assertIn('.put("minecraftGameBridgeReady", false)', entry)
+            self.assertIn('.put("available", gles', entry)
+            self.assertIn('.put("minecraftGameBridgeReady", gameBridge', entry)
+        self.assertIn('"AMETHYST_RENDERER", "opengles_mobileglues"', (ROOT / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text(encoding="utf-8"))
 
-    def test_android_glfw_platform_library_is_not_claimed_as_minecraft_lwjgl_backend(self):
-        self.assertIn('c.put("axisAndroidGlfwSurfaceAdapter", AxisNativeEngine.isLoaded() && hasNativeLibrary("libglfw.so"))', self.backend)
-        self.assertIn('c.put("lwjglGlfwAndroidBackend", false)', self.backend)
-        self.assertIn('c.put("upstreamLwjglGlfwAndroidNativeAbi", false)', self.backend)
-        self.assertIn('c.put("minecraftRendererGameBridgeReady", false)', self.backend)
-        self.assertIn('status.put("minecraftGlfwWindowTouchIntegrated", false)', self.backend)
+    def test_android_game_bootstrap_wraps_mojang_main_and_preloads_runtime(self):
+        host = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisJvmHost.java").read_text(encoding="utf-8")
+        bootstrap = (ROOT / "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGameBootstrap.java").read_text(encoding="utf-8")
+        self.assertIn("buildEmbeddedGameArguments", host)
+        self.assertIn('"com.imzyyaxis.runtime.AxisGameBootstrap"', host)
+        for marker in ('System.load(requireNative(nativeDirectory, "liblwjgl.so")',
+                        'System.load(requireNative(nativeDirectory, "liblwjgl_opengl.so")',
+                        'System.load(requireNative(nativeDirectory, "libopenal.so")',
+                        'Class.forName("org.lwjgl.glfw.CallbackBridge", true, loader)',
+                        'Class.forName(args[0], true, loader)'):
+            self.assertIn(marker, bootstrap)
+
+    def test_renderer_preference_only_accepts_integrated_android_backends(self):
+        self.assertIn('AxisJvmHost.resolveRenderer(spec.rendererPreference, nativeLibraryDir', self.backend)
+        self.assertIn('if (!hasAmethystGameBridge()) return error("Bundle Android GLFW/JNI Amethyst belum lengkap pada APK ini.")', self.backend)
+        self.assertIn('AxisEmbeddedGameHost.createSession(context)', self.backend)
+        self.assertIn('AxisJvmHost.buildEmbeddedGameArguments', self.backend)
 
     def test_renderer_ui_separates_installed_library_from_game_readiness(self):
         js = (ROOT / "app/src/main/assets/axis.js").read_text(encoding="utf-8")
@@ -143,13 +162,36 @@ class NativeStackClaimTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.audit)
 
+    def test_android_linker_namespace_receives_runtime_and_native_search_paths(self):
+        activity = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisGameSurfaceActivity.java").read_text(encoding="utf-8")
+        jre_utils = (ROOT / "app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java").read_text(encoding="utf-8")
+        self.assertIn("buildNativeLinkerSearchPath(File nativeDirectory, File runtimeRoot)", activity)
+        for directory in ("lib/server", "lib/jli", "lib/aarch64/server"):
+            self.assertIn('"' + directory + '"', activity)
+        self.assertIn("JREUtils.setLdLibraryPath(buildNativeLinkerSearchPath(nativeDir, runtimeRoot))", activity)
+        self.assertIn("native void setLdLibraryPath(String ldLibraryPath)", jre_utils)
+
+    def test_embedded_jvm_exports_stable_art_application_and_vm_handles(self):
+        native_jli = (ROOT / "app/src/main/cpp/axis_embedded_jvm.cpp").read_text(encoding="utf-8")
+        native_engine = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AxisNativeEngine.java").read_text(encoding="utf-8")
+        bootstrap = (ROOT / "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGameBootstrap.java").read_text(encoding="utf-8")
+        for marker in (
+            "NewGlobalRef(application)", "GetJavaVM(&artVm)",
+            'setEnv("DALVIK_APPLICATION", applicationHandle)',
+            'setEnv("DALVIK_JAVAVM", vmHandle)',
+        ):
+            self.assertIn(marker, native_jli)
+        self.assertIn("Application application", native_engine)
+        self.assertIn('requireEnvironment("DALVIK_APPLICATION")', bootstrap)
+        self.assertIn('requireEnvironment("DALVIK_JAVAVM")', bootstrap)
+
     def test_release_version_is_bumped(self):
         version_code = re.search(r"\bversionCode\s+(\d+)", self.gradle)
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "41")
-        self.assertEqual(version_name.group(1), "1.38.0-native-bundle-fix")
+        self.assertEqual(version_code.group(1), "42")
+        self.assertEqual(version_name.group(1), "1.39.0-game-native-integration")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")

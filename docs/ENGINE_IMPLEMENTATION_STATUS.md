@@ -1,3 +1,17 @@
+# Engine implementation status — v1.39.0
+
+## v1.39.0 Android game-native launch integration
+
+- The dedicated `:axis_game` Activity owns the Android `SurfaceView`, retains the `ANativeWindow`, binds it to the Amethyst `JREUtils.setupBridgeWindow` path and forwards gameplay input through Amethyst `CallbackBridge`.
+- AXIS now supplies the Android ART `Application` global-reference handle and ART `JavaVM` pointer expected by the Amethyst native bridge through `DALVIK_APPLICATION` and `DALVIK_JAVAVM`. The pointer representation matches the upstream native `jObjectToString` and `getJavaVMPointer` helpers.
+- The Android `JREUtils.setLdLibraryPath` JNI contract is included and called before JLI. It updates Bionic's linker namespace with the merged app native library directory plus the JRE server/JLI/runtime library directories. This complements the JLI process environment and is required for transitive Android/Bionic library resolution.
+- Renderer selection matches Amethyst's ABI: MobileGlues uses `libmobileglues.so`, GLES 3 and the MobileGlues EGL provider; GL4ES uses `libng_gl4es.so` for GLES 2 and does not masquerade as an EGL provider.
+- `AxisGameBootstrap` validates native files, renderer identity, LWJGL/OpenAL libraries, Amethyst GLFW classes, ART bridge variables and Minecraft's public static main entry before transitioning the child-session status to `running`.
+- Backend capability flags distinguish a packaged Amethyst bridge from a ready game bridge; GLFW/renderer readiness requires the loaded AXIS native engine and the matching bridge package.
+- Android app metadata is `1.39.0-game-native-integration` / versionCode `42`; runtime bridge and desktop module are `1.39.0`.
+- Local validation: 72 Python tests across the packager, native audit, CI setup, lifecycle, runtime and source-claim groups; Java 8 bridge compilation; Java host smoke tests for launch arguments, GLFW event/touch/game-loop and OpenAL adapter; C++ embedded-JLI JNI syntax check; source, project, engine, Gradle and YAML verifiers all passed.
+- Android NDK APK assembly, hosted Actions and in-game device validation remain external execution steps; this source report does not substitute a device launch.
+
 # Engine implementation status — v1.32.0 (historical v1.31.0 notes retained)
 
 ## v1.31.0 Android Java 21 runtime bootstrap
@@ -85,13 +99,13 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 - Corrected the MobileGlues child-JVM environment: `LIBGL_GLES` now points to the absolute packaged `libmobileglues.so` path, and `MG_COUNT_LAUNCH=1` plus `MG_DIR_PATH` are passed only for the selected MobileGlues renderer. Stale inherited renderer variables are scrubbed before constructing the child environment.
 - CI now checks that `libaxisengine.so` has a real dynamic dependency on `libopenal.so` and exports AXIS's diagnostic OpenAL JNI methods; this still does not create the missing LWJGL OpenAL binding.
 
-- Added upstream GL4ES v1.1.6 Android/GLES2 FetchContent build to the locked CMake toolchain. The `GL` target is packaged as `libGL.so` and linked as a real native dependency so AGP cannot silently omit it. GL4ES is a legacy OpenGL 2.1/1.5 translation backend; it is not a modern OpenGL 3.2 renderer.
+- Added upstream GL4ES v1.1.6 Android/GLES2 FetchContent build to the locked CMake toolchain. The `GL` target is packaged as `libng_gl4es.so` and linked as a real native dependency so AGP cannot silently omit it. GL4ES is a legacy OpenGL 2.1/1.5 translation backend; it is not a modern OpenGL 3.2 renderer.
 - Added Minecraft-version-to-LWJGL-major selection in the launch specification: 1.12 and earlier map to LWJGL 2; 1.13 and later map to LWJGL 3. Supported snapshot IDs use the 18w43 boundary. The child JVM receives `-Daxis.launch.lwjglMajor` and `-Daxis.launch.gl4esLibrary` properties. This is profile selection, not a substitute for missing Android-patched LWJGL JARs and native modules.
 - Expanded the fixed-size AXIS input IPC event contract without changing its struct layout or JNI method signatures. New records cover Unicode character input, cursor-enter, window focus, window size, and touch down/move/up.
 - `AxisLwjglEventConsumer` translates the primary touch pointer to GLFW-style cursor and left-button callbacks, while preserving raw pointer callbacks for touch-aware adapters. Window, cursor and Unicode callbacks remain on the single owning render/window thread.
 - `AxisGameSurfaceActivity` diagnostic surface captures Android multitouch, physical keyboard and mouse input, and IME virtual-keyboard text; it forwards events into the native AXIS input queue. This screen is still a diagnostic surface, not the Minecraft-owned GLFW window.
 - Added C++ and Java regression coverage for touch release, codepoint validation, cursor-enter, focus, resize and primary-pointer mouse translation.
-- Versioned the app to `1.26.0-platform-dependency-bundle` / versionCode 27 and the Java 8 bridge to 1.26.0. Updated CI APK package checks and SHA-256 provenance to include `libGL.so`.
+- Versioned the app to `1.26.0-platform-dependency-bundle` / versionCode 27 and the Java 8 bridge to 1.26.0. Updated CI APK package checks and SHA-256 provenance to include `libng_gl4es.so`.
 - Existing asset element IDs and `data-action` names are still checked against the v1.16.0 UI contract. Tested JNI signatures are preserved.
 
 ## v1.26.0 CI bootstrap hardening
@@ -210,7 +224,7 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 
 ## v1.38.0 LWJGL native bundle correction
 
-- Pinned AngelAuraMC/Amethyst-Android at commit prefix `9423d60` (upstream GNU LGPL v3) and added a CI-only source checkout.
+- Pinned AngelAuraMC/Amethyst-Android at exact commit `7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc` (upstream GNU LGPL v3) and added a CI-only source checkout.
 - GitHub Actions builds `:jre_lwjgl3glfw:build`, `:app_pojavlauncher:externalNativeBuildDebug`, and `:app_pojavlauncher:mergeDebugNativeLibs`, then packages only the LWJGL 3.3.3 GLFW compatibility JAR and required ARM64 PojavExec helper libraries into AXIS inputs. The launcher app/activities/account/instance UI are not imported.
 - Added SHA-256/size/class/ELF verification for the generated JAR/native bridge manifest and an LGPL notice asset.
 - `AxisBackend` installs the version-matched stub, validates native bridge files, merges APK and LWJGL native libraries into the child-JVM path, and passes the stub JAR into the Minecraft classpath.

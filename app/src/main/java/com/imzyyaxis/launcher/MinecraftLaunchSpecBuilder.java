@@ -296,7 +296,7 @@ final class MinecraftLaunchSpecBuilder {
             jvmArguments.add("-Daxis.launch.androidBackend=amethyst-pojavexec");
         }
         jvmArguments.add("-Daxis.launch.rendererPreference=" + cleanRenderer);
-        jvmArguments.add("-Daxis.launch.gl4esLibrary=" + new File(nativeLibraryDir, "libGL.so").getCanonicalPath());
+        jvmArguments.add("-Daxis.launch.gl4esLibrary=" + new File(nativeLibraryDir, "libng_gl4es.so").getCanonicalPath());
         jvmArguments.add("-Daxis.launch.fpsLimit=" + fpsLimit);
         jvmArguments.add("-Daxis.launch.renderScale=" + String.format(Locale.ROOT, "%.2f", renderScale));
         jvmArguments.add("-Daxis.launch.vsync=" + (vsync ? "true" : "false"));

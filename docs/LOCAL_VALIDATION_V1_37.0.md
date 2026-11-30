@@ -5,7 +5,7 @@ Release: `1.37.0-amethyst-backend-integration` / Android `versionCode 40`.
 ## Source integration included
 
 - The launcher UI, navigation, branding, instance manager and existing AXIS features remain AXIS-owned and unchanged.
-- GitHub Actions checks out the pinned Amethyst Android source at commit prefix `9423d60`, builds only the `jre_lwjgl3glfw` stub plus the Android native outputs required by the bridge, and packages only the 3.3.3 GLFW stub JAR, required ARM64 native libraries and upstream notices. The Amethyst launcher application UI/account/instance system is not copied.
+- GitHub Actions checks out the pinned Amethyst Android source at exact commit `7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc`, builds only the `jre_lwjgl3glfw` stub plus the Android native outputs required by the bridge, and packages only the 3.3.3 GLFW stub JAR, required ARM64 native libraries and upstream notices. The Amethyst launcher application UI/account/instance system is not copied.
 - AXIS launch preflight verifies the backend manifest, JAR SHA-256/classes and ARM64 native-library manifest before constructing the Minecraft classpath.
 - `MinecraftLaunchSpecBuilder` adds the version-matched GLFW compatibility JAR and excludes the desktop `lwjgl-glfw` coordinate from the Android launch classpath.
 - `AxisGameSurfaceActivity` initializes the Android-side callback bridge, binds the Android `Surface` to the PojavExec bridge, forwards AXIS touch/keyboard/mouse events, and starts the embedded JLI JVM in that Surface-owning process.
