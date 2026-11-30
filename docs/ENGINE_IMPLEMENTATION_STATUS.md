@@ -191,6 +191,17 @@ The prior v1.29.0 native-component selection history and audit remain in `docs/N
 - Skin Studio now normalizes imported local PNG textures and previews the Minecraft head, torso, arms and legs with UV texture regions. Classic/Slim arm models and rotation controls are available. Legacy 64×32 skins duplicate their right-limb UV regions into the modern left-limb slots for a complete preview.
 - Host-side source checks are not a substitute for the GitHub Android NDK/APK build or on-device Minecraft audio/window/render testing.
 
+## v1.35.2 AXIS release/build hardening
+
+- Kept AXIS as the sole launcher UI and application engine; no Zalith, Pojav, Amethyst or other launcher UI/account/instance system is imported.
+- Synchronized versionCode 39 / `1.35.2-axis-stability-hardening` across Android app, runtime bridge, desktop module, native stack lock, GitHub Actions labels and APK provenance.
+- Added a release metadata verifier and regression tests so stale artifact names or mismatched module versions stop CI before APK assembly.
+- Clarified the dashboard state without removing or rearranging AXIS UI: the AXIS Android runtime host exists, while the Minecraft LWJGL window bridge remains unverified.
+- Added a source-level renderer audit. Existing MobileGlues, GL4ES, GLFW, MojoExec and LWJGL source pins remain unchanged; no new external renderer has been falsely declared integrated.
+- Validation is limited to the local source/Python/Java/C++ checks recorded in `docs/LOCAL_VALIDATION_V1_35.2.md`. Android APK assembly still requires the hosted Android SDK/NDK workflow, and Minecraft world rendering/audio/input must be tested on an ARM64 Android device.
+
+---
+
 ## v1.35.1 source-format CI regression fix
 
 - GitHub Actions checks out the pinned upstream LWJGL repository under `third_party/lwjgl3-android` before running source formatting validation.

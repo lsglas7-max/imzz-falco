@@ -4,6 +4,8 @@ import org.json.JSONObject;
 import com.imzyyaxis.runtime.AxisRuntimeBridge;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 
 /** Host-JVM smoke test for the real JNI boundary and native input queue. */
 public final class AxisNativeEngineJniSmokeTest {
@@ -103,6 +105,16 @@ public final class AxisNativeEngineJniSmokeTest {
         String log = temp + File.separator + "axis-input-child-" + System.nanoTime() + ".log";
         File java = new File(javaBinary);
         if (!java.isFile()) throw new AssertionError("Host Java executable not found: " + javaBinary);
+        // The host-only process/IPC smoke test does not load an actual GL
+        // implementation. This readable sentinel lets the strict resolver
+        // select a deterministic backend while keeping device gameplay claims
+        // separate from this process-lifecycle test.
+        File rendererSentinel = new File(libraryPath, "libmobileglues.so");
+        try (FileOutputStream output = new FileOutputStream(rendererSentinel)) {
+            output.write("host-smoke-sentinel".getBytes(StandardCharsets.UTF_8));
+        } catch (Exception exception) {
+            throw new AssertionError("Unable to prepare host renderer sentinel", exception);
+        }
         if (!AxisNativeEngine.startGameInputIpc(socket)) throw new AssertionError("Unable to start AXIS input IPC server");
         try {
             if (!AxisNativeEngine.attachGameHost("child-jvm-ipc-smoke")) throw new AssertionError("Unable to attach native input queue for child smoke test");
@@ -150,6 +162,9 @@ public final class AxisNativeEngineJniSmokeTest {
         } finally {
             AxisNativeEngine.detachGameHost();
             AxisNativeEngine.stopGameInputIpc();
+            if (rendererSentinel.exists() && !rendererSentinel.delete()) {
+                rendererSentinel.deleteOnExit();
+            }
         }
     }
 

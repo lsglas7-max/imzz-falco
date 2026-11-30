@@ -77,7 +77,8 @@ class NativeStackClaimTests(unittest.TestCase):
         self.assertIn("sha256sum --check --strict", verifier.read_text(encoding="utf-8"))
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("org.lwjgl.glfw", readme)
-        self.assertIn("does not by itself make Minecraft's GLFW initialization playable", readme)
+        self.assertIn("org.lwjgl.glfw", readme)
+        self.assertIn("not proven end-to-end", readme)
 
     def test_skin_studio_builds_textured_minecraft_character_model(self):
         html = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
@@ -119,8 +120,8 @@ class NativeStackClaimTests(unittest.TestCase):
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "38")
-        self.assertEqual(version_name.group(1), "1.35.1-native-module-fix")
+        self.assertEqual(version_code.group(1), "39")
+        self.assertEqual(version_name.group(1), "1.35.2-axis-stability-hardening")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")
@@ -142,7 +143,9 @@ class NativeStackClaimTests(unittest.TestCase):
 
     def test_ci_sdk_setup_and_failure_diagnostics_are_fail_closed(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-        self.assertIn("packages: 'platforms;android-35 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1'", workflow)
+        for package in ("platforms;android-35", "platforms;android-37", "build-tools;36.0.0",
+                        "ndk;28.2.13676358", "ndk;27.3.13750724", "cmake;3.22.1"):
+            self.assertIn(package, workflow)
         self.assertNotIn("sdkmanager --licenses", workflow)
         self.assertIn('tee "$RUNNER_TEMP/axis-gradle-build.log"', workflow)
         self.assertIn("Upload Gradle diagnostics even when a build step fails", workflow)

@@ -424,8 +424,8 @@ final class AxisBackend {
         status.put("axisGlfwCallbackProvider", true);
         status.put("axisMultiTouchControllerPresent", true);
         status.put("axisTouchOverlayDiagnosticOnly", false);
-        status.put("lwjglGlfwAndroidBackend", hasNativeLibrary("libglfw.so"));
-        status.put("upstreamLwjglGlfwAndroidNativeAbi", exactLwjglBundleAvailable);
+        status.put("lwjglGlfwAndroidBackend", hasNativeLibrary("libpojavexec.so"));
+        status.put("upstreamLwjglGlfwAndroidNativeAbi", hasNativeLibrary("libpojavexec.so") && exactLwjglBundleAvailable);
         status.put("lwjglIntegrated", false);
         status.put("eglSurfaceHostAvailable", true);
         status.put("eglSurfaceIntegrated", true);
@@ -443,9 +443,9 @@ final class AxisBackend {
         status.put("mobileGluesChildJvmEnvironmentWired", true);
         status.put("zinkMesaRuntimePackaged", hasNativeLibrary("libgallium_dri.so") && hasNativeLibrary("libEGL_mesa.so"));
         status.put("virglHostTransportPackaged", hasNativeLibrary("libvirglrenderer.so") && hasNativeLibrary("libaxis-virgl-host.so"));
-        status.put("minecraftGlfwWindowTouchIntegrated", hasNativeLibrary("libglfw.so"));
+        status.put("minecraftGlfwWindowTouchIntegrated", false);
         status.put("mojangAndroidBionicNativeSetAvailable", exactLwjglBundleAvailable);
-        status.put("glfwInputDispatchSourceAvailable", hasNativeLibrary("libglfw.so"));
+        status.put("glfwInputDispatchSourceAvailable", hasNativeLibrary("libpojavexec.so"));
         status.put("gameInputIntegrated", false);
         status.put("gameInputDeviceVerified", false);
         status.put("minecraftReady", false);
@@ -454,7 +454,7 @@ final class AxisBackend {
                 : compatibleRuntime == null
                 ? "Instance aktif membutuhkan Java " + requiredJavaMajor + ". Belum ada arsip runtime dengan major version yang cocok."
                 : compatibleRuntime.optBoolean("executionVerified", false)
-                ? "JVM Java " + requiredJavaMajor + " berhasil diuji sebagai proses anak. Tombol Play sudah dapat memulai proses Minecraft dan menyiapkan log; layar gameplay tetap menunggu upstream LWJGL/GLFW Android, renderer native, native extraction dan binding audio."
+                ? "JVM Java " + requiredJavaMajor + " berhasil diuji sebagai proses anak. AXIS menyiapkan GLFW/EGL bridge Android, renderer dan input, tetapi inisialisasi Minecraft, audio serta world rendering tetap harus dibuktikan di perangkat."
                 : "Arsip Java " + requiredJavaMajor + " cocok dan host proses JVM tersedia. Jalankan Test JVM untuk memastikan runtime ini dapat dieksekusi di perangkat.");
         return status;
     }
@@ -503,6 +503,12 @@ final class AxisBackend {
         return version >= (major << 16);
     }
 
+    private boolean hasMinecraftNativeHostBridge() {
+        return hasNativeLibrary("libaxisengine.so")
+                && hasNativeLibrary("libpojavexec.so")
+                && hasNativeLibrary("libopenal.so");
+    }
+
     private boolean hasVulkanHardwareFeature() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false;
         return context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL);
@@ -522,18 +528,26 @@ final class AxisBackend {
         boolean virgl = hasNativeLibrary("libvirglrenderer.so")
                 && hasNativeLibrary("libaxis-virgl-host.so");
         boolean angle = hasNativeLibrary("libEGL_angle.so");
+        boolean gameHostBridge = hasMinecraftNativeHostBridge();
+        boolean mobileGluesSelectable = gles3 && mobileGlues && gameHostBridge;
+        boolean gl4esSelectable = gles2 && gl4es && gameHostBridge;
         try {
             result.put(new JSONObject().put("id", "mobileglues").put("name", "MobileGlues")
                     .put("hardware", gles3).put("installed", mobileGlues)
-                    .put("available", false).put("minecraftGameBridgeReady", false)
+                    .put("available", false).put("selectable", mobileGluesSelectable)
+                    .put("minecraftGameBridgeReady", false)
                     .put("reason", !gles3 ? "Perangkat membutuhkan OpenGL ES 3.0 minimum." : !mobileGlues
-                            ? "libmobileglues.so belum terpaket di APK ini."
-                            : "libmobileglues.so terpasang, tetapi belum tersedia untuk gameplay karena native LWJGL/GLFW Minecraft belum terhubung."));
+                            ? "libmobileglues.so belum terpaket di APK ini." : !gameHostBridge
+                            ? "Native host game ARM64 belum lengkap: axisengine, Amethyst/Pojav GLFW bridge, dan OpenAL harus tersedia."
+                            : "Jalur renderer MobileGlues + GLFW/Surface AXIS sudah disiapkan; world Minecraft tetap perlu validasi di perangkat."));
             result.put(new JSONObject().put("id", "gl4es").put("name", "GL4ES")
                     .put("hardware", gles2).put("installed", gl4es)
-                    .put("available", false).put("minecraftGameBridgeReady", false)
+                    .put("available", false).put("selectable", gl4esSelectable)
+                    .put("minecraftGameBridgeReady", false)
                     .put("reason", !gles2 ? "OpenGL ES 2.0 tidak terdeteksi." : !gl4es
-                            ? "libGL.so belum terpaket di APK ini." : "libGL.so terpasang, tetapi belum tersedia untuk gameplay karena native GLFW/LWJGL Minecraft belum terhubung."));
+                            ? "libGL.so belum terpaket di APK ini." : !gameHostBridge
+                            ? "Native host game ARM64 belum lengkap: axisengine, Amethyst/Pojav GLFW bridge, dan OpenAL harus tersedia."
+                            : "Jalur renderer GL4ES + GLFW/Surface AXIS sudah disiapkan; world Minecraft tetap perlu validasi di perangkat."));
             result.put(new JSONObject().put("id", "zink").put("name", "Zink (OpenGL over Vulkan)")
                     .put("hardware", vulkan).put("installed", mesaZink)
                     .put("available", false).put("minecraftGameBridgeReady", false)
@@ -1120,35 +1134,33 @@ final class AxisBackend {
             if (!hasNativeLibrary("libmobileglues.so") || !supportsGles(3)) {
                 return error("MobileGlues memerlukan libmobileglues.so dan OpenGL ES 3.0+ pada perangkat.");
             }
-            return error("Library MobileGlues terpasang, tetapi belum dapat dipilih untuk gameplay sampai LWJGL/GLFW Android memakai Surface dan EGL Minecraft yang sama.");
-        }
-        if ("gl4es".equals(value)) {
+            if (!hasMinecraftNativeHostBridge()) {
+                return error("Native host game ARM64 belum lengkap. Pastikan libaxisengine.so, libpojavexec.so, dan libopenal.so tersedia di build APK.");
+            }
+        } else if ("gl4es".equals(value)) {
             if (!hasNativeLibrary("libGL.so") || !supportsGles(2)) {
                 return error("GL4ES memerlukan libGL.so dan OpenGL ES 2.0+ pada perangkat.");
             }
-            return error("Library GL4ES terpasang, tetapi belum dapat dipilih untuk gameplay sampai GLFW/LWJGL Android memakai Surface dan EGL Minecraft yang sama.");
-        }
-        if ("zink".equals(value)) {
-            return error("Zink belum dapat dipilih: Mesa Gallium/Zink, profil fitur Vulkan perangkat dan jalur EGL Minecraft belum dibangun serta diuji.");
-        }
-        if ("virgl".equals(value)) {
-            return error("VirGL belum dapat dipilih: AXIS belum memiliki QEMU guest dan virtio host transport.");
-        }
-        if ("angle".equals(value)) {
-            if (!hasNativeLibrary("libEGL_angle.so") || !supportsGles(3)) {
-                return error("ANGLE memerlukan libEGL_angle.so dan OpenGL ES 3.0+ pada perangkat.");
+            if (!hasMinecraftNativeHostBridge()) {
+                return error("Native host game ARM64 belum lengkap. Pastikan libaxisengine.so, libpojavexec.so, dan libopenal.so tersedia di build APK.");
             }
-            return error("ANGLE terpasang, tetapi belum dapat dipilih untuk gameplay sampai GLFW/LWJGL Android memakai Surface dan EGL Minecraft yang sama.");
+        } else if ("zink".equals(value)) {
+            return error("Zink belum dapat dipilih: renderer Minecraft Android belum dibangun dan diverifikasi di AXIS.");
+        } else if ("virgl".equals(value)) {
+            return error("VirGL belum dapat dipilih: QEMU guest dan virtio host transport belum menjadi bagian runtime AXIS.");
+        } else if ("angle".equals(value)) {
+            return error("ANGLE belum terintegrasi ke EGL/GLFW Minecraft AXIS; library saja tidak cukup.");
+        } else if ("vulkan".equals(value)) {
+            return error("Vulkan langsung belum memiliki renderer LWJGL Minecraft di AXIS.");
         }
-        if ("vulkan".equals(value)) return error("Vulkan langsung belum memiliki renderer adapter Minecraft di AXIS.");
         try {
             ref.item.put("rendererPreference", value);
             ref.item.put("rendererPreferenceStatus", "auto".equals(value)
-                    ? "AUTO_DEVICE_DEFAULT" : "NATIVE_LIBRARY_FOUND_CHILD_JVM_ENV_SET_GAME_ABI_PENDING");
+                    ? "AUTO_DEVICE_DEFAULT" : "ENGINE_PATH_CONFIGURED_DEVICE_GAMEPLAY_NOT_VERIFIED");
             writeAtomic(new File(new File(instancesDir, instanceId), "instance.json"), ref.item.toString(2).getBytes(StandardCharsets.UTF_8));
             saveInstances(ref.item, instanceId, false);
             dispatchState();
-            String message = "Preferensi " + value + " disimpan. Pilihan auto tidak menjamin renderer tertentu aktif; native GLFW/LWJGL Minecraft belum terhubung.";
+            String message = "Preferensi " + value + " disimpan. Saat launch AXIS mencocokkan library renderer, LWJGL Android, dan Surface game; keberhasilan masuk world tetap harus dikonfirmasi pada perangkat ini.";
             return success(message, ref.item);
         } catch (Exception e) { return error("Gagal menyimpan renderer preference: " + safeMessage(e)); }
     }
@@ -2592,6 +2604,8 @@ final class AxisBackend {
         File nativeLibraryDir = lwjglNativeBundles.prepareChildNativeDirectory(
                 apkNativeLibraryDir, lwjglMajor, lwjglVersion, requiredLwjglModules);
         File runtimeNativeDir = new File(new File(cacheDir, "minecraft-native"), instanceId + File.separator + versionId);
+        File androidGlfwCompatibilityJar = AxisAndroidGameBridgeAssets.prepare(
+                context, lwjglMajor, lwjglVersion, nativeLibraryDir, runtimeNativeDir);
         boolean autoPerformanceEnabled = active.item.optBoolean("autoPerformanceEnabled", true);
         if (autoPerformanceEnabled) {
             MinecraftPerformanceOptimizer.Profile performanceProfile = detectAutomaticPerformanceProfile();
@@ -2616,7 +2630,8 @@ final class AxisBackend {
         return MinecraftLaunchSpecBuilder.build(gameDir, metadata, account, nativeLibraryDir,
                 runtimeNativeDir, context.getResources().getDisplayMetrics().widthPixels,
                 context.getResources().getDisplayMetrics().heightPixels, minMemory, maxMemory,
-                extraJvmArgs, serverAddress, rendererPreference, fpsLimit, renderScale, vsync);
+                extraJvmArgs, serverAddress, rendererPreference, fpsLimit, renderScale, vsync,
+                androidGlfwCompatibilityJar);
     }
 
     private MinecraftPerformanceOptimizer.Profile detectAutomaticPerformanceProfile() {

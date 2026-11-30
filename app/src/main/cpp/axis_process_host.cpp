@@ -1,5 +1,7 @@
 #include <jni.h>
 
+#include "axis_renderer_selection.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
@@ -96,10 +98,7 @@ std::string rendererPreference(const std::vector<std::string>& arguments) {
     for (const std::string& argument : arguments) {
         if (argument.compare(0, prefix.size(), prefix) != 0) continue;
         const std::string value = argument.substr(prefix.size());
-        if (value == "auto" || value == "mobileglues" || value == "gl4es"
-                || value == "zink" || value == "virgl" || value == "angle" || value == "vulkan") {
-            return value;
-        }
+        return value;
     }
     return "auto";
 }
@@ -136,8 +135,9 @@ std::vector<std::string> buildEnvironment(const std::string& home, const std::st
     std::vector<std::string> result;
     const std::string overridden[] = {"JAVA_HOME=", "HOME=", "TMPDIR=", "LD_LIBRARY_PATH=", "PATH=",
         "AXIS_INPUT_SOCKET=", "AXIS_NATIVE_LIBRARY=", "AXIS_RENDERER_BACKEND=", "AXIS_RENDERER_LIBRARY=",
-        "MG_DIR_PATH=", "MG_COUNT_LAUNCH=", "POJAVEXEC_EGL=", "POJAV_RENDERER=",
-        "LIBGL_EGL=", "LIBGL_ES=", "LIBGL_GLES="};
+        "MG_DIR_PATH=", "MG_COUNT_LAUNCH=", "AMETHYST_RENDERER=", "POJAV_NATIVEDIR=",
+        "POJAVEXEC_EGL=", "POJAV_RENDERER=", "LIBGL_EGL=", "LIBGL_ES=", "LIBGL_GLES=",
+        "SDL_OPENGL_LIBRARY=", "SDL_EGL_LIBRARY=", "AXIS_RENDERER_EGL_LIBRARY="};
     for (char** item = environ; item != nullptr && *item != nullptr; ++item) {
         const std::string entry(*item);
         bool replace = false;
@@ -155,35 +155,35 @@ std::vector<std::string> buildEnvironment(const std::string& home, const std::st
     putEnvironment(&result, "LD_LIBRARY_PATH", joinLibraryPath(nativePath, home));
     putEnvironment(&result, "PATH", home + "/bin:/system/bin:/system/xbin");
     if (!inputSocket.empty()) putEnvironment(&result, "AXIS_INPUT_SOCKET", inputSocket);
-    if (!nativePath.empty()) putEnvironment(&result, "AXIS_NATIVE_LIBRARY", nativePath + "/libaxisengine.so");
+    if (!nativePath.empty()) {
+        putEnvironment(&result, "AXIS_NATIVE_LIBRARY", nativePath + "/libaxisengine.so");
+        putEnvironment(&result, "POJAV_NATIVEDIR", nativePath);
+    }
 
-    // Select MobileGlues inside the child JVM process, not in the Android
-    // launcher process. The native library must exist in this APK's ABI dir.
-    if (renderer == "mobileglues" && !nativePath.empty()) {
+    // The caller resolves "auto" once through axis::resolveRenderer(). This
+    // method only configures that exact backend; it never substitutes another.
+    if (renderer == "mobileglues") {
         const std::string library = nativePath + "/libmobileglues.so";
-        if (access(library.c_str(), R_OK) == 0) {
-            const std::string configDir = work + "/.config/MobileGlues";
-            if (ensurePrivateDirectory(work + "/.config") && ensurePrivateDirectory(configDir)) {
-                putEnvironment(&result, "AXIS_RENDERER_BACKEND", "mobileglues");
-                putEnvironment(&result, "AXIS_RENDERER_LIBRARY", library);
-                putEnvironment(&result, "MG_DIR_PATH", configDir);
-                putEnvironment(&result, "MG_COUNT_LAUNCH", "1");
-                putEnvironment(&result, "POJAVEXEC_EGL", "libmobileglues.so");
-                putEnvironment(&result, "POJAV_RENDERER", "opengles3_mobileglues");
-                putEnvironment(&result, "LIBGL_EGL", "libmobileglues.so");
-                putEnvironment(&result, "LIBGL_ES", "3");
-                putEnvironment(&result, "LIBGL_GLES", library);
-            }
-        }
-    } else if (renderer == "gl4es" && !nativePath.empty()) {
-        const std::string library = nativePath + "/libGL.so";
-        if (access(library.c_str(), R_OK) == 0) {
-            putEnvironment(&result, "AXIS_RENDERER_BACKEND", "gl4es");
+        const std::string configDir = work + "/.config/MobileGlues";
+        if (ensurePrivateDirectory(work + "/.config") && ensurePrivateDirectory(configDir)) {
+            putEnvironment(&result, "AXIS_RENDERER_BACKEND", "mobileglues");
             putEnvironment(&result, "AXIS_RENDERER_LIBRARY", library);
-            putEnvironment(&result, "POJAVEXEC_EGL", "libGL.so");
-            putEnvironment(&result, "LIBGL_EGL", "libGL.so");
-            putEnvironment(&result, "LIBGL_ES", "2");
+            putEnvironment(&result, "MG_DIR_PATH", configDir);
+            putEnvironment(&result, "MG_COUNT_LAUNCH", "1");
+            putEnvironment(&result, "AMETHYST_RENDERER", "opengles_mobileglues");
+            putEnvironment(&result, "POJAVEXEC_EGL", "libmobileglues.so");
+            putEnvironment(&result, "LIBGL_ES", "3");
+            putEnvironment(&result, "SDL_OPENGL_LIBRARY", library);
+            putEnvironment(&result, "SDL_EGL_LIBRARY", library);
         }
+    } else if (renderer == "gl4es") {
+        const std::string library = nativePath + "/libGL.so";
+        putEnvironment(&result, "AXIS_RENDERER_BACKEND", "gl4es");
+        putEnvironment(&result, "AXIS_RENDERER_LIBRARY", library);
+        putEnvironment(&result, "AMETHYST_RENDERER", "opengles2");
+        putEnvironment(&result, "LIBGL_ES", "2");
+        putEnvironment(&result, "SDL_OPENGL_LIBRARY", library);
+        // GL4ES is the GL implementation, not an EGL implementation.
     }
     return result;
 }
@@ -214,6 +214,11 @@ Java_com_imzyyaxis_launcher_AxisNativeEngine_nativeSpawnJvmProcess(
     }
     if (!linker.empty() && linker != "/system/bin/linker64") return -EPERM;
 
+    // Preserve precise startup diagnostics: a missing Java executable must be
+    // reported as ENOENT before the renderer gate can reject the launch.
+    const std::string executable = linker.empty() ? java : linker;
+    if (access(executable.c_str(), X_OK) != 0) return -errno;
+
     // Build argv/envp and open the log before fork. The child branch then uses
     // only async-signal-safe operations before execve, avoiding allocator and
     // stdio locks inherited from the multi-threaded Android ART process.
@@ -230,7 +235,9 @@ Java_com_imzyyaxis_launcher_AxisNativeEngine_nativeSpawnJvmProcess(
     for (auto& argument : argvStorage) argv.push_back(const_cast<char*>(argument.c_str()));
     argv.push_back(nullptr);
 
-    const std::string renderer = rendererPreference(arguments);
+    const std::string requestedRenderer = rendererPreference(arguments);
+    const std::string renderer = axis::resolveRenderer(requestedRenderer, nativePath);
+    if (renderer.empty()) return -ENODEV;
     const std::vector<std::string> environmentStorage = buildEnvironment(home, work, nativePath, inputSocket, renderer);
     std::vector<char*> environment;
     environment.reserve(environmentStorage.size() + 1);

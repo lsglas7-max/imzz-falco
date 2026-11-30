@@ -1,37 +1,41 @@
-# IMZYY AXIS LAUNCHER LITE — v1.35.1 Native Module Fix
+# IMZYY AXIS LAUNCHER LITE — v1.35.2 AXIS Stability Hardening + GLFW JNI ABI Fix
 
-AXIS is Imzyy’s Minecraft launcher project. This source release carries forward the Java runtime management, Minecraft instance/file installation, Android/Bionic native build pipeline, Skin Studio and per-instance automatic graphics profile work from v1.34.0.
+AXIS remains the launcher, application shell, UI, instance manager, runtime coordinator, file manager, mod/version manager and control surface. This release does not replace AXIS with another launcher.
 
-## What's new in v1.35.1
+## v1.35.2 source corrections
 
-- Fixed the Android LWJGL module-resolution regression found in the hosted Gradle diagnostic: Mojang's `org.lwjgl:lwjgl-glfw` coordinate remains in the logical module set instead of being dropped.
-- The native bundle manager still removes `glfw` and `openal` from the required LWJGL JNI bundle roles because AXIS provides Android `libglfw.so` and OpenAL Soft `libopenal.so` as separate platform libraries. No desktop `liblwjgl_glfw.so` or nonexistent `liblwjgl_openal.so` is made mandatory.
-- Added an Android unit regression test proving that logical GLFW/OpenAL modules are preserved while they are excluded from the JNI bundle's mandatory module set.
+- Corrected `JREUtils.setupBridgeWindow` to the exact Amethyst JNI descriptor `(Ljava/lang/Object;)V`; using Android `Surface` as the Java parameter changes the descriptor and can break native method lookup for `org.lwjgl.glfw`.
+- Added SHA-256 verification for every imported Amethyst native bridge dependency before staging the game bridge.
+- Corrected the bridge contract verifier so it checks the actual LWJGL artifact selector and actual JAR entry path format.
+- Added regression coverage for the `Object` JNI signature to prevent reintroducing the ABI mismatch.
 
-- Fixed the GitHub Actions formatting check that scanned thousands of upstream LWJGL files after the pinned source repository was checked out into `third_party/lwjgl3-android`.
-- `scripts/clean_format.py` now excludes `third_party/` and `vendor/` from first-party formatting checks. AXIS-owned source files remain checked; vendored sources are not rewritten by the formatter.
-- Added `tests/test_clean_format.py` to prove that checked-out third-party files are excluded while project-owned files are still included. The test is part of GitHub Actions unit tests and Python compilation checks.
-- Added the new formatting regression test and exclusion contract to `scripts/verify_project.py`.
-- Added `/third_party/` to `.gitignore` because the CI-only LWJGL checkout is external build input, not part of the AXIS source archive.
+## v1.35.2 changes
 
-## Existing AXIS capabilities carried forward
+- Bumped the application to versionCode 39 and synchronized Android, runtime bridge, desktop module, native stack lock, GitHub Actions artifact names and APK provenance metadata.
+- Added a strict release-metadata verifier so CI rejects mismatched version names, version codes, module JAR names and artifact labels before building the APK.
+- Added unit tests for the release metadata contract and wired them into the existing Python CI suite.
+- Updated the dashboard version label and clarified the runtime status: the AXIS Android runtime host is available, but the Minecraft LWJGL window bridge is not yet device-verified. The UI layout and existing launcher features are retained.
+- Added a source-grounded native-renderer audit and a local-validation report to this archive.
+- Updated the Termux instructions to verify the ZIP and source manifest, run all offline checks, use an `ISI_TOKEN` placeholder through a temporary Git askpass helper, and push without embedding a PAT in the remote URL.
 
-- Minecraft release files, instances, Java runtime import and Android ARM64 JRE bootstrap.
-- Android/Bionic LWJGL 3.3.3 native bundle build and validation, OpenAL Soft packaging and Android GLFW platform build.
-- Compatibility boundary: the standard Minecraft client calls Java `org.lwjgl.glfw`. AXIS carries the Android `libglfw.so` platform library and input bridge, but the replacement Java/JNI LWJGL GLFW adapter is not yet proven end-to-end; fixing the source-format check does not by itself make Minecraft's GLFW initialization playable.
-- Skin Studio model preview and skin import path from v1.34.0.
-- Per-instance automatic graphics profile applied before Minecraft client launch.
+## Existing AXIS features retained
 
-## Verification status
+- Minecraft versions, instances, game assets and library installation.
+- Java runtime import/download and Android/Bionic runtime validation.
+- Embedded JLI host and foreground process lifecycle handling.
+- Android Surface, touch controls, keyboard and mouse input routing.
+- MobileGlues and GL4ES native source-build paths.
+- OpenAL Soft source-build path and LWJGL audio adapter source.
+- Mod/shader workflows, Skin Studio, World Atlas, instance backup and multiplayer invite handoff.
 
-This release fixes the source-formatting exclusion and the exact LWJGL metadata-module assertion failure found in the uploaded GitHub Actions diagnostics. Local source checks and regression tests can verify the formatter's exclusion policy. A green hosted GitHub Actions run and a successfully built APK are **not** claimed until this source is pushed and the actual workflow completes. Minecraft's native window/render/audio/input behavior still requires testing on the target Android device.
+## Important runtime status
 
-## Verify source checksums
+This is a **source/build-hardening update**, not a claim that Minecraft gameplay is already stable. The source contains a pinned Amethyst import/build pipeline and an AXIS-owned Android callback host. The bridge JNI window parameter ABI has been corrected and imported native dependencies are hash-checked, but the generated upstream JAR/native bundle and the complete Java-to-EGL-to-Minecraft flow are not built or device-verified in this environment; the end-to-end game window is not proven end-to-end. MobileGlues/GL4ES are renderer libraries; packaging them does not prove Minecraft has created the correct EGL context or rendered a world. LWJGL 2 coverage, the full Mojang Android/Bionic native dependency set, in-game audio/input, multiplayer join, and sustained device testing remain gates.
 
-After extracting the archive, run:
+The Play flow must continue to report precise errors rather than treating a successful Gradle build, native library package, or JLI process start as proof of a playable Minecraft world. See `docs/GLFW_JNI_ABI_CORRECTION_V1_35.2.md`, `docs/NATIVE_RENDERER_BLOCKER_AUDIT_V1_35.2.md` and `docs/FEATURE_MATRIX.md`.
 
-```bash
-./scripts/verify_source_checksums.sh
-```
+## Validation
 
-The complete ZIP's own SHA-256 is supplied in the sibling `.zip.sha256` file.
+Run `bash scripts/verify_source_checksums.sh`, `python3 -m unittest discover -s tests -p 'test_*.py' -v`, `python3 scripts/clean_format.py --check`, `python3 scripts/verify_workflow_yaml.py .github/workflows/android.yml`, `python3 scripts/verify_release_metadata.py`, `python3 scripts/verify_gradle_bootstrap.py`, `python3 scripts/verify_project.py`, and `python3 scripts/verify_engine_components.py`. GitHub Actions then performs the pinned Android SDK/NDK build, native ELF dependency audit, APK checks and artifact upload.
+
+A green hosted workflow and successful real-device Minecraft world render are not asserted by this source ZIP.

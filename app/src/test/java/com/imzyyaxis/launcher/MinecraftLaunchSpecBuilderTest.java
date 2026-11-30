@@ -109,6 +109,40 @@ public class MinecraftLaunchSpecBuilderTest {
     }
 
     @Test
+    public void androidBridgeReplacesOnlyGlfwAndOpenGlAndRetainsLwjglCore() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            File core = fixture.writeLibrary("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar");
+            File glfw = fixture.writeLibrary("org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar");
+            File opengl = fixture.writeLibrary("org/lwjgl/lwjgl-opengl/3.3.3/lwjgl-opengl-3.3.3.jar");
+            File stb = fixture.writeLibrary("org/lwjgl/lwjgl-stb/3.3.3/lwjgl-stb-3.3.3.jar");
+            File bridge = new File(fixture.runtimeNativeDir, "lwjgl-3.3.3-merged-modules.jar");
+            assertTrue(bridge.createNewFile());
+            JSONObject metadata = fixture.baseMetadata().put("libraries", new org.json.JSONArray()
+                    .put(library("org.lwjgl:lwjgl:3.3.3", "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar"))
+                    .put(library("org.lwjgl:lwjgl-glfw:3.3.3", "org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3.jar"))
+                    .put(library("org.lwjgl:lwjgl-opengl:3.3.3", "org/lwjgl/lwjgl-opengl/3.3.3/lwjgl-opengl-3.3.3.jar"))
+                    .put(library("org.lwjgl:lwjgl-stb:3.3.3", "org/lwjgl/lwjgl-stb/3.3.3/lwjgl-stb-3.3.3.jar")));
+            MinecraftLaunchSpecBuilder.LaunchSpec spec = MinecraftLaunchSpecBuilder.build(
+                    fixture.gameDir, metadata, null, fixture.nativeDir, fixture.runtimeNativeDir,
+                    1280, 720, 384, 1536, "", "", "auto", 60, 1.0f, true, bridge);
+            java.util.List<String> classpath = Arrays.asList(spec.classpath.split(java.util.regex.Pattern.quote(File.pathSeparator)));
+            assertTrue(classpath.contains(core.getCanonicalPath()));
+            assertTrue(classpath.contains(stb.getCanonicalPath()));
+            assertTrue(classpath.contains(bridge.getCanonicalPath()));
+            assertTrue(!classpath.contains(glfw.getCanonicalPath()));
+            assertTrue(!classpath.contains(opengl.getCanonicalPath()));
+        } finally {
+            fixture.delete();
+        }
+    }
+
+    private static JSONObject library(String coordinate, String path) throws Exception {
+        return new JSONObject().put("name", coordinate).put("downloads",
+                new JSONObject().put("artifact", new JSONObject().put("path", path)));
+    }
+
+    @Test
     public void resolvesNativeModulesFromMojangLibraryCoordinates() throws Exception {
         JSONObject metadata = new JSONObject().put("id", "1.20.1").put("libraries", new org.json.JSONArray()
                 .put(new JSONObject().put("name", "org.lwjgl:lwjgl:3.3.3"))
@@ -252,6 +286,15 @@ public class MinecraftLaunchSpecBuilderTest {
             Files.write(new File(gameDir, "assets/indexes/legacy.json").toPath(),
                     "{}".getBytes(StandardCharsets.UTF_8));
             new File(gameDir, "libraries").mkdirs();
+        }
+
+        File writeLibrary(String relative) throws Exception {
+            File file = new File(new File(gameDir, "libraries"), relative);
+            if (!file.getParentFile().isDirectory() && !file.getParentFile().mkdirs()) {
+                throw new IllegalStateException("Unable to create fake Minecraft library directory");
+            }
+            if (!file.createNewFile()) throw new IllegalStateException("Unable to create fake Minecraft library");
+            return file;
         }
 
         JSONObject baseMetadata() throws Exception {

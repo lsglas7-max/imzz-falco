@@ -1,10 +1,10 @@
-IMZYY AXIS LAUNCHER LITE v1.35.1 SOURCE CHECKSUMS
+IMZYY AXIS LAUNCHER LITE v1.35.2 SOURCE CHECKSUMS
 
 SOURCE-FILES.sha256 contains SHA-256 hashes for every packaged source/documentation file
 except SOURCE-FILES.sha256 itself. Verify after extraction with:
 
-  ./scripts/verify_source_checksums.sh
+  bash scripts/verify_source_checksums.sh
 
-The checksum of the complete ZIP archive is intentionally stored outside the archive
-in the sibling file with suffix .zip.sha256. Adding a ZIP's own final hash into that
-same ZIP would change the ZIP bytes and therefore change the hash recursively.
+The complete ZIP's SHA-256 is provided in the sibling .zip.sha256 sidecar. The archive
+cannot contain its own final ZIP hash because changing the ZIP to add that hash would
+change the hash recursively. The native renderer audit is included inside docs/.
