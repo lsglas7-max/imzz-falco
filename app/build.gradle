@@ -17,8 +17,8 @@ android {
         applicationId 'com.imzyyaxis.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 42
-        versionName '1.39.0-game-native-integration'
+        versionCode 39
+        versionName '1.35.2-axis-stability-hardening'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
         externalNativeBuild {
@@ -40,6 +40,17 @@ android {
 
     buildFeatures {
         buildConfig true
+    }
+
+    packaging {
+        jniLibs {
+            // AXIS launches the Bionic JVM as a child process through /system/bin/linker64 and checks
+            // libaxisengine.so, libmobileglues.so, libopenal.so, libpojavexec.so ... as real files in
+            // ApplicationInfo.nativeLibraryDir. Without legacy packaging (the AGP default for minSdk 23+)
+            // the .so files stay inside the APK, that directory is empty and every file check fails with
+            // "libaxisengine.so tidak ditemukan di folder nativeLibraryDir aplikasi".
+            useLegacyPackaging = true
+        }
     }
 
     compileOptions {
@@ -110,6 +121,8 @@ tasks.named('check').configure {
 
 dependencies {
     implementation project(':axis-runtime-bridge')
+    // @Keep is used by the Android-side JNI entry points in JREUtils and CallbackBridge.
+    implementation 'androidx.annotation:annotation:1.11.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.1'
     implementation 'org.apache.commons:commons-compress:1.28.0'
     implementation 'org.tukaani:xz:1.10'

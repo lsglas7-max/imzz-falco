@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -52,6 +53,10 @@ final class InstanceAssetManager {
         File source = new File(staging, "source.bin");
         try {
             copyUri(uri, source, MAX_SOURCE_BYTES);
+            // Resource packs and shader packs share the "Import .JAR / .ZIP" button: a ZIP that is not a
+            // mod is routed to resourcepacks/ or shaderpacks/ so Minecraft lists it in its own menus.
+            JSONObject packResult = importPackArchiveIfApplicable(source, uri, instanceDir, staging);
+            if (packResult != null) return packResult;
             int imported = 0;
             long bytes = 0;
             ArrayList<File> stagedJars = new ArrayList<>();
@@ -108,10 +113,19 @@ final class InstanceAssetManager {
                 }
             }
             if (imported == 0) throw new IllegalArgumentException("Tidak ditemukan file mod .jar yang valid di dalam ZIP.");
+            // Never leave two JARs with the same bytes or the same Fabric mod id in mods/: importing a mod (or a
+            // shared dependency such as Fabric API) twice would otherwise make Fabric Loader abort the game start
+            // with "duplicate mod" instead of opening the Mods menu.
+            Set<String> presentModIds = installedFabricModIds(modsDir);
+            JSONArray skipped = new JSONArray();
             try {
                 for (int i = 0; i < stagedJars.size(); i++) {
+                    File stagedJar = stagedJars.get(i);
+                    if (hasIdenticalJar(modsDir, stagedJar)) { skipped.put(stagedNames.get(i)); continue; }
+                    String stagedModId = fabricModId(stagedJar);
+                    if (!stagedModId.isEmpty() && !presentModIds.add(stagedModId)) { skipped.put(stagedNames.get(i)); continue; }
                     File destination = uniqueFile(modsDir, stagedNames.get(i));
-                    moveReplace(stagedJars.get(i), destination);
+                    moveReplace(stagedJar, destination);
                     committedFiles.add(destination);
                 }
             } catch (Exception commitError) {
@@ -121,13 +135,142 @@ final class InstanceAssetManager {
             JSONObject result = new JSONObject();
             result.put("ok", true);
             result.put("kind", "mods");
-            result.put("count", imported);
+            result.put("count", committedFiles.size());
+            result.put("skipped", skipped);
             result.put("bytes", bytes);
-            result.put("message", imported + " file JAR berhasil diperiksa dan dimasukkan ke folder mods instance.");
+            String message = committedFiles.size() + " file JAR berhasil diperiksa dan dimasukkan ke folder mods instance.";
+            if (skipped.length() > 0) {
+                message += " " + skipped.length() + " file dilewati karena mod yang sama (isi file atau ID mod) sudah terpasang, supaya game tidak crash karena mod ganda.";
+            }
+            result.put("message", message);
             return result;
         } finally {
             deleteTree(staging);
         }
+    }
+
+    /**
+     * Installs a vanilla resource pack (pack.mcmeta + assets/) into resourcepacks/ or a shader pack
+     * (shaders/) into shaderpacks/. Returns null when the archive is not a pack, so the regular mod
+     * import continues. Mods (fabric/quilt/forge metadata or .class files) are never treated as packs.
+     * A single wrapper folder ("PackName/pack.mcmeta"), common in downloaded ZIPs, is stripped because
+     * Minecraft only reads packs whose pack.mcmeta is at the ZIP root. options.txt is never modified.
+     */
+    private JSONObject importPackArchiveIfApplicable(File source, Uri uri, File instanceDir, File staging) throws Exception {
+        final int maxScan = 400_000;
+        boolean rootMcmeta = false, rootAssets = false, rootData = false, rootShaders = false, modMarker = false;
+        java.util.LinkedHashSet<String> topLevel = new java.util.LinkedHashSet<>();
+        String wrapper = null;
+        boolean wrapperMcmeta = false, wrapperAssets = false, wrapperShaders = false;
+        try (ZipFile zip = new ZipFile(source)) {
+            if (zip.getEntry("modrinth.index.json") != null) return null;
+            int scanned = 0;
+            for (ZipEntry entry : java.util.Collections.list(zip.entries())) {
+                if (++scanned > maxScan) throw new IllegalStateException("ZIP memiliki terlalu banyak entry.");
+                String name = entry.getName().replace('\\', '/');
+                if (name.startsWith("__MACOSX/")) continue;
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (lower.equals("fabric.mod.json") || lower.equals("quilt.mod.json") || lower.equals("meta-inf/mods.toml")
+                        || lower.equals("meta-inf/neoforge.mods.toml") || lower.equals("mcmod.info")
+                        || (!entry.isDirectory() && lower.endsWith(".class"))) { modMarker = true; break; }
+                int slash = name.indexOf('/');
+                String first = slash < 0 ? name : name.substring(0, slash);
+                if (!first.isEmpty()) topLevel.add(first);
+                if (name.equals("pack.mcmeta")) rootMcmeta = true;
+                else if (name.startsWith("assets/")) rootAssets = true;
+                else if (name.startsWith("data/")) rootData = true;
+                else if (name.startsWith("shaders/")) rootShaders = true;
+            }
+            if (modMarker) return null;
+            if (topLevel.size() == 1 && !rootMcmeta && !rootAssets && !rootData && !rootShaders) {
+                wrapper = topLevel.iterator().next();
+                for (ZipEntry entry : java.util.Collections.list(zip.entries())) {
+                    String name = entry.getName().replace('\\', '/');
+                    if (name.equals(wrapper + "/pack.mcmeta")) wrapperMcmeta = true;
+                    else if (name.startsWith(wrapper + "/assets/")) wrapperAssets = true;
+                    else if (name.startsWith(wrapper + "/shaders/")) wrapperShaders = true;
+                }
+            }
+        }
+        String prefix;
+        boolean shader;
+        if (rootMcmeta && rootAssets) { prefix = ""; shader = false; }
+        else if (rootMcmeta && rootData) {
+            throw new IllegalArgumentException("ZIP ini adalah data pack (berisi data/ tanpa assets/), bukan resource pack. Pasang data pack lewat folder datapacks di dunia Minecraft.");
+        }
+        else if (wrapper != null && wrapperMcmeta && wrapperAssets) { prefix = wrapper + "/"; shader = false; }
+        else if (rootShaders && !rootMcmeta) { prefix = ""; shader = true; }
+        else if (wrapper != null && wrapperShaders && !wrapperMcmeta) { prefix = wrapper + "/"; shader = true; }
+        else return null;
+
+        if (!shader) {
+            try (ZipFile zip = new ZipFile(source)) {
+                ZipEntry mcmeta = zip.getEntry(prefix + "pack.mcmeta");
+                if (mcmeta == null || mcmeta.isDirectory() || mcmeta.getSize() > 1024L * 1024L) throw new IllegalArgumentException("pack.mcmeta tidak ditemukan atau ukurannya tidak valid.");
+                JSONObject meta;
+                try (InputStream in = zip.getInputStream(mcmeta)) {
+                    String text = new String(readLimited(in, 1024L * 1024L), StandardCharsets.UTF_8);
+                    if (text.startsWith("\uFEFF")) text = text.substring(1);
+                    meta = new JSONObject(text);
+                } catch (JSONException broken) {
+                    throw new IllegalArgumentException("pack.mcmeta rusak (bukan JSON valid), Minecraft akan menolak resource pack ini.");
+                }
+                JSONObject pack = meta.optJSONObject("pack");
+                if (pack == null || !(pack.has("pack_format") || pack.has("min_format") || pack.has("supported_formats"))) {
+                    throw new IllegalArgumentException("pack.mcmeta tidak memiliki pack_format; ini bukan resource pack Minecraft yang valid.");
+                }
+            }
+        }
+
+        String folderName = shader ? "shaderpacks" : "resourcepacks";
+        File folder = new File(instanceDir, folderName);
+        ensureDirectory(folder);
+        String name = safeName(displayName(uri, shader ? "shaderpack.zip" : "resourcepack.zip"));
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".zip")) name += ".zip";
+        File ready = source;
+        if (!prefix.isEmpty()) {
+            ready = new File(staging, "repacked.zip");
+            long total = 0;
+            byte[] buffer = new byte[65536];
+            try (ZipFile zip = new ZipFile(source);
+                 java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(new java.io.BufferedOutputStream(new FileOutputStream(ready)))) {
+                for (ZipEntry entry : java.util.Collections.list(zip.entries())) {
+                    String entryName = entry.getName().replace('\\', '/');
+                    if (!entryName.startsWith(prefix) || entryName.length() == prefix.length()) continue;
+                    String relative = safeArchivePath(entryName.substring(prefix.length()));
+                    out.putNextEntry(new ZipEntry(relative));
+                    if (!entry.isDirectory()) {
+                        try (InputStream in = zip.getInputStream(entry)) {
+                            int read;
+                            while ((read = in.read(buffer)) != -1) {
+                                total += read;
+                                if (total > MAX_SOURCE_BYTES) throw new IllegalStateException("Isi ZIP melewati batas aman.");
+                                out.write(buffer, 0, read);
+                            }
+                        }
+                    }
+                    out.closeEntry();
+                }
+            }
+        }
+        File destination = uniqueFile(folder, name);
+        File temporary = new File(folder, destination.getName() + ".part");
+        try {
+            Files.copy(ready.toPath(), temporary.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            moveReplace(temporary, destination);
+        } finally {
+            temporary.delete();
+        }
+        JSONObject result = new JSONObject();
+        result.put("ok", true);
+        result.put("kind", shader ? "shaders" : "resourcepacks");
+        result.put("count", 1);
+        result.put("bytes", destination.length());
+        result.put("file", destination.getName());
+        result.put("message", shader
+                ? "Shaderpack \"" + destination.getName() + "\" dipasang di folder shaderpacks/ instance. Pilih di menu Shaders milik shader mod (Iris/OptiFine)."
+                : "Resource pack \"" + destination.getName() + "\" dipasang di folder resourcepacks/ dan akan muncul di Minecraft: Options > Resource Packs. Pengaturan game tidak diubah.");
+        return result;
     }
 
     JSONObject importMrpack(Uri uri, File instanceDir, String minecraftVersion, String loader) throws Exception {
@@ -542,6 +685,7 @@ final class InstanceAssetManager {
         JSONObject out = new JSONObject();
         out.put("mods", listFiles(new File(instanceDir, "mods"), ".jar"));
         out.put("shaders", listFiles(new File(instanceDir, "shaderpacks"), null));
+        out.put("resourcepacks", listFiles(new File(instanceDir, "resourcepacks"), null));
         out.put("controls", listFiles(new File(instanceDir, "controls/imported"), ".json"));
         File stateFile = new File(instanceDir, ".axis-shader-optimization/state.json");
         boolean optimizationEnabled = false;
@@ -570,6 +714,7 @@ final class InstanceAssetManager {
         String extension;
         if ("mod".equals(type)) { folder = "mods"; extension = ".jar"; }
         else if ("shader".equals(type)) { folder = "shaderpacks"; extension = null; }
+        else if ("resourcepack".equals(type)) { folder = "resourcepacks"; extension = null; }
         else if ("control".equals(type)) { folder = "controls/imported"; extension = ".json"; }
         else throw new IllegalArgumentException("Jenis aset tidak dikenal.");
         String safe = safeName(name);
@@ -607,6 +752,45 @@ final class InstanceAssetManager {
         if (compact.contains("controllayout") || compact.contains("layers") || compact.contains("controlstyle")) return "Zalith-compatible JSON (source preserved)";
         if (compact.contains("controlmap") || compact.contains("mcontrol") || compact.contains("buttondrawer") || compact.contains("joystick")) return "Pojav/FoldCraft-like JSON (source preserved)";
         return "Generic JSON (source preserved)";
+    }
+
+    /** Fabric mod id ("id" in fabric.mod.json) of a JAR, or "" for non-Fabric/unreadable files. */
+    private String fabricModId(File jar) {
+        try (ZipFile zip = new ZipFile(jar)) {
+            ZipEntry entry = zip.getEntry("fabric.mod.json");
+            if (entry == null || entry.isDirectory() || entry.getSize() > 1024L * 1024L) return "";
+            try (InputStream in = zip.getInputStream(entry)) {
+                String text = new String(readLimited(in, 1024L * 1024L), StandardCharsets.UTF_8);
+                if (text.startsWith("\uFEFF")) text = text.substring(1);
+                return new JSONObject(text).optString("id", "");
+            }
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private Set<String> installedFabricModIds(File modsDir) {
+        Set<String> ids = new java.util.HashSet<>();
+        File[] jars = modsDir.listFiles();
+        if (jars == null) return ids;
+        for (File jar : jars) {
+            if (!jar.isFile() || !jar.getName().toLowerCase(Locale.ROOT).endsWith(".jar")) continue;
+            String id = fabricModId(jar);
+            if (!id.isEmpty()) ids.add(id);
+        }
+        return ids;
+    }
+
+    private boolean hasIdenticalJar(File modsDir, File candidate) throws Exception {
+        File[] existing = modsDir.listFiles();
+        if (existing == null) return false;
+        String hash = null;
+        for (File file : existing) {
+            if (!file.isFile() || !file.getName().toLowerCase(Locale.ROOT).endsWith(".jar") || file.length() != candidate.length()) continue;
+            if (hash == null) hash = digest(candidate, "SHA-1");
+            if (hash.equalsIgnoreCase(digest(file, "SHA-1"))) return true;
+        }
+        return false;
     }
 
     private boolean looksLikeModJar(ZipFile zip) {
@@ -886,7 +1070,10 @@ final class InstanceAssetManager {
     }
 
     private void deleteTree(File file) {
-        if (file == null || !file.exists()) return;
+        if (file == null) return;
+        // Never follow the symlinks that connect instance/<folder> to instance/.minecraft/<folder>.
+        if (Files.isSymbolicLink(file.toPath())) { file.delete(); return; }
+        if (!file.exists()) return;
         if (file.isDirectory()) { File[] children = file.listFiles(); if (children != null) for (File child : children) deleteTree(child); }
         file.delete();
     }

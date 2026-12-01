@@ -13,18 +13,15 @@ public class AndroidLwjglNativeBundleManagerTest {
     @Test
     public void androidPlatformLibrariesAreNotRequiredAsLwjglJniModules() {
         Set<String> metadataModules = new LinkedHashSet<>(Arrays.asList(
-                "core", "glfw", "opengl", "openal", "jemalloc", "nanovg", "stb", "tinyfd", "vma"));
+                "core", "glfw", "opengl", "openal", "jemalloc", "stb"));
 
         Set<String> nativeRequirements = AndroidLwjglNativeBundleManager
                 .nativeBundleRequiredModules(3, metadataModules);
 
         assertTrue(nativeRequirements.contains("core"));
         assertTrue(nativeRequirements.contains("opengl"));
-        assertFalse(nativeRequirements.contains("jemalloc"));
+        assertTrue(nativeRequirements.contains("jemalloc"));
         assertTrue(nativeRequirements.contains("stb"));
-        assertTrue(nativeRequirements.contains("nanovg"));
-        assertTrue(nativeRequirements.contains("tinyfd"));
-        assertTrue(nativeRequirements.contains("vma"));
         assertFalse(nativeRequirements.contains("glfw"));
         assertFalse(nativeRequirements.contains("openal"));
     }

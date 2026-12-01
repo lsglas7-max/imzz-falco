@@ -15,7 +15,11 @@ SUFFIXES = {
 }
 # Do not rewrite or enforce AXIS formatting rules on vendored/upstream sources.
 # GitHub Actions checks out pinned LWJGL under third_party/ before this check.
-EXCLUDED_PARTS = {".git", ".gradle", "build", "dist", "third_party", "vendor"}
+# The Amethyst bridge importer also copies its upstream license verbatim into
+# app assets; license texts must remain byte-for-byte faithful to upstream.
+EXCLUDED_PARTS = {
+    ".git", ".gradle", "build", "dist", "third_party", "third_party_licenses", "vendor"
+}
 
 def collect_files(root: Path = ROOT) -> list[Path]:
     files: list[Path] = []

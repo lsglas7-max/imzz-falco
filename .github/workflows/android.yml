@@ -1,4 +1,4 @@
-name: Build IMZYY AXIS Launcher Lite v1.39.0 APK
+name: Build IMZYY AXIS Launcher Lite v1.35.2 APK
 
 on:
   push:
@@ -38,36 +38,97 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Set up Android SDK command-line tools
+      - name: Set up Android SDK and install the pinned toolchain
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools'
-
-      - name: Install pinned Android build packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          # AXIS compileSdk is 35. Android 37 is not needed for this build.
-          # Keep package IDs as individual quoted SDK-style arguments.
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;36.0.0" \
-            "ndk;28.2.13676358" \
-            "ndk;27.3.13750724" \
-            "cmake;3.22.1"
-          sdkmanager --list_installed
+          packages: 'platforms;android-35 platforms;android-37.0 build-tools;36.0.0 ndk;28.2.13676358 ndk;27.3.13750724 cmake;3.22.1'
 
       - name: Verify Android SDK toolchain
         shell: bash
         run: |
           set -euo pipefail
           test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/platforms/android-37.0"
           test -x "$ANDROID_HOME/build-tools/36.0.0/aapt"
           test -x "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          test -x "$ANDROID_HOME/ndk/27.3.13750724/ndk-build"
+          test -x "$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           test -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake"
           "$ANDROID_HOME/cmake/3.22.1/bin/cmake" --version
-          sdkmanager --list_installed | grep -E 'platforms;android-35|build-tools;36.0.0|ndk;28.2.13676358|ndk;27.3.13750724|cmake;3.22.1'
+          sdkmanager --list_installed | grep -E 'platforms;android-35|platforms;android-37\.0|build-tools;36.0.0|ndk;28.2.13676358|ndk;27.3.13750724|cmake;3.22.1'
+
+      - name: Checkout pinned Amethyst Android GLFW/EGL compatibility source
+        uses: actions/checkout@v7
+        with:
+          repository: AngelAuraMC/Amethyst-Android
+          # Fetch the branch history first, then detach at the immutable source pin.
+          # This avoids relying on a short-SHA fetch refspec in shallow mode.
+          ref: v3_openjdk
+          fetch-depth: 0
+          path: third_party/Amethyst-Android
+          submodules: false
+          persist-credentials: false
+
+      - name: Pin Amethyst commit and initialize recursive submodules over HTTPS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          UPSTREAM="$GITHUB_WORKSPACE/third_party/Amethyst-Android"
+          EXPECTED_COMMIT="9423d60"
+          test -d "$UPSTREAM/.git"
+
+          # Keep the source immutable even though checkout fetched the branch.
+          git -C "$UPSTREAM" checkout --detach "$EXPECTED_COMMIT"
+          ACTUAL_COMMIT="$(git -C "$UPSTREAM" rev-parse HEAD)"
+          if [[ "$ACTUAL_COMMIT" != "$EXPECTED_COMMIT"* ]]; then
+            echo "Amethyst source pin mismatch: expected $EXPECTED_COMMIT, got $ACTUAL_COMMIT" >&2
+            exit 1
+          fi
+          echo "Amethyst source pinned to $ACTUAL_COMMIT"
+
+          # Some nested .gitmodules entries still use SSH/scp-style GitHub URLs.
+          # Public CI checkouts must use HTTPS and must not require deploy keys.
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+          git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://github.com/".insteadOf "git://github.com/"
+          git -C "$UPSTREAM" submodule sync --recursive
+
+          SUBMODULES_READY=false
+          for attempt in 1 2 3; do
+            LOG="$RUNNER_TEMP/axis-amethyst-submodules-attempt-$attempt.log"
+            echo "Initializing Amethyst recursive submodules (attempt $attempt/3)"
+            if GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 \
+              git -C "$UPSTREAM" -c protocol.version=2 submodule update --init --recursive --jobs 4 2>&1 | tee "$LOG"; then
+              SUBMODULES_READY=true
+              break
+            fi
+            echo "Amethyst submodule initialization attempt $attempt failed; see $LOG" >&2
+            if [[ "$attempt" -lt 3 ]]; then
+              sleep $((attempt * 8))
+            fi
+          done
+
+          if [[ "$SUBMODULES_READY" != true ]]; then
+            echo "Amethyst recursive submodule checkout failed after 3 attempts." >&2
+            git -C "$UPSTREAM" submodule status --recursive || true
+            exit 1
+          fi
+
+          git -C "$UPSTREAM" submodule status --recursive
+          if git -C "$UPSTREAM" submodule status --recursive | grep -Eq '^[+-U]'; then
+            echo "One or more Amethyst submodules are uninitialized or at an unexpected revision." >&2
+            exit 1
+          fi
+
+      - name: Build and import selective Amethyst LWJGL 3 Android bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          bash scripts/build_amethyst_glfw_bridge.sh "$GITHUB_WORKSPACE/third_party/Amethyst-Android"
+          python3 scripts/verify_axis_game_bridge.py --require-generated
+          test -s app/src/main/jniLibs/arm64-v8a/libpojavexec.so
+          test -s app/src/main/assets/runtime/axis-game-bridge/lwjgl-3.3.3-merged-modules.jar
+          test -s app/src/main/assets/runtime/axis-game-bridge/lwjgl-3.4.1-merged-modules.jar
 
       - name: Checkout pinned Android/Bionic LWJGL source
         uses: actions/checkout@v7
@@ -87,30 +148,12 @@ jobs:
       - name: Build and package pinned LWJGL 3.3.3 Android/Bionic ARM64 natives
         shell: bash
         run: |
-          set -uo pipefail
-          # Let apt retry its own transient index/package downloads.
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update || exit $?
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y ant || exit $?
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ant
           export JAVA8_HOME="$JAVA_HOME"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          # Ant may resolve artifacts from remote repositories. Retry only network
-          # failures; a deterministic compiler or source error must fail immediately.
-          for attempt in 1 2 3; do
-            bash scripts/build_android_lwjgl_bundle.sh "$GITHUB_WORKSPACE/third_party/lwjgl3-android" 2>&1 | tee "$RUNNER_TEMP/axis-lwjgl-build.log"
-            status=${PIPESTATUS[0]}
-            if [ "$status" -eq 0 ]; then
-              break
-            fi
-            if [ "$attempt" -lt 3 ] && grep -Eiq \
-              'Received status code (429|5[0-9][0-9])|HTTP (429|5[0-9][0-9])|Could not GET|Could not HEAD|Could not resolve|Could not transfer|Read timed out|SocketTimeoutException|Connection reset|Connection refused|Connection timed out|Failed to connect|Remote host terminated|remote end hung up|early EOF|RPC failed|curl 56|GnuTLS|UnknownHostException|Temporary failure in name resolution|Network is unreachable|TLS handshake timeout' \
-              "$RUNNER_TEMP/axis-lwjgl-build.log"; then
-              echo "LWJGL build hit a temporary repository/network error (attempt $attempt/3); retrying." >&2
-              cp "$RUNNER_TEMP/axis-lwjgl-build.log" "$RUNNER_TEMP/axis-lwjgl-build-attempt-$attempt.log"
-              sleep $((attempt * 45))
-              continue
-            fi
-            exit "$status"
-          done
+          bash scripts/build_android_lwjgl_bundle.sh "$GITHUB_WORKSPACE/third_party/lwjgl3-android"
           BUNDLE="app/src/main/assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip"
           test -s "$BUNDLE"
           python3 - "$BUNDLE" <<'PYBUNDLE'
@@ -127,8 +170,6 @@ jobs:
                   raise SystemExit(f"LWJGL bundle missing JNI modules: {sorted(missing)}")
               if "openal" in modules:
                   raise SystemExit("OpenAL Soft is libopenal.so from app CMake, not an LWJGL module role")
-              if "jemalloc" in modules:
-                  raise SystemExit("Pinned Android/Bionic LWJGL uses the system allocator; jemalloc is not a native module")
               if manifest.get("abi") != "arm64-v8a" or manifest.get("lwjglVersion") != "3.3.3":
                   raise SystemExit("LWJGL bundle ABI/version manifest mismatch")
               paths = {item.get("path") for item in manifest.get("libraries", [])}
@@ -136,94 +177,6 @@ jobs:
                   raise SystemExit("LWJGL bundle is missing the required core/OpenGL native files")
           print("Pinned Android LWJGL bundle manifest and native files: PASS")
           PYBUNDLE
-
-      - name: Checkout pinned Amethyst GLFW and Android native bridge sources
-        uses: actions/checkout@v7
-        with:
-          repository: AngelAuraMC/Amethyst-Android
-          ref: 7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc
-          path: third_party/amethyst-android
-          submodules: false
-          persist-credentials: false
-
-      - name: Fetch pinned Amethyst submodules with retry and diagnostics
-        working-directory: third_party/amethyst-android
-        shell: bash
-        run: |
-          set -euo pipefail
-          EXPECTED_AMETHYST_COMMIT="7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc"
-          ACTUAL_AMETHYST_COMMIT="$(git rev-parse HEAD)"
-          test "$ACTUAL_AMETHYST_COMMIT" = "$EXPECTED_AMETHYST_COMMIT"
-          git submodule sync --recursive
-          for attempt in 1 2 3; do
-            if git submodule update --init --recursive --jobs 4; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "Amethyst submodule checkout failed after 3 attempts." >&2
-              git submodule status --recursive || true
-              exit 1
-            fi
-            echo "Amethyst submodule checkout failed (attempt $attempt/3); retrying." >&2
-            sleep $((attempt * 10))
-          done
-          git submodule status --recursive | tee "$RUNNER_TEMP/amethyst-submodule-status.txt"
-          if grep -Eq '^[+-U]' "$RUNNER_TEMP/amethyst-submodule-status.txt"; then
-            echo "One or more Amethyst submodules are not at the pinned gitlink revision." >&2
-            exit 1
-          fi
-
-      - name: Set up JDK 21 for the Amethyst GLFW compatibility build
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Build only Amethyst GLFW stub and Android native bridge outputs
-        working-directory: third_party/amethyst-android
-        shell: bash
-        run: |
-          set -uo pipefail
-          test "$(git rev-parse HEAD)" = "7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc" || {
-            echo "Amethyst checkout does not match the pinned revision." >&2
-            exit 1
-          }
-          # The Amethyst build downloads Gradle/Maven dependencies too. Retry only
-          # transient repository/network failures; source/compiler errors fail fast.
-          for attempt in 1 2 3; do
-            ./gradlew --no-daemon --stacktrace --warning-mode=all --console=plain \
-              :jre_lwjgl3glfw:build \
-              :app_pojavlauncher:externalNativeBuildDebug \
-              :app_pojavlauncher:mergeDebugNativeLibs 2>&1 | tee "$RUNNER_TEMP/axis-amethyst-gradle-build.log"
-            status=${PIPESTATUS[0]}
-            if [ "$status" -eq 0 ]; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ] && grep -Eiq \
-              'Received status code (429|5[0-9][0-9])|HTTP (429|5[0-9][0-9])|Could not GET|Could not HEAD|Could not resolve|Could not transfer|Read timed out|SocketTimeoutException|Connection reset|Connection refused|Connection timed out|Failed to connect|Remote host terminated|remote end hung up|early EOF|RPC failed|curl 56|GnuTLS|UnknownHostException|Temporary failure in name resolution|Network is unreachable|TLS handshake timeout' \
-              "$RUNNER_TEMP/axis-amethyst-gradle-build.log"; then
-              echo "Amethyst Gradle build hit a temporary repository/network error (attempt $attempt/3); retrying." >&2
-              cp "$RUNNER_TEMP/axis-amethyst-gradle-build.log" \
-                "$RUNNER_TEMP/axis-amethyst-gradle-build-attempt-$attempt.log"
-              sleep $((attempt * 45))
-              continue
-            fi
-            exit "$status"
-          done
-          exit 1
-
-      - name: Package pinned Amethyst GLFW/JNI/EGL bridge into AXIS APK inputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/package_amethyst_android_backend.py \
-            --upstream third_party/amethyst-android --project-root .
-          test -s app/src/main/assets/runtime/axis-amethyst/backend-manifest.json
-          test -s app/src/main/assets/runtime/axis-amethyst/lwjgl/3.3.3/lwjgl-3.3.3-merged-modules.jar
-          test -s app/src/main/jniLibs/arm64-v8a/libpojavexec.so
-          test -s app/src/main/jniLibs/arm64-v8a/libandroidnsbypass.so
-          test -s app/src/main/jniLibs/arm64-v8a/libbytehook.so
-          test -s app/src/main/jniLibs/arm64-v8a/libexithook.so
 
       - name: Restore JDK 17 for the Android/Gradle build
         uses: actions/setup-java@v6
@@ -246,6 +199,11 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iapp/src/main/cpp tests/axis_input_router_test.cpp -o /tmp/axis-input-router-test
           /tmp/axis-input-router-test
 
+      - name: Verify strict Android renderer selection
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp tests/axis_renderer_selection_test.cpp -o /tmp/axis-renderer-selection-test
+          /tmp/axis-renderer-selection-test
+
       - name: Compile child-JVM bridge for Java 8 compatibility
         run: |
           mkdir -p /tmp/axis-bridge-java8
@@ -257,10 +215,8 @@ jobs:
             axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGlfwAndroidBackend.java \
             axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisAndroidGameLoop.java \
             axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisOpenALAudioHost.java \
-            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapter.java \
-            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGameBootstrap.java
+            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapter.java
           javap -verbose -classpath /tmp/axis-bridge-java8 com.imzyyaxis.runtime.AxisRuntimeBridge | grep -F "major version: 52"
-          javap -verbose -classpath /tmp/axis-bridge-java8 com.imzyyaxis.runtime.AxisGameBootstrap | grep -F "major version: 52"
 
       - name: Smoke test Java to JNI to native input queue and child JVM event consumer
         run: |
@@ -275,9 +231,6 @@ jobs:
             tests/jni-stubs/org/json/JSONObject.java \
             tests/jni-stubs/org/json/JSONArray.java \
             tests/jni-stubs/android/view/Surface.java \
-            tests/jni-stubs/android/app/Application.java \
-            tests/jni-stubs/org/lwjgl/glfw/CallbackBridge.java \
-            app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java \
             app/src/main/java/git/artdeell/mojoexec/MojoExec.java \
             app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFWCursor.java \
             app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFW.java \
@@ -292,7 +245,6 @@ jobs:
             axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisAndroidGameLoop.java \
             axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisOpenALAudioHost.java \
             axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapter.java \
-            axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisGameBootstrap.java \
             axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisLwjglEventConsumerTest.java \
             axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisTouchControllerTest.java \
             axis-runtime-bridge/src/test/java/com/imzyyaxis/runtime/AxisAndroidGameLoopTest.java \
@@ -318,12 +270,13 @@ jobs:
           ./scripts/verify_source_checksums.sh
           python3 scripts/clean_format.py --check
           python3 scripts/verify_workflow_yaml.py .github/workflows/android.yml
+          python3 scripts/verify_release_metadata.py
           python3 scripts/verify_gradle_bootstrap.py
           python3 scripts/verify_project.py
           python3 scripts/verify_engine_components.py
-          python3 scripts/verify_amethyst_backend.py
-          python3 -m unittest tests/test_amethyst_backend_packager.py tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py -v
-          python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/package_amethyst_android_backend.py scripts/verify_engine_components.py scripts/verify_amethyst_backend.py tests/test_amethyst_backend_packager.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_clean_format.py
+          python3 scripts/verify_axis_game_bridge.py --require-generated
+          python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v
+          python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/verify_engine_components.py scripts/verify_release_metadata.py scripts/import_amethyst_glfw_bridge.py tests/test_release_metadata.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_clean_format.py
           node --check app/src/main/assets/axis.js
           test -s app/src/main/assets/axis-premium.css
           grep -q 'href="axis-premium.css"' app/src/main/assets/index.html
@@ -342,15 +295,19 @@ jobs:
           test -s app/src/main/java/com/imzyyaxis/launcher/AxisEmbeddedGameHost.java
           test -s app/src/main/cpp/axis_embedded_jvm.cpp
           test -s app/src/main/cpp/axis_surface_bridge.cpp
+          test -s app/src/main/java/org/lwjgl/glfw/CallbackBridge.java
+          test -s app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java
+          test -s app/src/main/java/com/imzyyaxis/launcher/AxisAndroidGameBridgeAssets.java
+          test -s scripts/import_amethyst_glfw_bridge.py
+          test -s scripts/build_amethyst_glfw_bridge.sh
+          test -s scripts/verify_axis_game_bridge.py
+          test -s app/src/main/jniLibs/arm64-v8a/libpojavexec.so
+          test -s app/src/main/assets/runtime/axis-game-bridge/manifest.json
+          grep -q 'OUTPUT_NAME axis_mojo_glfw' app/src/main/cpp/CMakeLists.txt
+          grep -q 'System.loadLibrary("axis_mojo_glfw")' app/src/main/java/git/artdeell/dnbootstrap/glfw/GLFW.java
           test -s scripts/build_android_lwjgl_bundle.sh
           test -s app/src/main/assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip
           test -s app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
-          test -s app/src/main/java/com/imzyyaxis/launcher/AxisAmethystBackendInstaller.java
-          test -s app/src/main/java/org/lwjgl/glfw/CallbackBridge.java
-          test -s app/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java
-          test -s scripts/package_amethyst_android_backend.py
-          test -s scripts/verify_amethyst_backend.py
-          test -s tests/test_amethyst_backend_packager.py
           test -s app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java
           test -s app/src/test/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizerTest.java
           grep -q 'quickPlayMultiplayer' app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
@@ -365,9 +322,6 @@ jobs:
           grep -q 'applyAutomaticPerformanceProfile(gameDir, performanceProfile)' app/src/main/java/com/imzyyaxis/launcher/AxisBackend.java
           grep -q 'eglSwapInterval' app/src/main/java/com/imzyyaxis/launcher/AxisEglContextHost.java
           test -s docs/THIRD_PARTY.md
-          test -s docs/LOCAL_VALIDATION_V1_37.0.md
-          test -s docs/LOCAL_VALIDATION_V1_38.0.md
-          test -s docs/LOCAL_VALIDATION_V1_39.0.md
           test -s docs/LOCAL_VALIDATION_V1_32.0.md
           test -s tests/test_runtime_bootstrap.py
           test -s docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md
@@ -429,9 +383,7 @@ jobs:
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ] && grep -Eiq \
-              'Received status code (429|5[0-9][0-9])|HTTP (429|5[0-9][0-9])|Could not GET|Could not HEAD|Could not resolve|Could not transfer|Read timed out|SocketTimeoutException|Connection reset|Connection refused|Connection timed out|Failed to connect|Remote host terminated|remote end hung up|early EOF|RPC failed|curl 56|GnuTLS|UnknownHostException|Temporary failure in name resolution|Network is unreachable|TLS handshake timeout' \
-              "$RUNNER_TEMP/axis-gradle-build.log"; then
+            if [ "$attempt" -lt 3 ] && grep -Eq 'Received status code (429|5[0-9][0-9])|Could not GET|Could not HEAD|Read timed out|Connection reset|Remote host terminated' "$RUNNER_TEMP/axis-gradle-build.log"; then
               echo "Gradle gagal karena jaringan repository (percobaan $attempt/3). Coba lagi setelah jeda."
               cp "$RUNNER_TEMP/axis-gradle-build.log" "$RUNNER_TEMP/axis-gradle-build-attempt-$attempt.log"
               sleep $((attempt * 45))
@@ -445,15 +397,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-build-diagnostics
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.35.2-build-diagnostics
           path: |
             ${{ runner.temp }}/axis-gradle-build.log
             ${{ runner.temp }}/axis-gradle-build-attempt-*.log
-            ${{ runner.temp }}/axis-amethyst-gradle-build.log
-            ${{ runner.temp }}/axis-amethyst-gradle-build-attempt-*.log
             ${{ runner.temp }}/axis-gradle-wrapper.log
-            ${{ runner.temp }}/axis-lwjgl-build.log
-            ${{ runner.temp }}/axis-lwjgl-build-attempt-*.log
             app/build/reports/
             app/build/outputs/logs/
           if-no-files-found: warn
@@ -481,47 +429,9 @@ jobs:
           test "$(unzip -l "$APK" | grep -c 'classes.dex')" -ge 1
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libaxisengine.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libopenal.so"
-          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libng_gl4es.so"
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libGL.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libmobileglues.so"
-          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libglfw.so"
-          BUNDLE_ASSET="assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip"
-          unzip -Z1 "$APK" | grep -Fx "$BUNDLE_ASSET"
-          BUNDLE_ZIP="$RUNNER_TEMP/axis-lwjgl-android-3.3.3-arm64.zip"
-          unzip -p "$APK" "$BUNDLE_ASSET" > "$BUNDLE_ZIP"
-          python3 - "$BUNDLE_ZIP" <<'PYAPK'
-          import hashlib, json, struct, sys, zipfile
-          bundle_path = sys.argv[1]
-          with zipfile.ZipFile(bundle_path) as bundle:
-              bad = bundle.testzip()
-              if bad:
-                  raise SystemExit(f"Embedded LWJGL bundle ZIP integrity failed: {bad}")
-              manifest = json.loads(bundle.read("axis-lwjgl-android.json"))
-              if manifest.get("platform") != "android-bionic" or manifest.get("abi") != "arm64-v8a":
-                  raise SystemExit("Embedded LWJGL bundle platform/ABI mismatch")
-              if manifest.get("lwjglMajor") != 3 or manifest.get("lwjglVersion") != "3.3.3":
-                  raise SystemExit("Embedded LWJGL bundle version mismatch")
-              modules = set(manifest.get("modules", []))
-              if not {"core", "opengl"}.issubset(modules):
-                  raise SystemExit(f"Embedded LWJGL bundle is missing core modules: {sorted({ 'core', 'opengl' } - modules)}")
-              if "jemalloc" in modules:
-                  raise SystemExit("Embedded Android/Bionic bundle must use the LWJGL system allocator, not jemalloc")
-              names = set()
-              for item in manifest.get("libraries", []):
-                  path = item["path"]
-                  name = path.rsplit("/", 1)[-1]
-                  data = bundle.read(path)
-                  if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
-                      raise SystemExit(f"Embedded LWJGL library hash/size mismatch: {name}")
-                  if data[:6] != b"\x7fELF\x02\x01":
-                      raise SystemExit(f"Embedded LWJGL library is not ELF64 little-endian: {name}")
-                  elf_type, machine = struct.unpack_from("<HH", data, 16)
-                  if elf_type != 3 or machine != 183:
-                      raise SystemExit(f"Embedded LWJGL library is not AArch64 ET_DYN: {name}")
-                  names.add(name)
-              if not {"liblwjgl.so", "liblwjgl_opengl.so"}.issubset(names):
-                  raise SystemExit("Embedded LWJGL bundle does not contain core/OpenGL .so files")
-          print("Final APK embedded Android/Bionic ARM64 LWJGL bundle: PASS")
-          PYAPK
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libaxis_mojo_glfw.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libmojoexec.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/liblinkerhook.so"
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libfopenhook.so"
@@ -541,13 +451,12 @@ jobs:
           jar tf /tmp/axis-runtime-bridge.jar | grep -Fx "com/imzyyaxis/runtime/AxisLwjglEventConsumer.class"
           jar tf /tmp/axis-runtime-bridge.jar | grep -Fx "com/imzyyaxis/runtime/AxisTouchController.class"
           jar tf /tmp/axis-runtime-bridge.jar | grep -Fx "com/imzyyaxis/runtime/AxisRuntimeBridge.class"
-          jar tf /tmp/axis-runtime-bridge.jar | grep -Fx "com/imzyyaxis/runtime/AxisGameBootstrap.class"
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           echo "$BADGING" | grep -F "package: name='com.imzyyaxis.launcher'"
-          echo "$BADGING" | grep -F "versionCode='42'"
-          echo "$BADGING" | grep -F "versionName='1.39.0-game-native-integration-debug'"
+          echo "$BADGING" | grep -F "versionCode='39'"
+          echo "$BADGING" | grep -F "versionName='1.35.2-axis-stability-hardening-debug'"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.POST_NOTIFICATIONS'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml | grep -E '(com\.imzyyaxis\.launcher\.)?AxisGameRuntimeService'
@@ -557,7 +466,7 @@ jobs:
 
       - name: Verify standalone AXIS desktop backend JAR
         run: |
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.39.0.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.35.2.jar"
           test -s "$DESKTOP_JAR"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/AxisDesktopRuntime.class"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopPlatform.class"
@@ -577,7 +486,7 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
           EVIDENCE="app/build/outputs/axis-release-evidence"
           TMP_DIR="$(mktemp -d)"
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.39.0.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.35.2.jar"
           GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
           MOBILEGLUES_REVISION=$(find app/.cxx -name axis-mobileglues-source-revision.txt -type f -print -quit)
           MOJOEXEC_REVISION=$(find app/.cxx -name axis-mojoexec-source-revision.txt -type f -print -quit)
@@ -589,7 +498,7 @@ jobs:
           test -s "$DESKTOP_JAR"
           mkdir -p "$EVIDENCE"
           printf '%s\n' \
-            'AXIS version: 1.39.0-game-native-integration (versionCode 42)' \
+            'AXIS version: 1.35.2-axis-stability-hardening (versionCode 39)' \
             'Native ABI audit: all packaged ARM64 ELF objects and DT_NEEDED dependencies checked by llvm-readelf' \
             'ABI: arm64-v8a' \
             'AGP: 9.5.0' \
@@ -610,16 +519,25 @@ jobs:
           for ENTRY in \
             'lib/arm64-v8a/libaxisengine.so' \
             'lib/arm64-v8a/libopenal.so' \
-            'lib/arm64-v8a/libng_gl4es.so' \
+            'lib/arm64-v8a/libGL.so' \
             'lib/arm64-v8a/libmobileglues.so' \
-            'lib/arm64-v8a/libglfw.so' \
+            'lib/arm64-v8a/libaxis_mojo_glfw.so' \
+            'lib/arm64-v8a/libpojavexec.so' \
             'lib/arm64-v8a/libmojoexec.so' \
             'lib/arm64-v8a/liblinkerhook.so' \
             'lib/arm64-v8a/libfopenhook.so' \
             'lib/arm64-v8a/libc++_shared.so' \
-            'assets/runtime/axis-runtime-bridge.jar'; do
+            'assets/runtime/axis-runtime-bridge.jar' \
+            'assets/runtime/axis-game-bridge/lwjgl-3.3.3-merged-modules.jar' \
+            'assets/runtime/axis-game-bridge/lwjgl-3.4.1-merged-modules.jar' \
+            'assets/runtime/axis-game-bridge/manifest.json'; do
             unzip -p "$APK" "$ENTRY" > "$TMP_DIR/$(basename "$ENTRY")"
           done
+          # libglfw.so is optional: it exists only when the pinned upstream Amethyst bridge ships it.
+          # The AXIS-owned GLFW library built by CMake is libaxis_mojo_glfw.so (required above).
+          if unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libglfw.so" >/dev/null; then
+            unzip -p "$APK" "lib/arm64-v8a/libglfw.so" > "$TMP_DIR/libglfw.so"
+          fi
           (cd "$TMP_DIR" && sha256sum ./*) > "$EVIDENCE/native-sha256.txt"
           sha256sum "$DESKTOP_JAR" > "$EVIDENCE/axis-desktop-runtime-sha256.txt"
           sha256sum "$APK" > "$EVIDENCE/apk-sha256.txt"
@@ -630,10 +548,10 @@ jobs:
       - name: Upload debug APK and provenance artifact
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-debug-APK
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.35.2-debug-APK
           path: |
             app/build/outputs/apk/debug/app-debug.apk
-            axis-desktop/build/libs/axis-desktop-1.39.0.jar
+            axis-desktop/build/libs/axis-desktop-1.35.2.jar
             app/build/outputs/axis-release-evidence/
           if-no-files-found: error
           retention-days: 14

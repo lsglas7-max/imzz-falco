@@ -86,7 +86,7 @@ if(NOT TARGET glfw)
     message(FATAL_ERROR "Pinned Android GLFW source did not create the glfw target")
 endif()
 set_target_properties(glfw PROPERTIES
-        OUTPUT_NAME glfw
+        OUTPUT_NAME axis_mojo_glfw
         VERSION ""
         SOVERSION ""
         C_STANDARD 11
@@ -291,7 +291,7 @@ set_target_properties(OpenAL PROPERTIES
         SOVERSION ""
         LIBRARY_OUTPUT_DIRECTORY "${AXIS_ANDROID_LIBRARY_OUTPUT_DIRECTORY}")
 set_target_properties(GL PROPERTIES
-        OUTPUT_NAME ng_gl4es
+        OUTPUT_NAME GL
         SUFFIX ".so"
         VERSION ""
         SOVERSION ""

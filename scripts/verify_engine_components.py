@@ -32,6 +32,7 @@ for marker in (
     "GLFW_BUILD_X11 OFF",
     "GLFW_BUILD_WAYLAND OFF",
     "target_link_libraries(glfw PRIVATE android log mojoexec dl m)",
+    "OUTPUT_NAME axis_mojo_glfw",
     "add_dependencies(axisengine mobileglues GL mojoexec glfw linkerhook fopenhook)",
     "axis-mojoexec-source-revision.txt",
     "axis-android-glfw-source-revision.txt",
@@ -66,4 +67,7 @@ if "Copyright (c) 2026 Maksim Belov" not in mojo_license or "permission notice s
 if "Copyright (c) 2002-2006 Marcus Geelnard" not in glfw_license or "Camilla Löwy" not in glfw_license:
     raise SystemExit("GLFW zlib license notice is incomplete")
 
-print("AXIS native engine components: PASS (pinned MojoExec + Android GLFW source wiring)")
+if 'System.loadLibrary("axis_mojo_glfw")' not in glfw_java:
+    raise SystemExit("AXIS diagnostic GLFW Java adapter does not load the collision-safe native library")
+
+print("AXIS native engine components: PASS (pinned MojoExec + isolated diagnostic GLFW source wiring)")

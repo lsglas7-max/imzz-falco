@@ -1,17 +1,4 @@
-# Feature matrix — v1.39.0
-
-## Android Minecraft native launch path
-
-| Subsystem | Source integration | Runtime proof required |
-|---|---|---|
-| Surface / ANativeWindow | Surface-owning `:axis_game` Activity, Amethyst bridge JNI | Device EGL surface creation |
-| Bionic linker | `JREUtils.setLdLibraryPath` with app + JRE directories | Native dependency resolution on device |
-| ART ↔ embedded OpenJDK | `DALVIK_APPLICATION` global Application ref + `DALVIK_JAVAVM` pointer | Device native callback interoperability |
-| GLFW / input | Amethyst `CallbackBridge` connected to Activity input events | In-world keyboard/touch/mouse test |
-| MobileGlues | GLES3 renderer and EGL provider selected before JLI | Minecraft world frames on device |
-| GL4ES | `libng_gl4es.so` GLES2 renderer; Android retains EGL | Minecraft world frames on device |
-| OpenAL Soft | `libopenal.so` loaded in the embedded JLI runtime | In-game audio playback |
-| Bootstrap / status | JLI wrapper verifies native files, classes and Minecraft main entry | Full launch/stop/relaunch test on device |
+# Feature matrix — v1.35.2
 
 | Area | Status | Evidence and boundary |
 |---|---|---|
@@ -41,6 +28,3 @@ Terminology: source-pinned is not the same as built; built is not packaged; pack
 | Foreground process notification | source implemented; Android device test pending | `AxisGameRuntimeService` shows `LAUNCHER BY IMZYY`, tracks child PID, offers stop, and removes the notification after process completion. Android permission/device behavior still requires testing. |
 | Child process exec handshake | source implemented; host JNI smoke configured in CI | CLOEXEC pipe reports pre-exec `chdir`/stdio/`execve` failure synchronously. It does not prove JVM initialization or game rendering. |
 | Background Activity destruction | source lifecycle fixed; device test pending | `MainActivity.onDestroy()` no longer detaches the native game host during an active service session; backend cleanup is deferred until the process monitor finishes. |
-
-| Minecraft `org.lwjgl.glfw` Java/JNI bridge | not ready | Android platform `libglfw.so` and AXIS Surface/input adapter are not interchangeable with the LWJGL Java/JNI binding. | Supply the matching Android LWJGL GLFW Java/JNI compatibility module and prove `glfwInit`/window creation on device. |
-| Minecraft renderer frame path | not ready | EGL host and GL4ES/MobileGlues libraries can be built/diagnosed, but Minecraft client rendering is not connected to an AXIS renderer plugin or verified game context. | Connect the client's GL calls to a compatible backend and render an actual world on device. |

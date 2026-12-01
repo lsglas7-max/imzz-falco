@@ -140,6 +140,8 @@ final class InstanceBackupManager {
         for (File child : children) {
             String name = child.getName();
             if (name.startsWith(".axis-") || name.startsWith(".import-") || name.endsWith(".part") || "pending-installers".equals(name)) continue;
+            // instance/.minecraft/<folder> are symlinks to instance/<folder>; the real folder is archived once.
+            if (java.nio.file.Files.isSymbolicLink(child.toPath())) continue;
             String rootPath = root.getCanonicalPath();
             String path = child.getCanonicalPath();
             if (!path.startsWith(rootPath + File.separator)) throw new SecurityException("File instance keluar dari root backup.");
@@ -171,6 +173,8 @@ final class InstanceBackupManager {
         for (File child : children) {
             String name = child.getName();
             if (name.startsWith(".axis-") || name.startsWith(".import-") || name.endsWith(".part") || "pending-installers".equals(name)) continue;
+            // Symlinks to instance/<folder> are recreated at launch; the real folder is copied once.
+            if (java.nio.file.Files.isSymbolicLink(child.toPath())) continue;
             String rootPath = root.getCanonicalPath();
             String path = child.getCanonicalPath();
             if (!path.startsWith(rootPath + File.separator)) throw new SecurityException("Path clone keluar dari instance sumber.");
@@ -237,7 +241,9 @@ final class InstanceBackupManager {
     }
 
     private static boolean deleteRecursively(File file) {
-        if (file == null || !file.exists()) return true;
+        if (file == null) return true;
+        if (java.nio.file.Files.isSymbolicLink(file.toPath())) return file.delete();
+        if (!file.exists()) return true;
         File[] children = file.listFiles();
         if (children != null) for (File child : children) if (!deleteRecursively(child)) return false;
         return file.delete() || !file.exists();

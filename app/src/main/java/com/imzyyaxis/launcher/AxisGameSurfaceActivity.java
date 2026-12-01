@@ -30,10 +30,9 @@ import net.kdt.pojavlaunch.utils.JREUtils;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.util.LinkedHashSet;
 import java.util.concurrent.locks.LockSupport;
 
-/** Android EGL diagnostic surface with AXIS multi-touch controls routed into the game-input IPC queue. */
+/** AXIS game Surface host: Amethyst GLFW/EGL bridge for Minecraft, retained Mojo diagnostics outside game mode. */
 public final class AxisGameSurfaceActivity extends Activity implements SurfaceHolder.Callback {
     public static final String EXTRA_RENDERER_ID = "axis.renderer.id";
     static final String EXTRA_GAME_MODE = "axis.game.mode";
@@ -56,13 +55,12 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
     private boolean gameMode;
     private boolean gameHostStarted;
     private boolean gameRequestValid;
+    private volatile boolean bridgeWindowBound;
     private JSONObject launchRequest = new JSONObject();
     private File statusFile;
     private String sessionId = "";
     private String inputSocket = "";
     private volatile boolean jliRunning;
-    private volatile boolean pojavBridgeInitialized;
-    private volatile boolean pojavSurfaceBound;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -89,7 +87,7 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
         statusView.setPadding(24, 18, 24, 18);
         statusView.setBackgroundColor(0xB0000000);
         statusView.setText(gameMode
-                ? "AXIS Game Engine · menyiapkan Android Surface, GLFW, EGL dan Java 21..."
+                ? "AXIS Game Engine · menyiapkan Surface, Amethyst GLFW/EGL bridge, renderer dan Java 21..."
                 : "AXIS EGL diagnostic surface. Touch controls below send test events to the AXIS input IPC bridge; this is not the Minecraft game window.");
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         root.addView(statusView, statusParams);
@@ -204,15 +202,14 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
         width = Math.max(1, surfaceWidth);
         height = Math.max(1, surfaceHeight);
         dispatchInput("windowSize", "", width, height, 0.0f, 0);
-        if (gameMode && pojavBridgeInitialized) {
-            try { CallbackBridge.sendUpdateWindowSize(width, height); } catch (Throwable ignored) { }
-        }
+        if (gameMode && CallbackBridge.isLoaded()) CallbackBridge.sendScreenSize(width, height);
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceReady = false;
         if (gameMode) {
-            releasePojavSurface();
+            // Keep the bridge's ANativeWindow reference alive until the game runtime
+            // has stopped. A recreated Surface is rebound in rebindGameSurface().
             AxisNativeEngine.clearGameSurface();
         } else stopRenderThread();
     }
@@ -227,6 +224,7 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
     @Override protected void onPause() {
         if (touchControlsView != null) touchControlsView.releaseAllInputs();
         AxisNativeEngine.releaseAllGameInput();
+        if (gameMode && CallbackBridge.isLoaded()) CallbackBridge.releaseAllInputs();
         renderRequested = false;
         if (!gameMode) stopRenderThread();
         super.onPause();
@@ -237,13 +235,9 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
         AxisNativeEngine.releaseAllGameInput();
         stopRenderThread();
         if (gameMode && !jliRunning) {
-            releasePojavSurface();
-            if (pojavBridgeInitialized) {
-                try { CallbackBridge.unbindActivity(this); } catch (Throwable ignored) { }
-                pojavBridgeInitialized = false;
-            }
             AxisNativeEngine.stopGameInputIpc();
             AxisNativeEngine.detachGameHost();
+            releaseGameBridge();
             AxisNativeEngine.clearGameSurface();
         }
         super.onDestroy();
@@ -274,6 +268,7 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
         if (!hasFocus) {
             if (touchControlsView != null) touchControlsView.releaseAllInputs();
             AxisNativeEngine.releaseAllGameInput();
+            if (gameMode && CallbackBridge.isLoaded()) CallbackBridge.releaseAllInputs();
         }
     }
 
@@ -309,10 +304,10 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
             previousMouseX = currentX;
             previousMouseY = currentY;
             mousePositionKnown = true;
-            if (gameMode && pojavBridgeInitialized) {
+            if (gameMode && CallbackBridge.isLoaded()) {
                 glfwCursorX = currentX;
                 glfwCursorY = currentY;
-                try { CallbackBridge.sendCursorPos(currentX, currentY); } catch (Throwable ignored) { }
+                CallbackBridge.sendCursorPos(currentX, currentY);
             }
             return true;
         }
@@ -342,14 +337,16 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
             AxisNativeEngine.dispatchGameInput(type, code, x, y, value, pointerId);
             return;
         }
-        if (!pojavBridgeInitialized) return;
+        if (!CallbackBridge.isLoaded()) return;
         try {
-            if ("keyDown".equals(type) || "keyUp".equals(type)) {
+            if ("windowSize".equals(type)) {
+                CallbackBridge.sendScreenSize(x, y);
+            } else if ("keyDown".equals(type) || "keyUp".equals(type)) {
                 int key = AxisLwjglEventConsumer.glfwKey(code);
-                if (key >= 0) CallbackBridge.sendKey(key, 0, "keyDown".equals(type) ? 1 : 0);
+                if (key >= 0) CallbackBridge.sendKey(key, 0, "keyDown".equals(type));
             } else if ("mouseDown".equals(type) || "mouseUp".equals(type)) {
                 int button = AxisLwjglEventConsumer.glfwMouseButton(code);
-                if (button >= 0) CallbackBridge.sendMouseButton(button, "mouseDown".equals(type) ? 1 : 0);
+                if (button >= 0) CallbackBridge.sendMouseButton(button, "mouseDown".equals(type));
             } else if ("mouseMove".equals(type)) {
                 glfwCursorX = Math.max(0.0f, Math.min(width, glfwCursorX + x));
                 glfwCursorY = Math.max(0.0f, Math.min(height, glfwCursorY + y));
@@ -358,25 +355,16 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
                 double delta = value;
                 if (delta == 0.0 && "UP".equals(code)) delta = 1.0;
                 if (delta == 0.0 && "DOWN".equals(code)) delta = -1.0;
-                double horizontal = "LEFT".equals(code) ? -Math.abs(delta)
-                        : "RIGHT".equals(code) ? Math.abs(delta) : 0.0;
-                double vertical = "UP".equals(code) ? Math.abs(delta)
-                        : "DOWN".equals(code) ? -Math.abs(delta) : delta;
-                CallbackBridge.sendScroll(horizontal, vertical);
+                if (delta == 0.0 && "RIGHT".equals(code)) delta = 1.0;
+                if (delta == 0.0 && "LEFT".equals(code)) delta = -1.0;
+                CallbackBridge.sendScroll(("LEFT".equals(code) || "RIGHT".equals(code)) ? delta : 0.0,
+                        ("UP".equals(code) || "DOWN".equals(code)) ? delta : 0.0);
             } else if ("charInput".equals(type) && Character.isValidCodePoint(x)) {
-                CallbackBridge.sendTextCodePoint(x);
-            } else if ("windowSize".equals(type)) {
-                CallbackBridge.sendUpdateWindowSize(x, y);
+                CallbackBridge.sendCodePoint(x);
             }
         } catch (Throwable error) {
-            showStatus("Android GLFW input bridge gagal: " + error.getClass().getSimpleName());
+            showStatus("Input Android GLFW belum tersedia: " + error.getClass().getSimpleName());
         }
-    }
-
-    private void releasePojavSurface() {
-        if (!pojavSurfaceBound) return;
-        try { JREUtils.releaseBridgeWindow(); } catch (Throwable ignored) { }
-        pojavSurfaceBound = false;
     }
 
     private void rebindGameSurface(SurfaceHolder holder) {
@@ -386,28 +374,16 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
                 showStatus("AXIS: Surface game gagal dipulihkan.");
                 return;
             }
-            if (!pojavBridgeInitialized) throw new IllegalStateException("PojavExec GLFW bridge belum siap untuk Surface baru.");
-            releasePojavSurface();
+            CallbackBridge.ensureLoaded();
+            CallbackBridge.attach(this);
+            if (bridgeWindowBound) JREUtils.releaseBridgeWindow();
             JREUtils.setupBridgeWindow(surface);
-            pojavSurfaceBound = true;
-            CallbackBridge.sendUpdateWindowSize(Math.max(1, width), Math.max(1, height));
-            showStatus("AXIS Game Engine · Android Surface/EGL bridge dipulihkan.");
+            bridgeWindowBound = true;
+            CallbackBridge.sendScreenSize(Math.max(1, width), Math.max(1, height));
+            showStatus("AXIS Game Engine · Android Surface tersambung kembali ke GLFW/EGL bridge.");
         } catch (Throwable error) {
-            showStatus("AXIS: pemulihan Surface gagal: " + error.getMessage());
+            showStatus("AXIS: pemulihan Surface/GLFW gagal: " + error.getMessage());
         }
-    }
-
-    private static String buildNativeLinkerSearchPath(File nativeDirectory, File runtimeRoot) {
-        LinkedHashSet<String> paths = new LinkedHashSet<>();
-        paths.add(nativeDirectory.getAbsolutePath());
-        String[] runtimeDirectories = {
-                "lib/server", "lib/jli", "lib", "lib/aarch64/server", "lib/aarch64"
-        };
-        for (String relative : runtimeDirectories) {
-            File candidate = new File(runtimeRoot, relative);
-            if (candidate.isDirectory()) paths.add(candidate.getAbsolutePath());
-        }
-        return String.join(File.pathSeparator, paths);
     }
 
     private void startGameHost(SurfaceHolder holder) {
@@ -429,22 +405,31 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
                         || !nativeDir.isDirectory() || !new File(nativeDir, "libaxisengine.so").isFile()) {
                     throw new IllegalStateException("Root JRE, libjli, folder game atau native engine tidak lengkap.");
                 }
-                String renderer = launchRequest.optString("renderer", "");
-                AxisAmethystBackendInstaller.verifyGameRuntimeLibraries(nativeDir, renderer);
                 Surface surface = holder.getSurface();
                 if (surface == null || !surface.isValid() || !AxisNativeEngine.setGameSurface(surface)) {
                     throw new IllegalStateException("Android Surface / ANativeWindow gagal diinisialisasi.");
                 }
-                // JREUtils initializes Amethyst's exithook before its CallbackBridge
-                // class loads PojavExec. It then updates Bionic's linker namespace so
-                // OpenJDK/JLI and transitive native dependencies resolve from AXIS.
-                JREUtils.setLdLibraryPath(buildNativeLinkerSearchPath(nativeDir, runtimeRoot));
-                CallbackBridge.bindActivity(this);
+                String renderer = launchRequest.optString("renderer", "auto");
+                if (!"mobileglues".equals(renderer) && !"gl4es".equals(renderer)) {
+                    throw new IllegalStateException("Renderer AXIS belum berhasil di-resolve ke MobileGlues atau GL4ES.");
+                }
+                if (!new File(nativeDir, "libpojavexec.so").isFile()) {
+                    throw new IllegalStateException("libpojavexec.so dari Android GLFW compatibility bridge tidak ditemukan.");
+                }
+                if (!new File(nativeDir, "libopenal.so").isFile()) {
+                    throw new IllegalStateException("OpenAL Soft libopenal.so tidak tersedia untuk audio Minecraft.");
+                }
+                if ("mobileglues".equals(renderer) && !new File(nativeDir, "libmobileglues.so").isFile()) {
+                    throw new IllegalStateException("Renderer MobileGlues dipilih tetapi libmobileglues.so tidak tersedia.");
+                }
+                if ("gl4es".equals(renderer) && !new File(nativeDir, "libGL.so").isFile()) {
+                    throw new IllegalStateException("Renderer GL4ES dipilih tetapi libGL.so tidak tersedia.");
+                }
                 CallbackBridge.ensureLoaded();
-                pojavBridgeInitialized = true;
+                CallbackBridge.attach(this);
                 JREUtils.setupBridgeWindow(surface);
-                pojavSurfaceBound = true;
-                CallbackBridge.sendUpdateWindowSize(Math.max(1, width), Math.max(1, height));
+                bridgeWindowBound = true;
+                CallbackBridge.sendScreenSize(Math.max(1, width), Math.max(1, height));
                 glfwCursorX = Math.max(1, width) * 0.5f;
                 glfwCursorY = Math.max(1, height) * 0.5f;
                 CallbackBridge.sendCursorPos(glfwCursorX, glfwCursorY);
@@ -453,31 +438,21 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
                 String surfaceStatus = AxisNativeEngine.getGameSurfaceStatus().optString("surfaceReady", "false");
                 if (!"true".equals(surfaceStatus)) throw new IllegalStateException("ANativeWindow tidak terikat ke SurfaceView.");
                 AxisEmbeddedGameHost.writeStatus(statusFile, new JSONObject()
-                        .put("ok", true).put("stage", "jvm-starting").put("pid", Process.myPid())
-                        .put("sessionId", sessionId).put("renderer", renderer)
-                        .put("message", "Surface/EGL, Amethyst GLFW/JNI, ARM64 LWJGL/OpenAL dan renderer lolos pemeriksaan; menjalankan bootstrap JVM."));
+                        .put("ok", true).put("stage", "running").put("pid", Process.myPid())
+                        .put("sessionId", sessionId).put("message", "AXIS JLI host dan Amethyst/Pojav GLFW/EGL bridge siap; renderer dipilih melalui environment native. Menunggu inisialisasi Minecraft."));
                 showStatus("AXIS Game Engine aktif · memulai Minecraft " + launchRequest.optString("version", ""));
                 jliRunning = true;
                 int exitCode = AxisNativeEngine.launchEmbeddedJvm(jli.getAbsolutePath(), runtimeRoot.getAbsolutePath(),
                         workDir.getAbsolutePath(), nativeDir.getAbsolutePath(), logFile.getAbsolutePath(),
-                        inputSocket, renderer, getApplication(), AxisEmbeddedGameHost.readArguments(launchRequest));
+                        inputSocket, renderer, AxisEmbeddedGameHost.readArguments(launchRequest));
                 jliRunning = false;
                 AxisNativeEngine.stopGameInputIpc();
                 AxisNativeEngine.detachGameHost();
-                releasePojavSurface();
-                if (pojavBridgeInitialized) {
-                    CallbackBridge.releaseModifiers();
-                    CallbackBridge.unbindActivity(this);
-                    pojavBridgeInitialized = false;
-                }
+                releaseGameBridge();
                 AxisNativeEngine.clearGameSurface();
-                JSONObject bootstrapStatus = AxisEmbeddedGameHost.readStatus(statusFile);
-                if (!"failed".equals(bootstrapStatus.optString("stage", ""))) {
-                    AxisEmbeddedGameHost.writeStatus(statusFile, new JSONObject().put("ok", exitCode == 0)
-                            .put("stage", "finished").put("pid", Process.myPid()).put("exitCode", exitCode)
-                            .put("renderer", renderer)
-                            .put("message", exitCode == 0 ? "Minecraft JVM selesai." : "JLI Minecraft berhenti dengan kode " + exitCode));
-                }
+                AxisEmbeddedGameHost.writeStatus(statusFile, new JSONObject().put("ok", exitCode == 0)
+                        .put("stage", "finished").put("pid", Process.myPid()).put("exitCode", exitCode)
+                        .put("message", exitCode == 0 ? "Minecraft JVM selesai." : "JLI Minecraft berhenti dengan kode " + exitCode));
                 runOnUiThread(() -> {
                     showStatus("Minecraft selesai (exit " + exitCode + ").");
                     finish();
@@ -487,11 +462,7 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
                 jliRunning = false;
                 AxisNativeEngine.stopGameInputIpc();
                 AxisNativeEngine.detachGameHost();
-                releasePojavSurface();
-                if (pojavBridgeInitialized) {
-                    try { CallbackBridge.unbindActivity(this); } catch (Throwable ignored) { }
-                    pojavBridgeInitialized = false;
-                }
+                releaseGameBridge();
                 AxisNativeEngine.clearGameSurface();
                 writeFailure(-107, error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage()));
                 runOnUiThread(() -> finish());
@@ -511,10 +482,21 @@ public final class AxisGameSurfaceActivity extends Activity implements SurfaceHo
     }
 
     @Override public void onBackPressed() {
-        if (gameMode && pojavBridgeInitialized) {
+        if (gameMode && CallbackBridge.isLoaded()) {
             dispatchInput("keyDown", "ESC", 0, 0, 0.0f, 0);
             dispatchInput("keyUp", "ESC", 0, 0, 0.0f, 0);
         } else super.onBackPressed();
+    }
+
+    private void releaseGameBridge() {
+        if (CallbackBridge.isLoaded()) {
+            try { CallbackBridge.releaseAllInputs(); } catch (Throwable ignored) { }
+            try { CallbackBridge.detach(this); } catch (Throwable ignored) { }
+        }
+        if (bridgeWindowBound) {
+            try { JREUtils.releaseBridgeWindow(); } catch (Throwable ignored) { }
+            bridgeWindowBound = false;
+        }
     }
 
     private static String mouseButtonName(int actionButton) {

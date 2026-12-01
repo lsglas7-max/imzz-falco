@@ -2,49 +2,74 @@ package org.lwjgl.glfw;
 
 import android.app.Activity;
 import android.content.ClipData;
-import android.content.ClipDescription;
 import android.content.ClipboardManager;
-import android.content.Context;
+import android.content.ClipDescription;
 import android.content.Intent;
 import android.net.Uri;
-import android.util.DisplayMetrics;
+
+import androidx.annotation.Keep;
 
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Minimal Android-side ABI companion for Amethyst's pinned LWJGL 3.3.3 GLFW stub.
- * The JRE-side CallbackBridge lives in the embedded OpenJDK VM; this class lives
- * in Android ART. libpojavexec connects the two VMs through JNI_OnLoad.
+ * Android-side callback endpoint expected by Amethyst/Pojav's libpojavexec.
+ * This class is loaded by AXIS' Android class loader. The patched LWJGL jar
+ * contains its own game-side org.lwjgl.glfw.CallbackBridge in the embedded JVM.
  */
+@Keep
 public final class CallbackBridge {
     public static final int CLIPBOARD_COPY = 2000;
     public static final int CLIPBOARD_PASTE = 2001;
     public static final int CLIPBOARD_OPEN = 2002;
 
-    private static volatile WeakReference<Activity> activityReference = new WeakReference<>(null);
-    private static volatile boolean nativeLoaded;
-    private static volatile boolean grabbing;
-    private static volatile boolean directInputEnabled;
-    private static volatile int modifiers;
+    private static final int GLFW_KEY_CAPS_LOCK = 280;
+    private static final int GLFW_KEY_NUM_LOCK = 282;
+    private static final int GLFW_KEY_LEFT_SHIFT = 340;
+    private static final int GLFW_KEY_RIGHT_SHIFT = 344;
+    private static final int GLFW_KEY_LEFT_CONTROL = 341;
+    private static final int GLFW_KEY_RIGHT_CONTROL = 345;
+    private static final int GLFW_KEY_LEFT_ALT = 342;
+    private static final int GLFW_KEY_RIGHT_ALT = 346;
+    private static final int GLFW_KEY_LEFT_SUPER = 343;
+    private static final int GLFW_KEY_RIGHT_SUPER = 347;
+
+    private static final int GLFW_MOD_SHIFT = 0x0001;
+    private static final int GLFW_MOD_CONTROL = 0x0002;
+    private static final int GLFW_MOD_ALT = 0x0004;
+    private static final int GLFW_MOD_SUPER = 0x0008;
+    private static final int GLFW_MOD_CAPS_LOCK = 0x0010;
+    private static final int GLFW_MOD_NUM_LOCK = 0x0020;
+
+    private static volatile WeakReference<Activity> activityRef = new WeakReference<>(null);
+    private static final Set<Integer> pressedKeys = ConcurrentHashMap.newKeySet();
+    private static final Set<Integer> pressedButtons = ConcurrentHashMap.newKeySet();
+    private static volatile boolean grabbed;
+    private static volatile boolean nativeAvailable;
+    private static volatile Throwable loadFailure;
 
     public static final ByteBuffer sGamepadButtonBuffer;
     public static final FloatBuffer sGamepadAxisBuffer;
+    public static volatile boolean sGamepadDirectInput;
 
     static {
         ByteBuffer buttons = null;
         FloatBuffer axes = null;
         try {
             System.loadLibrary("pojavexec");
+            // Upstream GLFW queues Android input until the game-side event pump drains it.
+            nativeSetUseInputStackQueue(true);
             buttons = nativeCreateGamepadButtonBuffer();
             ByteBuffer axisBytes = nativeCreateGamepadAxisBuffer();
-            if (axisBytes != null) axes = axisBytes.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
-            nativeLoaded = buttons != null && axes != null;
-        } catch (Throwable error) {
-            nativeLoaded = false;
-            throw new ExceptionInInitializerError(error);
+            axes = axisBytes == null ? null : axisBytes.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+            nativeAvailable = true;
+        } catch (Throwable failure) {
+            loadFailure = failure;
+            nativeAvailable = false;
         }
         sGamepadButtonBuffer = buttons;
         sGamepadAxisBuffer = axes;
@@ -52,31 +77,89 @@ public final class CallbackBridge {
 
     private CallbackBridge() { }
 
-    public static void bindActivity(Activity activity) {
-        activityReference = new WeakReference<>(activity);
-    }
-
-    public static void unbindActivity(Activity activity) {
-        Activity current = activityReference.get();
-        if (current == activity) activityReference = new WeakReference<>(null);
-    }
-
     public static void ensureLoaded() {
-        if (!nativeLoaded) throw new IllegalStateException("Amethyst PojavExec JNI bridge is not initialized.");
+        if (!nativeAvailable) {
+            throw new IllegalStateException("Amethyst/Pojav Android GLFW bridge is unavailable.", loadFailure);
+        }
     }
 
-    public static boolean isNativeReady() { return nativeLoaded; }
-    public static boolean isGrabbing() { return grabbing; }
-    public static boolean isDirectInputEnabled() { return directInputEnabled; }
+    public static boolean isLoaded() { return nativeAvailable; }
 
-    /** JNI callback invoked by libpojavexec in the Android ART VM. */
-    @SuppressWarnings("unused")
+    public static void attach(Activity activity) {
+        if (activity != null) activityRef = new WeakReference<>(activity);
+    }
+
+    public static void detach(Activity activity) {
+        Activity current = activityRef.get();
+        if (current == activity) activityRef = new WeakReference<>(null);
+        releaseAllInputs();
+    }
+
+    public static void sendKey(int key, int scancode, boolean down) {
+        if (!nativeAvailable || key < 0) return;
+        if (down) pressedKeys.add(key); else pressedKeys.remove(key);
+        nativeSendKey(key, scancode, down ? 1 : 0, currentModifiers());
+    }
+
+    public static void sendCodePoint(int codePoint) {
+        if (!nativeAvailable || !Character.isValidCodePoint(codePoint)) return;
+        char[] chars = Character.toChars(codePoint);
+        int modifiers = currentModifiers();
+        for (char value : chars) {
+            nativeSendCharMods(value, modifiers);
+            nativeSendChar(value);
+        }
+    }
+
+    public static void sendCursorPos(float x, float y) {
+        if (nativeAvailable && Float.isFinite(x) && Float.isFinite(y)) nativeSendCursorPos(x, y);
+    }
+
+    public static void sendMouseButton(int button, boolean down) {
+        if (!nativeAvailable || button < 0 || button > 7) return;
+        if (down) pressedButtons.add(button); else pressedButtons.remove(button);
+        nativeSendMouseButton(button, down ? 1 : 0, currentModifiers());
+    }
+
+    public static void sendScroll(double x, double y) {
+        if (nativeAvailable && Double.isFinite(x) && Double.isFinite(y)) nativeSendScroll(x, y);
+    }
+
+    public static void sendScreenSize(int width, int height) {
+        if (nativeAvailable && width > 0 && height > 0) nativeSendScreenSize(width, height);
+    }
+
+    public static void releaseAllInputs() {
+        if (!nativeAvailable) {
+            pressedKeys.clear();
+            pressedButtons.clear();
+            return;
+        }
+        for (Integer key : pressedKeys.toArray(new Integer[0])) sendKey(key, 0, false);
+        for (Integer button : pressedButtons.toArray(new Integer[0])) sendMouseButton(button, false);
+    }
+
+    public static boolean isGrabbing() { return grabbed; }
+
+    private static int currentModifiers() {
+        int modifiers = 0;
+        if (pressedKeys.contains(GLFW_KEY_LEFT_SHIFT) || pressedKeys.contains(GLFW_KEY_RIGHT_SHIFT)) modifiers |= GLFW_MOD_SHIFT;
+        if (pressedKeys.contains(GLFW_KEY_LEFT_CONTROL) || pressedKeys.contains(GLFW_KEY_RIGHT_CONTROL)) modifiers |= GLFW_MOD_CONTROL;
+        if (pressedKeys.contains(GLFW_KEY_LEFT_ALT) || pressedKeys.contains(GLFW_KEY_RIGHT_ALT)) modifiers |= GLFW_MOD_ALT;
+        if (pressedKeys.contains(GLFW_KEY_LEFT_SUPER) || pressedKeys.contains(GLFW_KEY_RIGHT_SUPER)) modifiers |= GLFW_MOD_SUPER;
+        if (pressedKeys.contains(GLFW_KEY_CAPS_LOCK)) modifiers |= GLFW_MOD_CAPS_LOCK;
+        if (pressedKeys.contains(GLFW_KEY_NUM_LOCK)) modifiers |= GLFW_MOD_NUM_LOCK;
+        return modifiers;
+    }
+
+    /** Called from libpojavexec on the Android VM. Keep the exact JNI signature. */
+    @Keep
     public static String accessAndroidClipboard(int type, String copy) {
-        Activity activity = activityReference.get();
+        Activity activity = activityRef.get();
         if (activity == null) return type == CLIPBOARD_PASTE ? "" : null;
-        ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard == null) return type == CLIPBOARD_PASTE ? "" : null;
         try {
+            ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Activity.CLIPBOARD_SERVICE);
+            if (clipboard == null) return type == CLIPBOARD_PASTE ? "" : null;
             if (type == CLIPBOARD_COPY) {
                 clipboard.setPrimaryClip(ClipData.newPlainText("Minecraft", copy == null ? "" : copy));
                 return null;
@@ -89,111 +172,44 @@ public final class CallbackBridge {
                 if (data == null || data.getItemCount() == 0 || data.getItemAt(0).getText() == null) return "";
                 return data.getItemAt(0).getText().toString();
             }
-            if (type == CLIPBOARD_OPEN && copy != null) {
-                Uri uri = Uri.parse(copy);
-                String scheme = uri.getScheme();
-                if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) {
-                    activity.runOnUiThread(() -> {
-                        try {
-                            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            activity.startActivity(intent);
-                        } catch (Exception ignored) { }
-                    });
-                }
+            if (type == CLIPBOARD_OPEN && copy != null && !copy.trim().isEmpty()) {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(copy));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(intent);
             }
-        } catch (RuntimeException ignored) { }
+        } catch (Throwable ignored) { }
         return null;
     }
 
-    /** JNI callback invoked when Minecraft grabs/releases the pointer. */
-    @SuppressWarnings("unused")
-    public static void onGrabStateChanged(boolean value) { grabbing = value; }
+    /** Called by libpojavexec when GLFW changes cursor capture state. */
+    @Keep
+    public static void onGrabStateChanged(boolean value) { grabbed = value; }
 
-    /** JNI callback used by the upstream GLFW stub when direct gamepad input is requested. */
-    @SuppressWarnings("unused")
-    public static void onDirectInputEnable() { directInputEnabled = true; }
+    /** Android gamepad hook is optional; AXIS touch and physical input remain available. */
+    @Keep
+    public static void onDirectInputEnable() { sGamepadDirectInput = true; }
 
-    /** JNI callback used by GLFW content-scale queries. */
-    @SuppressWarnings("unused")
+    @Keep
     public static float getAndroidDPI() {
-        Activity activity = activityReference.get();
-        if (activity == null) return 1.0f;
-        DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
-        return metrics == null ? 1.0f : Math.max(0.5f, metrics.density);
+        Activity activity = activityRef.get();
+        if (activity == null) return 160.0f;
+        try { return activity.getResources().getDisplayMetrics().densityDpi; }
+        catch (Throwable ignored) { return 160.0f; }
     }
 
-    /** SDL-specific notifications are deliberately not claimed by AXIS. */
-    @SuppressWarnings("unused")
+    @Keep
     public static boolean notifyLauncher(int type, int[] action) { return false; }
 
-    public static void sendUpdateWindowSize(int width, int height) {
-        ensureLoaded();
-        if (width > 0 && height > 0) nativeSendScreenSize(width, height);
-    }
-
-    public static void sendKey(int key, int scanCode, int action) {
-        ensureLoaded();
-        updateModifiers(key, action != 0);
-        nativeSendKey(key, scanCode, action, modifiers);
-    }
-
-    public static void sendTextCodePoint(int codePoint) {
-        ensureLoaded();
-        if (!Character.isValidCodePoint(codePoint)) return;
-        for (char character : Character.toChars(codePoint)) {
-            if (!Character.isISOControl(character)) {
-                nativeSendCharMods(character, modifiers);
-                nativeSendChar(character);
-            }
-        }
-    }
-
-    public static void sendMouseButton(int button, int action) {
-        ensureLoaded();
-        nativeSendMouseButton(button, action, modifiers);
-    }
-
-    public static void sendCursorPos(float x, float y) {
-        ensureLoaded();
-        nativeSendCursorPos(x, y);
-    }
-
-    public static void sendScroll(double x, double y) {
-        ensureLoaded();
-        nativeSendScroll(x, y);
-    }
-
-    public static void releaseModifiers() {
-        ensureLoaded();
-        int[] keys = {340, 344, 341, 345, 342, 346, 343, 347};
-        for (int key : keys) sendKey(key, 0, 0);
-    }
-
-    private static void updateModifiers(int key, boolean down) {
-        int bit = 0;
-        switch (key) {
-            case 340: case 344: bit = 0x0001; break; // SHIFT
-            case 341: case 345: bit = 0x0002; break; // CONTROL
-            case 342: case 346: bit = 0x0004; break; // ALT
-            case 343: case 347: bit = 0x0008; break; // SUPER
-            case 280: bit = 0x0010; break; // CAPS LOCK
-            case 282: bit = 0x0020; break; // NUM LOCK
-            default: return;
-        }
-        if (down) modifiers |= bit;
-        else modifiers &= ~bit;
-    }
-
-    public static native void nativeSetWindowAttrib(int attribute, int value);
-    private static native void nativeSetUseInputStackQueue(boolean useInputStackQueue);
+    // Registered by libpojavexec::JNI_OnLoad on the Android-side class.
+    public static native void nativeSetUseInputStackQueue(boolean enabled);
     private static native boolean nativeSendChar(char codePoint);
-    private static native boolean nativeSendCharMods(char codePoint, int mods);
-    private static native void nativeSendKey(int key, int scanCode, int action, int mods);
+    private static native boolean nativeSendCharMods(char codePoint, int modifiers);
+    private static native void nativeSendKey(int key, int scancode, int action, int modifiers);
     private static native void nativeSendCursorPos(float x, float y);
-    private static native void nativeSendMouseButton(int button, int action, int mods);
-    private static native void nativeSendScroll(double xOffset, double yOffset);
+    private static native void nativeSendMouseButton(int button, int action, int modifiers);
+    private static native void nativeSendScroll(double x, double y);
     private static native void nativeSendScreenSize(int width, int height);
+    public static native void nativeSetWindowAttrib(int attrib, int value);
     private static native ByteBuffer nativeCreateGamepadButtonBuffer();
     private static native ByteBuffer nativeCreateGamepadAxisBuffer();
 }

@@ -292,16 +292,12 @@ final class AndroidLwjglNativeBundleManager {
         if (requiredModules == null || !requiredModules.containsAll(requiredModules(lwjglMajor))) {
             throw new IllegalArgumentException("Daftar modul wajib LWJGL dari metadata Mojang tidak lengkap.");
         }
+        if (lwjglMajor == 3 && "3.3.3".equals(lwjglVersion)) ensureBundledLwjgl333();
         Set<String> requiredNativeModules = nativeBundleRequiredModules(lwjglMajor, requiredModules);
-        if (lwjglMajor == 3 && "3.3.3".equals(lwjglVersion)) {
-            ensureBundledLwjgl333(requiredNativeModules);
-        }
         JSONObject bundle = findCompatibleBundle(lwjglMajor, lwjglVersion, requiredNativeModules);
         if (bundle == null) {
             throw new IllegalStateException("Native bundle Android/Bionic ARM64 untuk LWJGL " + lwjglVersion
-                    + " tidak ditemukan atau belum lengkap. Modul native wajib: "
-                    + String.join(", ", requiredNativeModules)
-                    + ". AXIS sudah mencoba bundle bawaan APK; impor bundle Android ARM64 dengan modul tersebut di Java Core.");
+                    + " tidak tersedia. Import bundle dengan versi yang sama persis di halaman Java Core sebelum menjalankan Minecraft.");
         }
         String id = bundle.getString("id");
         File bundleDir = new File(bundleRoot, id).getCanonicalFile();
@@ -324,18 +320,16 @@ final class AndroidLwjglNativeBundleManager {
         return output;
     }
 
-    private void ensureBundledLwjgl333(Set<String> requiredNativeModules) throws Exception {
-        if (findCompatibleBundle(3, "3.3.3", requiredNativeModules) != null) return;
+    private void ensureBundledLwjgl333() throws Exception {
+        if (findCompatibleBundle(3, "3.3.3", requiredModules(3)) != null) return;
         try (InputStream builtin = context.getAssets().open("runtime/axis-lwjgl-android-3.3.3-arm64.zip")) {
             JSONObject result = importBundleStream(builtin);
             if (!result.optBoolean("ok", false)) {
                 throw new IllegalStateException(result.optString("message", "Bundle LWJGL Android bawaan gagal divalidasi."));
             }
         } catch (java.io.FileNotFoundException notPackaged) {
-            // The APK workflow must embed the generated bundle. Do not silently
-            // skip this when the current instance has no compatible imported bundle.
-            throw new IllegalStateException("APK tidak memuat assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip. "
-                    + "Jalankan workflow Android AXIS yang membangun dan menyematkan native bundle.", notPackaged);
+            // Local source builds may not have run the pinned CI LWJGL cross-build yet.
+            // The manual bundle importer remains available in that case.
         }
     }
 
@@ -462,13 +456,10 @@ final class AndroidLwjglNativeBundleManager {
     static Set<String> nativeBundleRequiredModules(int major, Set<String> metadataModules) {
         Set<String> result = new LinkedHashSet<>(metadataModules);
         if (major == 3) {
-            // These are platform/runtime facilities, not required bundle JNI roles:
-            // OpenAL Soft is libopenal.so from APK CMake; GLFW Android is supplied
-            // by the Android bridge; jemalloc is unavailable in the pinned Bionic
-            // build, so Minecraft uses LWJGL's system allocator property.
+            // These are platform libraries, not LWJGL JNI module roles:
+            // OpenAL Soft is libopenal.so from APK CMake; GLFW Android is libglfw.so.
             result.remove("openal");
             result.remove("glfw");
-            result.remove("jemalloc");
         }
         return result;
     }

@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** Builds a Mojang metadata-based launch specification. It does not claim Android native compatibility. */
+/** Builds AXIS game launch arguments and injects the version-matched Android GLFW compatibility JAR. */
 final class MinecraftLaunchSpecBuilder {
     static final class LaunchSpec {
         final String versionId;
@@ -82,20 +82,20 @@ final class MinecraftLaunchSpecBuilder {
             String multiplayerServerAddress, String rendererPreference,
             int fpsLimit, float renderScale, boolean vsync) throws IOException {
         return build(gameDir, metadata, account, nativeLibraryDir, runtimeNativeDir, width, height,
-                minMemoryMb, maxMemoryMb, additionalJvmArgs, multiplayerServerAddress,
-                rendererPreference, fpsLimit, renderScale, vsync, null);
+                minMemoryMb, maxMemoryMb, additionalJvmArgs, multiplayerServerAddress, rendererPreference,
+                fpsLimit, renderScale, vsync, null);
     }
 
     static LaunchSpec build(File gameDir, JSONObject metadata, JSONObject account,
             File nativeLibraryDir, File runtimeNativeDir, int width, int height,
             int minMemoryMb, int maxMemoryMb, String additionalJvmArgs,
             String multiplayerServerAddress, String rendererPreference,
-            int fpsLimit, float renderScale, boolean vsync, File androidGlfwStubJar) throws IOException {
+            int fpsLimit, float renderScale, boolean vsync, File androidGlfwCompatibilityJar) throws IOException {
         if (gameDir == null || metadata == null || nativeLibraryDir == null || runtimeNativeDir == null) {
             throw new IllegalArgumentException("Game metadata and all runtime folders are required.");
         }
         String cleanRenderer = rendererPreference == null ? "auto" : rendererPreference.trim().toLowerCase(Locale.ROOT);
-        if (!cleanRenderer.matches("auto|mobileglues|gl4es|zink|virgl|angle|vulkan")) {
+        if (!cleanRenderer.matches("auto|mobileglues|gl4es")) {
             throw new IllegalArgumentException("Renderer preference is not supported by the AXIS profile.");
         }
         if (!(fpsLimit == 30 || fpsLimit == 45 || fpsLimit == 60 || fpsLimit == 90
@@ -150,23 +150,20 @@ final class MinecraftLaunchSpecBuilder {
         }
         if (!assetIndexFile.isFile()) throw new IOException("Minecraft asset index is missing: " + assetIndex);
 
-        String resolvedLwjglVersion = requiredLwjglVersion(metadata);
-        int resolvedLwjglMajor = requiredLwjglMajor(versionId);
-        if (androidGlfwStubJar != null) {
-            if (resolvedLwjglMajor != 3 || !"3.3.3".equals(resolvedLwjglVersion)) {
-                throw new IllegalArgumentException("Android GLFW backend AXIS hanya dibangun untuk LWJGL 3.3.3.");
-            }
-            if (!androidGlfwStubJar.isFile()) throw new IOException("Amethyst Android GLFW stub JAR belum dipasang.");
-            try (java.util.zip.ZipFile stub = new java.util.zip.ZipFile(androidGlfwStubJar)) {
-                if (stub.getEntry("org/lwjgl/glfw/GLFW.class") == null
-                        || stub.getEntry("org/lwjgl/glfw/CallbackBridge.class") == null) {
-                    throw new IOException("Amethyst GLFW stub JAR tidak memiliki kelas GLFW/CallbackBridge.");
-                }
+        int lwjglMajor = requiredLwjglMajor(versionId);
+        String lwjglVersion = requiredLwjglVersion(metadata);
+        if ((lwjglMajor == 2) != lwjglVersion.startsWith("2.")) {
+            throw new IllegalArgumentException("Minecraft metadata LWJGL version does not match the supported major-version matrix.");
+        }
+        if (androidGlfwCompatibilityJar != null) {
+            if (lwjglMajor != 3 || !androidGlfwCompatibilityJar.isFile() || androidGlfwCompatibilityJar.length() <= 0L) {
+                throw new IOException("Version-matched Android LWJGL/GLFW compatibility JAR is not available.");
             }
         }
+
         LinkedHashSet<String> classpathEntries = new LinkedHashSet<>();
         classpathEntries.add(clientJar.getCanonicalPath());
-        if (androidGlfwStubJar != null) classpathEntries.add(androidGlfwStubJar.getCanonicalPath());
+        if (androidGlfwCompatibilityJar != null) classpathEntries.add(androidGlfwCompatibilityJar.getCanonicalPath());
         JSONArray libraries = metadata.optJSONArray("libraries");
         int ignoredNatives = 0;
         if (libraries != null) {
@@ -174,16 +171,17 @@ final class MinecraftLaunchSpecBuilder {
             for (int i = 0; i < libraries.length(); i++) {
                 JSONObject library = libraries.optJSONObject(i);
                 if (library == null || !rulesAllow(library.optJSONArray("rules"), false)) continue;
-                String libraryCoordinate = library.optString("name", "");
-                if (androidGlfwStubJar != null && libraryCoordinate.startsWith("org.lwjgl:lwjgl-glfw:")) {
-                    // Replace the desktop GLFW Java module with the Android-compatible upstream stub.
-                    continue;
-                }
                 if (library.has("natives") || (library.optJSONObject("downloads") != null
                         && library.optJSONObject("downloads").optJSONObject("classifiers") != null)) ignoredNatives++;
                 JSONObject downloads = library.optJSONObject("downloads");
                 JSONObject artifact = downloads == null ? null : downloads.optJSONObject("artifact");
                 if (artifact == null) continue;
+                if (androidGlfwCompatibilityJar != null && isReplacedLwjglApiArtifact(library, lwjglVersion)) {
+                    // Amethyst's merged JAR contains patched GLFW and OpenGL classes,
+                    // while the upstream build deliberately keeps lwjgl.jar (core) separate.
+                    // Keep the Mojang LWJGL core and all unrelated modules on the classpath.
+                    continue;
+                }
                 String relative = safeRelative(artifact.optString("path", ""));
                 if (relative.isEmpty() || !relative.endsWith(".jar")) continue;
                 File jar = new File(librariesRoot, relative).getCanonicalFile();
@@ -277,26 +275,13 @@ final class MinecraftLaunchSpecBuilder {
         // Keep the LWJGL property here because LWJGL reads it independently on some versions.
         jvmArguments.add("-Dorg.lwjgl.librarypath=" + nativeLibraryDir.getCanonicalPath());
         jvmArguments.add("-Dorg.lwjgl.system.SharedLibraryExtractPath=" + runtimeNativeDir.getCanonicalPath());
-        int lwjglMajor = resolvedLwjglMajor;
-        String lwjglVersion = resolvedLwjglVersion;
-        if ((lwjglMajor == 2) != lwjglVersion.startsWith("2.")) {
-            throw new IllegalArgumentException("Minecraft metadata LWJGL version does not match the supported major-version matrix.");
-        }
         jvmArguments.add("-Daxis.launch.lwjglMajor=" + lwjglMajor);
         jvmArguments.add("-Daxis.launch.lwjglVersion=" + lwjglVersion);
-        if (lwjglMajor == 3) {
-            // The pinned Android/Bionic LWJGL build does not ship jemalloc.
-            // Match Amethyst's Android runtime policy and use the system allocator.
-            jvmArguments.add("-Dorg.lwjgl.system.allocator=system");
-        }
-        if (androidGlfwStubJar != null) {
-            jvmArguments.add("-Dglfwstub.windowWidth=" + Math.max(1, width));
-            jvmArguments.add("-Dglfwstub.windowHeight=" + Math.max(1, height));
-            jvmArguments.add("-Dglfwstub.initEgl=false");
-            jvmArguments.add("-Daxis.launch.androidBackend=amethyst-pojavexec");
+        if (androidGlfwCompatibilityJar != null) {
+            jvmArguments.add("-Daxis.launch.androidGlfwBridge=pojavexec");
         }
         jvmArguments.add("-Daxis.launch.rendererPreference=" + cleanRenderer);
-        jvmArguments.add("-Daxis.launch.gl4esLibrary=" + new File(nativeLibraryDir, "libng_gl4es.so").getCanonicalPath());
+        jvmArguments.add("-Daxis.launch.gl4esLibrary=" + new File(nativeLibraryDir, "libGL.so").getCanonicalPath());
         jvmArguments.add("-Daxis.launch.fpsLimit=" + fpsLimit);
         jvmArguments.add("-Daxis.launch.renderScale=" + String.format(Locale.ROOT, "%.2f", renderScale));
         jvmArguments.add("-Daxis.launch.vsync=" + (vsync ? "true" : "false"));
@@ -312,6 +297,15 @@ final class MinecraftLaunchSpecBuilder {
                 cleanRenderer, fpsLimit, renderScale, vsync);
     }
 
+    private static boolean isReplacedLwjglApiArtifact(JSONObject library, String lwjglVersion) {
+        String[] coordinate = library.optString("name", "").trim().split(":");
+        if (coordinate.length < 3 || !"org.lwjgl".equals(coordinate[0])) return false;
+        String artifact = coordinate[1];
+        String version = coordinate[2];
+        return lwjglVersion.equals(version)
+                && ("lwjgl-glfw".equals(artifact) || "lwjgl-opengl".equals(artifact));
+    }
+
     static Set<String> requiredLwjglModules(JSONObject metadata) {
         if (metadata == null) throw new IllegalArgumentException("Minecraft metadata is required to resolve LWJGL modules.");
         String versionId = requiredText(metadata, "id");
@@ -319,9 +313,9 @@ final class MinecraftLaunchSpecBuilder {
         LinkedHashSet<String> modules = new LinkedHashSet<>();
         if (major == 3) {
             modules.add("core");
-            // The app's Android libglfw.so is built separately from the LWJGL
-            // native bundle. The Mojang org.lwjgl.glfw Java/JNI replacement
-            // is a separate runtime gate and must be verified before Play is ready.
+            // The Amethyst-derived Android GLFW API is merged into the version-matched
+            // compatibility JAR and uses libpojavexec.so. The LWJGL core/OpenGL JNI
+            // modules remain the version-matched Bionic bundle; OpenAL Soft is APK-owned.
             modules.add("opengl");
             modules.add("openal");
         } else {

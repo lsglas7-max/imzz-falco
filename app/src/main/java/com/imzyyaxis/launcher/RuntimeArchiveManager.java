@@ -187,8 +187,10 @@ final class RuntimeArchiveManager {
         if (requiredMajor > 0 && javaMajor != requiredMajor) {
             throw new IllegalArgumentException("Paket runtime seharusnya Java " + requiredMajor + ", tetapi release file melaporkan Java " + (javaMajor == 0 ? "tidak diketahui" : javaMajor) + ".");
         }
-        String id = "arm64-" + (version.isEmpty() ? "custom" : version.replaceAll("[^A-Za-z0-9._-]", "_"))
-                + "-" + UUID.randomUUID().toString().substring(0, 8);
+        // Folder id must stay accepted by AxisBackend.isSafeRuntimeId: [A-Za-z0-9][A-Za-z0-9._-]{5,95}, no "..".
+        String idVersion = version.isEmpty() ? "custom" : version.replaceAll("[^A-Za-z0-9._-]", "_").replaceAll("\\.{2,}", "_");
+        if (idVersion.length() > 40) idVersion = idVersion.substring(0, 40);
+        String id = "arm64-" + idVersion + "-" + UUID.randomUUID().toString().substring(0, 8);
         File destination = new File(runtimesDir, id);
 
         JSONObject info = new JSONObject();
@@ -346,7 +348,7 @@ final class RuntimeArchiveManager {
             connection.setReadTimeout(45_000);
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("Accept", "application/octet-stream");
-            connection.setRequestProperty("User-Agent", "IMZYY-AXIS-LAUNCHER/1.38.0");
+            connection.setRequestProperty("User-Agent", "IMZYY-AXIS-LAUNCHER/1.35.2");
             int status = connection.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) throw new IOException("Server runtime mengembalikan HTTP " + status + ".");
             URL finalUrl = connection.getURL();

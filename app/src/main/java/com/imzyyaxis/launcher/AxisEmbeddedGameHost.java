@@ -31,8 +31,8 @@ final class AxisEmbeddedGameHost {
 
     private AxisEmbeddedGameHost() { }
 
-    static SessionFiles createSession(Context context) throws Exception {
-        if (context == null) throw new IllegalArgumentException("Android context is required for a game session.");
+    static SessionFiles writeRequest(Context context, JSONObject request) throws Exception {
+        if (request == null) throw new IllegalArgumentException("Embedded game launch request is missing.");
         File root = new File(context.getFilesDir(), "axis-embedded-game").getCanonicalFile();
         if (!root.isDirectory() && !root.mkdirs()) throw new IllegalStateException("AXIS embedded game folder cannot be created.");
         String id = UUID.randomUUID().toString().replace("-", "");
@@ -40,25 +40,10 @@ final class AxisEmbeddedGameHost {
         if (!directory.getParentFile().equals(root) || !directory.mkdirs()) {
             throw new IllegalStateException("AXIS embedded game session directory cannot be created.");
         }
-        return new SessionFiles(id, directory);
-    }
-
-    static SessionFiles writeRequest(Context context, JSONObject request) throws Exception {
-        return writeRequest(createSession(context), request);
-    }
-
-    static SessionFiles writeRequest(SessionFiles files, JSONObject request) throws Exception {
-        if (files == null || request == null) throw new IllegalArgumentException("Embedded game session/request is missing.");
-        File root = files.directory.getParentFile().getCanonicalFile();
-        File directory = files.directory.getCanonicalFile();
-        if (!directory.getParentFile().equals(root) || !directory.isDirectory()
-                || !files.request.getCanonicalFile().getParentFile().equals(directory)
-                || !files.status.getCanonicalFile().getParentFile().equals(directory)) {
-            throw new SecurityException("AXIS embedded game session escaped its private directory.");
-        }
-        request.put("sessionId", files.id);
+        request.put("sessionId", id);
         request.put("requestFormat", "AXIS_EMBEDDED_GAME_V1");
-        request.put("statusFile", files.status.getAbsolutePath());
+        request.put("statusFile", new File(directory, "status.json").getAbsolutePath());
+        SessionFiles files = new SessionFiles(id, directory);
         String requestJson = request.toString();
         if (requestJson.length() > 1024 * 1024) throw new IllegalArgumentException("Launch request AXIS melebihi batas 1 MiB.");
         writeAtomic(files.request, requestJson);

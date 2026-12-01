@@ -1,13 +1,13 @@
 #include <jni.h>
 
+#include "axis_renderer_selection.h"
+
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cstdint>
-#include <cstdio>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +16,7 @@
 #include <regex>
 #include <string>
 #include <vector>
+#include <sys/stat.h>
 
 namespace {
 using JliLaunch = jint (*)(int, char**, int, const char**, int, const char**,
@@ -25,8 +26,6 @@ using JliLaunch = jint (*)(int, char**, int, const char**, int, const char**,
 std::mutex gLaunchMutex;
 std::atomic<bool> gJvmLaunchStarted{false};
 void* gJliHandle = nullptr; // Keep libjli mapped for the life of its embedded JVM.
-void* gRendererHandle = nullptr; // Keep the selected renderer mapped for the child VM.
-jobject gDalvikApplicationGlobal = nullptr; // Amethyst native bridge retains this ART global reference for the process.
 
 std::string fromJava(JNIEnv* env, jstring value) {
     if (value == nullptr) return {};
@@ -101,94 +100,60 @@ void setEnv(const char* name, const std::string& value) {
     if (!value.empty()) setenv(name, value.c_str(), 1);
 }
 
-std::string rendererValue(const std::string& requested, const std::string& nativePath) {
-    const bool hasMobileGlues = access((nativePath + "/libmobileglues.so").c_str(), R_OK) == 0;
-    const bool hasGl4es = access((nativePath + "/libng_gl4es.so").c_str(), R_OK) == 0;
-    if (requested == "mobileglues") return hasMobileGlues ? requested : "";
-    if (requested == "gl4es") return hasGl4es ? requested : "";
-    if (requested != "auto" && !requested.empty()) return "";
-    if (hasMobileGlues) return "mobileglues";
-    if (hasGl4es) return "gl4es";
-    return "";
+void clearRendererEnv() {
+    const char* names[] = {
+        "AMETHYST_RENDERER", "POJAV_NATIVEDIR", "POJAVEXEC_EGL", "POJAV_RENDERER",
+        "LIBGL_EGL", "LIBGL_ES", "LIBGL_GLES", "SDL_OPENGL_LIBRARY",
+        "SDL_EGL_LIBRARY", "AXIS_RENDERER_EGL_LIBRARY", "MG_DIR_PATH", "MG_COUNT_LAUNCH",
+        "AXIS_RENDERER_BACKEND", "AXIS_RENDERER_LIBRARY"
+    };
+    for (const char* name : names) unsetenv(name);
 }
 
-void configureEnvironment(const std::string& root, const std::string& work,
-        const std::string& nativePath, const std::string& socket, const std::string& renderer,
-        JNIEnv* artEnv, jobject application) {
+bool ensurePrivateDirectory(const std::string& path) {
+    if (mkdir(path.c_str(), 0700) == 0 || errno == EEXIST) {
+        struct stat info{};
+        return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+    }
+    return false;
+}
+
+bool configureEnvironment(const std::string& root, const std::string& work,
+        const std::string& nativePath, const std::string& socket, const std::string& renderer) {
     setEnv("JAVA_HOME", root);
     setEnv("HOME", work);
     setEnv("TMPDIR", work);
     setEnv("PATH", root + "/bin:/system/bin:/system/xbin");
     setEnv("LD_LIBRARY_PATH", libraryPath(nativePath, root));
-    setEnv("POJAV_NATIVEDIR", nativePath);
     setEnv("AXIS_NATIVE_LIBRARY", nativePath + "/libaxisengine.so");
     setEnv("AXIS_INPUT_SOCKET", socket);
-    setEnv("AXIS_GAME_PROCESS_PID", std::to_string(getpid()));
     setEnv("ALSOFT_DRIVERS", "opensl");
     setEnv("ALSOFT_LOGLEVEL", "0");
+    clearRendererEnv();
     setEnv("AXIS_RENDERER_BACKEND", renderer);
-
-    // Amethyst's JNI bridge needs stable handles to the Android Application and
-    // the ART JavaVM even though Minecraft itself runs on the embedded OpenJDK.
-    JavaVM* artVm = nullptr;
-    if (artEnv == nullptr || application == nullptr || artEnv->GetJavaVM(&artVm) != JNI_OK
-            || artVm == nullptr) {
-        unsetenv("DALVIK_APPLICATION");
-        unsetenv("DALVIK_JAVAVM");
-    } else {
-        if (gDalvikApplicationGlobal == nullptr) {
-            gDalvikApplicationGlobal = artEnv->NewGlobalRef(application);
-        }
-        if (gDalvikApplicationGlobal != nullptr) {
-            char applicationHandle[2 + sizeof(uintptr_t) * 2 + 1]{};
-            std::snprintf(applicationHandle, sizeof(applicationHandle), "%p", gDalvikApplicationGlobal);
-            setEnv("DALVIK_APPLICATION", applicationHandle);
-            char vmHandle[32]{};
-            std::snprintf(vmHandle, sizeof(vmHandle), "%llu",
-                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(artVm)));
-            setEnv("DALVIK_JAVAVM", vmHandle);
-        } else {
-            unsetenv("DALVIK_APPLICATION");
-            unsetenv("DALVIK_JAVAVM");
-        }
-    }
-
-    // Clear renderer-specific variables inherited from Android/ART before applying
-    // the exact Amethyst environment for this selected backend.
-    unsetenv("POJAV_RENDERER");
-    unsetenv("POJAVEXEC_EGL");
-    unsetenv("SDL_OPENGL_LIBRARY");
-    unsetenv("SDL_EGL_LIBRARY");
-    unsetenv("LIBGL_EGL");
-    unsetenv("LIBGL_GLES");
-    unsetenv("LIBGL_ES");
-
+    setEnv("POJAV_NATIVEDIR", nativePath);
     if (renderer == "mobileglues") {
-        const std::string library = nativePath + "/libmobileglues.so";
-        setEnv("AXIS_RENDERER_LIBRARY", library);
-        setEnv("MG_DIR_PATH", work + "/.config/MobileGlues");
-        setEnv("MG_COUNT_LAUNCH", "1");
+        const std::string graphicsLibrary = nativePath + "/libmobileglues.so";
+        const std::string configRoot = work + "/.config";
+        const std::string configDir = configRoot + "/MobileGlues";
+        if (!ensurePrivateDirectory(configRoot) || !ensurePrivateDirectory(configDir)) return false;
+        setEnv("AXIS_RENDERER_LIBRARY", graphicsLibrary);
         setEnv("AMETHYST_RENDERER", "opengles_mobileglues");
+        setEnv("MG_DIR_PATH", configDir);
+        setEnv("MG_COUNT_LAUNCH", "1");
         setEnv("POJAVEXEC_EGL", "libmobileglues.so");
-        setEnv("SDL_OPENGL_LIBRARY", "libmobileglues.so");
-        setEnv("SDL_EGL_LIBRARY", library);
         setEnv("LIBGL_ES", "3");
-        setEnv("LIBGL_NOERROR", "1");
-        setEnv("LIBGL_NOINTOVLHACK", "1");
-        setEnv("LIBGL_NORMALIZE", "1");
-        setEnv("FORCE_VSYNC", "true");
+        setEnv("SDL_OPENGL_LIBRARY", graphicsLibrary);
+        setEnv("SDL_EGL_LIBRARY", graphicsLibrary);
     } else if (renderer == "gl4es") {
-        const std::string library = nativePath + "/libng_gl4es.so";
-        setEnv("AXIS_RENDERER_LIBRARY", library);
+        const std::string graphicsLibrary = nativePath + "/libGL.so";
+        setEnv("AXIS_RENDERER_LIBRARY", graphicsLibrary);
         setEnv("AMETHYST_RENDERER", "opengles2");
-        setEnv("SDL_OPENGL_LIBRARY", "libng_gl4es.so");
         setEnv("LIBGL_ES", "2");
-        setEnv("LIBGL_NOERROR", "1");
-        setEnv("LIBGL_NOINTOVLHACK", "1");
-        setEnv("LIBGL_NORMALIZE", "1");
-        // GL4ES translates OpenGL to GLES; it is not the EGL provider. Keep
-        // POJAVEXEC_EGL/SDL_EGL_LIBRARY unset so Amethyst uses Android EGL.
+        setEnv("SDL_OPENGL_LIBRARY", graphicsLibrary);
+        // GL4ES does not provide EGL. Let libpojavexec use the system EGL bridge.
     }
+    return true;
 }
 
 struct FdRedirect {
@@ -222,8 +187,7 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_imzyyaxis_launcher_AxisNativeEngine_nativeLaunchEmbeddedJvm(
         JNIEnv* env, jclass, jstring jliPathValue, jstring runtimeRootValue,
         jstring workDirValue, jstring nativePathValue, jstring logPathValue,
-        jstring inputSocketValue, jstring rendererNameValue, jobject applicationValue,
-        jobjectArray argumentsValue) {
+        jstring inputSocketValue, jstring rendererNameValue, jobjectArray argumentsValue) {
     std::lock_guard<std::mutex> lock(gLaunchMutex);
     if (gJvmLaunchStarted.exchange(true)) return -80; // OpenJDK VM cannot safely be re-created in this app process.
 
@@ -239,7 +203,7 @@ Java_com_imzyyaxis_launcher_AxisNativeEngine_nativeLaunchEmbeddedJvm(
     if (!argumentsValid || !safeAbsolute(jliPath) || !safeAbsolute(runtimeRoot)
             || !safeAbsolute(workDir) || !safeAbsolute(nativePath)
             || !safeAbsolute(logPath) || !safeAbsolute(socketPath)
-            || applicationValue == nullptr || arguments.empty() || access(jliPath.c_str(), R_OK) != 0
+            || arguments.empty() || access(jliPath.c_str(), R_OK) != 0
             || (access((runtimeRoot + "/lib/server/libjvm.so").c_str(), R_OK) != 0
                 && access((runtimeRoot + "/lib/aarch64/server/libjvm.so").c_str(), R_OK) != 0)
             || access((nativePath + "/libaxisengine.so").c_str(), R_OK) != 0
@@ -254,26 +218,16 @@ Java_com_imzyyaxis_launcher_AxisNativeEngine_nativeLaunchEmbeddedJvm(
         return -23;
     }
 
-    const std::string renderer = rendererValue(requestedRenderer, nativePath);
-    if (renderer.empty()) {
+    const std::string renderer = axis::resolveRenderer(requestedRenderer, nativePath);
+    if (renderer != "mobileglues" && renderer != "gl4es") {
         chdir(currentDirectory);
         gJvmLaunchStarted.store(false);
-        return -42;
+        return -44;
     }
-    configureEnvironment(runtimeRoot, workDir, nativePath, socketPath, renderer, env, applicationValue);
-    if (getenv("DALVIK_APPLICATION") == nullptr || getenv("DALVIK_JAVAVM") == nullptr) {
+    if (!configureEnvironment(runtimeRoot, workDir, nativePath, socketPath, renderer)) {
         chdir(currentDirectory);
         gJvmLaunchStarted.store(false);
         return -45;
-    }
-    const std::string rendererPath = nativePath + (renderer == "mobileglues"
-            ? "/libmobileglues.so" : "/libng_gl4es.so");
-    gRendererHandle = dlopen(rendererPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
-    if (gRendererHandle == nullptr) {
-        const char* rendererError = dlerror();
-        chdir(currentDirectory);
-        gJvmLaunchStarted.store(false);
-        return rendererError == nullptr ? -43 : -44;
     }
 
     FdRedirect logRedirect(logPath);
