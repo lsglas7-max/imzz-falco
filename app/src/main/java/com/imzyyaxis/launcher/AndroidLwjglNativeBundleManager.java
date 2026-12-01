@@ -320,16 +320,26 @@ final class AndroidLwjglNativeBundleManager {
         return output;
     }
 
-    private void ensureBundledLwjgl333() throws Exception {
-        if (findCompatibleBundle(3, "3.3.3", requiredModules(3)) != null) return;
+    /**
+     * Installs the CI-built Android/Bionic bundle from APK assets before the Java & Files
+     * screen is rendered. Returns false only when this APK was built without the generated
+     * asset (for example, a local source-only debug build).
+     */
+    synchronized boolean ensureBundledLwjgl333() throws Exception {
+        if (findCompatibleBundle(3, "3.3.3", requiredModules(3)) != null) return true;
         try (InputStream builtin = context.getAssets().open("runtime/axis-lwjgl-android-3.3.3-arm64.zip")) {
             JSONObject result = importBundleStream(builtin);
             if (!result.optBoolean("ok", false)) {
                 throw new IllegalStateException(result.optString("message", "Bundle LWJGL Android bawaan gagal divalidasi."));
             }
+            if (findCompatibleBundle(3, "3.3.3", requiredModules(3)) == null) {
+                throw new IllegalStateException("Bundle LWJGL 3.3.3 selesai diimpor tetapi validasi file native belum lolos.");
+            }
+            return true;
         } catch (java.io.FileNotFoundException notPackaged) {
             // Local source builds may not have run the pinned CI LWJGL cross-build yet.
             // The manual bundle importer remains available in that case.
+            return false;
         }
     }
 

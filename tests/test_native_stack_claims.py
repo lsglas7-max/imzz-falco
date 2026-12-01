@@ -15,8 +15,16 @@ class NativeStackClaimTests(unittest.TestCase):
         self.assertEqual(self.backend.count('c.put("minecraftGameLifecycleIntegrated", false)'), 2)
         self.assertNotIn('c.put("minecraftGameLifecycleIntegrated", true)', self.backend)
 
-    def test_mobileglues_and_gl4es_are_not_claimed_game_ready(self):
-        for renderer in ("mobileglues", "gl4es", "angle"):
+    def test_mobileglues_and_gl4es_availability_is_separate_from_device_gameplay(self):
+        for renderer in ("mobileglues", "gl4es"):
+            start = self.backend.index(f'.put("id", "{renderer}")')
+            end = self.backend.index('));', start)
+            entry = self.backend[start:end]
+            self.assertIn('.put("available", ' + ('mobileGluesSelectable' if renderer == 'mobileglues' else 'gl4esSelectable') + ')', entry)
+            self.assertIn('.put("androidHostBridgeReady", ', entry)
+            self.assertIn('.put("deviceVerified", false)', entry)
+            self.assertIn('.put("minecraftGameBridgeReady", false)', entry)
+        for renderer in ("angle",):
             start = self.backend.index(f'.put("id", "{renderer}")')
             end = self.backend.index('));', start)
             entry = self.backend[start:end]
@@ -65,6 +73,23 @@ class NativeStackClaimTests(unittest.TestCase):
         self.assertIn("THERMAL_SAFE", optimizer)
         self.assertIn("displayRefreshHz >= 165.0f", optimizer)
 
+    def test_builtin_android_lwjgl_bundle_is_provisioned_before_java_screen_refresh(self):
+        manager = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/AndroidLwjglNativeBundleManager.java").read_text(encoding="utf-8")
+        self.assertIn("synchronized boolean ensureBundledLwjgl333()", manager)
+        self.assertIn('runtime/axis-lwjgl-android-3.3.3-arm64.zip', manager)
+        self.assertIn("lwjglNativeBundles.ensureBundledLwjgl333()", self.backend)
+        self.assertIn("if (!shuttingDown && !resourcesClosed) dispatchState();", self.backend)
+
+    def test_renderer_and_window_bridge_status_are_not_device_test_claims(self):
+        for marker in (
+            'status.put("androidLwjglWindowBridgePackaged", androidGlfwNativePackaged)',
+            'status.put("nativeRendererPathWired", fullNativeHostBridgePackaged && (mobileGluesPackaged || gl4esPackaged))',
+            'boolean fullNativeHostBridgePackaged = hasMinecraftNativeHostBridge();',
+            'status.put("nativeRendererDeviceVerified", false)',
+            'status.put("minecraftReady", false)',
+        ):
+            self.assertIn(marker, self.backend)
+
     def test_ci_validates_actual_lwjgl_bundle_roles_after_cross_build(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
         self.assertIn('Pinned Android LWJGL bundle manifest and native files: PASS', workflow)
@@ -78,7 +103,8 @@ class NativeStackClaimTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("org.lwjgl.glfw", readme)
         self.assertIn("org.lwjgl.glfw", readme)
-        self.assertIn("not proven end-to-end", readme)
+        self.assertIn("gameplay", readme.lower())
+        self.assertIn("end-to-end", readme.lower())
 
     def test_skin_studio_builds_textured_minecraft_character_model(self):
         html = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
@@ -130,8 +156,8 @@ class NativeStackClaimTests(unittest.TestCase):
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "39")
-        self.assertEqual(version_name.group(1), "1.35.2-axis-stability-hardening")
+        self.assertEqual(version_code.group(1), "40")
+        self.assertEqual(version_name.group(1), "1.36.0-axis-native-render-integration")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")

@@ -109,7 +109,9 @@ class RuntimeBootstrapTests(unittest.TestCase):
         self.assertRegex(self.gradle, r"packaging\s*\{\s*jniLibs\s*\{[^}]*useLegacyPackaging\s*=\s*true")
         self.assertNotIn("getApplicationInfo().nativeLibraryDir", self.backend)
         self.assertGreaterEqual(self.backend.count("AxisNativeLibraries.directory(context)"), 3)
-        self.assertIn("io.execute(() -> AxisNativeLibraries.directory(this.context));", self.backend)
+        self.assertIn("io.execute(() -> {", self.backend)
+        self.assertIn("AxisNativeLibraries.directory(this.context);", self.backend)
+        self.assertIn("lwjglNativeBundles.ensureBundledLwjgl333()", self.backend)
 
     def test_mod_import_never_creates_duplicate_mods_and_menu_is_guaranteed(self):
         assets = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/InstanceAssetManager.java").read_text(encoding="utf-8")

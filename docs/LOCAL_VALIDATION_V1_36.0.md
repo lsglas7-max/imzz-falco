@@ -1,24 +1,25 @@
-# AXIS v1.36.0 source validation
+# AXIS v1.36.0 — local source validation
 
-Release: `1.36.0-renderer-bridge-audit`
-Android versionCode: `39`
-Target ABI: `arm64-v8a`
+Release: `1.36.0-axis-native-render-integration` / versionCode `40`.
 
-## Changes
+## Checks passed in this workspace
 
-- Aligned app, runtime bridge, desktop backend, native stack lock and GitHub Actions artifact/provenance metadata to v1.36.0.
-- Corrected renderer telemetry: Android platform `libglfw.so` is no longer confused with the Minecraft `org.lwjgl.glfw` Java/JNI compatibility backend.
-- Kept the Minecraft renderer bridge and in-game GLFW window/touch integration fail-closed.
-- Updated the Renderer page to separate `LIBRARY ONLY` from `GAME READY`.
-- Added regression tests for capability flags and renderer UI status.
+- Full Python suite: `python3 -m unittest discover -s tests -p 'test_*.py'` — 86 tests passed.
+- `scripts/verify_project.py` — PASS.
+- `scripts/verify_engine_components.py` — PASS.
+- `scripts/verify_axis_game_bridge.py` — PASS.
+- `scripts/verify_release_metadata.py` — PASS.
+- `scripts/verify_workflow_yaml.py .github/workflows/android.yml` — PASS.
+- `scripts/verify_gradle_bootstrap.py` — PASS; wrapper pin and distribution SHA-256 agree.
+- `scripts/clean_format.py --check` — PASS.
+- Native C++ input-router and renderer-selection tests — PASS.
+- Runtime bridge compiled with `javac --release 8 -Xlint:all,-options -Werror`; bytecode major version 52 confirmed.
+- JNI host smoke sources compiled with JDK 17 release target; Minecraft performance optimizer and child-JVM launch-argument tests — PASS.
 
-## Remaining integration gates
+## Checks not completed here
 
-1. Provide the exact Java/JNI GLFW compatibility layer required by the Minecraft LWJGL version in the game classpath/native path.
-2. Connect Minecraft's GL calls and frame lifecycle to the Android Surface/EGL context and selected GL4ES/MobileGlues backend.
-3. Verify JNI symbol resolution, `glfwInit`, window creation, framebuffer swaps, input callbacks and audio on an ARM64 Android device.
-4. Run the hosted GitHub Actions workflow and verify the APK artifact and APK native dependency audit.
+- `./gradlew --no-daemon :app:assembleDebug` could not start: the wrapper could not resolve `services.gradle.org` (`curl: (6) Could not resolve host`). No Gradle distribution was cached in this workspace. The Android SDK was also not installed here.
+- The hosted GitHub Actions workflow was not executed from this workspace. Its pinned source checkout, NDK cross-build, generated Android LWJGL 3.3.3 bundle, native ELF audit, APK packaging checks and artifact upload must be confirmed by the user's Actions run.
+- No physical Android device was attached. The ARM64 libraries, Java runtime execution, Minecraft Surface/EGL context, OpenAL playback, touch/input delivery and in-world rendering are not device-verified.
 
-## Validation boundary
-
-This environment does not include Android SDK/NDK and cannot download the pinned Gradle distribution because DNS/network access is unavailable. Therefore no Android APK build or device gameplay test is claimed. Source-level tests and metadata checks are reported separately from Android build/device verification.
+The launcher keeps gameplay readiness flags fail-closed. A passed source suite proves source contracts and test fixtures, not a playable Minecraft world.

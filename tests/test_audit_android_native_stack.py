@@ -23,18 +23,19 @@ class NativeAuditTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="axis-audit-test-")
         self.root = Path(self.temp.name)
         self.readelf = self.root / "fake-readelf"
+        # A tiny POSIX shell fake avoids starting Python for every readelf probe
+        # (the APK audit invokes readelf three times per shared object).
         self.readelf.write_text(
-            "#!/usr/bin/env python3\n"
-            "import os, sys\n"
-            "mode = sys.argv[1]\n"
-            "if mode == '-h':\n"
-            " print('Class:                             ' + os.getenv('FAKE_CLASS', 'ELF64'))\n"
-            " print(\"Data:                              2's complement, little endian\")\n"
-            " print('Machine:                           ' + os.getenv('FAKE_MACHINE', 'AArch64'))\n"
-            "elif mode == '-d':\n"
-            " print(os.getenv('FAKE_DYNAMIC', ''))\n"
-            "elif mode == '--dyn-syms':\n"
-            " print(os.getenv('FAKE_SYMBOLS', ''))\n",
+            "#!/bin/sh\n"
+            "case \"$1\" in\n"
+            "  -h)\n"
+            "    printf 'Class:                             %s\\n' \"${FAKE_CLASS:-ELF64}\"\n"
+            "    printf \"Data:                              2's complement, little endian\\n\"\n"
+            "    printf 'Machine:                           %s\\n' \"${FAKE_MACHINE:-AArch64}\"\n"
+            "    ;;\n"
+            "  -d) printf '%s\\n' \"${FAKE_DYNAMIC:-}\" ;;\n"
+            "  --dyn-syms) printf '%s\\n' \"${FAKE_SYMBOLS:-}\" ;;\n"
+            "esac\n",
             encoding="utf-8",
         )
         self.readelf.chmod(0o755)
