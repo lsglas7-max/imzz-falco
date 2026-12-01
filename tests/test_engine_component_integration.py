@@ -41,6 +41,12 @@ class EngineComponentIntegrationTests(unittest.TestCase):
         self.assertIn("Copyright (c) 2026 Maksim Belov", mojo)
         self.assertIn("Copyright (c) 2002-2006 Marcus Geelnard", glfw)
         self.assertIn("Camilla Löwy", glfw)
+        freetype = (licenses / "FREETYPE-NOTICE.txt").read_text()
+        shaderc = (licenses / "SHADERC-APACHE-2.0.txt").read_text()
+        self.assertIn("The FreeType Project", freetype)
+        self.assertIn("www.freetype.org", freetype)
+        self.assertIn("Apache License", shaderc)
+        self.assertIn("Version 2.0", shaderc)
 
     def test_does_not_claim_zink_or_minecraft_window_complete(self):
         audit = (ROOT / "docs/NATIVE_INTEGRATION_AUDIT_V1_29.0.md").read_text()

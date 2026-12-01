@@ -1,4 +1,4 @@
-# Feature matrix — v1.36.1
+# Feature matrix — v1.36.2
 
 | Area | Status | Evidence and boundary |
 |---|---|---|
@@ -8,7 +8,7 @@
 | MojoExec | pinned source and CMake build path; game bootstrap wired | `AxisGameSurfaceActivity` loads the native helper, supplies native library/display information, and prepares the selected EGL renderer path. Android NDK build and device EGL validation are pending. |
 | Android GLFW native platform | pinned source and CMake build path; Surface/input adapter wired | The dedicated game Activity passes its Android `Surface` to the GLFW Android adapter and forwards touch, keys, mouse, scroll and text while JLI runs in that same process. The LWJGL JNI window ABI and physical rendering still need verification. |
 | LWJGL 2 Android/Bionic | **not integrated** | Android-patched Java bindings and `liblwjgl` ARM64/Bionic modules are still missing. |
-| LWJGL 3 Android/Bionic | pinned 3.3.3 CI cross-build, APK bundle and startup auto-import wired; device load unverified | CI builds ARM64 modules from immutable AngelAuraMC LWJGL 3.3.3 source, packages per-file SHA-256, embeds the bundle into the APK and imports it when AXIS starts. Launch still matches the exact Mojang metadata version; 3.4.1 does not reuse the 3.3.3 native files. |
+| LWJGL 3 Android/Bionic | pinned 3.3.3 CI cross-build; mandatory Gradle/APK asset verification and startup auto-import wired; device load unverified | CI builds ARM64 modules from immutable AngelAuraMC LWJGL 3.3.3 source, packages per-file SHA-256, blocks APK assembly when the bundle is absent, and verifies the finished APK contains the exact asset plus every native module before artifact upload. AXIS imports the bundle when it starts. Launch still matches the exact Mojang metadata version; 3.4.1 does not reuse the 3.3.3 native files. |
 | Minecraft window / touch | source integration wired; device gameplay unverified | A dedicated `:axis_game` Activity owns the Surface, native ANativeWindow and embedded JLI VM; touch/keyboard/mouse events go to the Android GLFW adapter. The app provisions the built-in LWJGL 3.3.3 bundle at backend startup and refreshes the Java & Files view; the actual Minecraft world window and camera controls must still be tested on device. |
 | GL4ES | pinned Android native build and APK packaging configured; host renderer path wired; device consumption unverified | The AXIS child-JVM environment selects GL4ES for the GLES2 path when the library and Surface host are present. Minecraft EGL context and world render still need device testing. |
 | MobileGlues | pinned Android native build and APK packaging configured; host renderer path wired; device consumption unverified | The AXIS child-JVM environment selects MobileGlues for the GLES3 path when the library and Surface host are present. Minecraft EGL context and world render still need device testing. |

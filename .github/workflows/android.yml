@@ -1,4 +1,4 @@
-name: Build IMZYY AXIS Launcher Lite v1.36.1 APK
+name: Build IMZYY AXIS Launcher Lite v1.36.2 APK
 
 on:
   push:
@@ -173,9 +173,15 @@ jobs:
               if manifest.get("abi") != "arm64-v8a" or manifest.get("lwjglVersion") != "3.3.3":
                   raise SystemExit("LWJGL bundle ABI/version manifest mismatch")
               paths = {item.get("path") for item in manifest.get("libraries", [])}
-              if not {"lib/arm64-v8a/liblwjgl.so", "lib/arm64-v8a/liblwjgl_opengl.so"}.issubset(paths):
-                  raise SystemExit("LWJGL bundle is missing the required core/OpenGL native files")
+              paths.update(item.get("path") for item in manifest.get("platformLibraries", []))
+              if not {"lib/arm64-v8a/liblwjgl.so", "lib/arm64-v8a/liblwjgl_opengl.so",
+                      "lib/arm64-v8a/libfreetype.so", "lib/arm64-v8a/libshaderc.so"}.issubset(paths):
+                  raise SystemExit("LWJGL bundle is missing required JNI or platform native files")
+              platform_names = {item.get("name") for item in manifest.get("platformLibraries", [])}
+              if not {"libfreetype.so", "libshaderc.so"}.issubset(platform_names):
+                  raise SystemExit("LWJGL bundle is missing FreeType/Shaderc Android platform dependencies")
           print("Pinned Android LWJGL bundle manifest and native files: PASS")
+          print("Required JNI modules and FreeType/Shaderc dependencies: PASS")
           PYBUNDLE
 
       - name: Restore JDK 17 for the Android/Gradle build
@@ -296,8 +302,8 @@ jobs:
           python3 scripts/verify_project.py
           python3 scripts/verify_engine_components.py
           python3 scripts/verify_axis_game_bridge.py --require-generated
-          python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v
-          python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/verify_engine_components.py scripts/verify_release_metadata.py scripts/import_amethyst_glfw_bridge.py tests/test_release_metadata.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_clean_format.py
+          python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_build_android_lwjgl_bundle.py tests/test_verify_packaged_lwjgl_bundle.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v
+          python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/verify_packaged_lwjgl_bundle.py scripts/verify_engine_components.py scripts/verify_release_metadata.py scripts/import_amethyst_glfw_bridge.py tests/test_build_android_lwjgl_bundle.py tests/test_verify_packaged_lwjgl_bundle.py tests/test_release_metadata.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_clean_format.py
           node --check app/src/main/assets/axis.js
           test -s app/src/main/assets/axis-premium.css
           grep -q 'href="axis-premium.css"' app/src/main/assets/index.html
@@ -357,6 +363,8 @@ jobs:
           test -s app/src/main/java/git/artdeell/mojoexec/MojoExec.java
           test -s app/src/main/assets/third_party_licenses/GLFW-ZLIB.txt
           test -s app/src/main/assets/third_party_licenses/MOJOEXEC-MIT.txt
+          test -s app/src/main/assets/third_party_licenses/FREETYPE-NOTICE.txt
+          test -s app/src/main/assets/third_party_licenses/SHADERC-APACHE-2.0.txt
           test -s tests/ui_contract_v1_16.json
           test -s app/src/test/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilderTest.java
           test -s tests/AxisJvmHostLaunchSpecTest.java
@@ -418,7 +426,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.1-build-diagnostics
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.2-build-diagnostics
           path: |
             ${{ runner.temp }}/axis-gradle-build.log
             ${{ runner.temp }}/axis-gradle-build-attempt-*.log
@@ -434,6 +442,9 @@ jobs:
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
+          python3 scripts/verify_packaged_lwjgl_bundle.py --apk "$APK" --lwjgl-version 3.3.3
+          unzip -Z1 "$APK" | grep -Fx "assets/third_party_licenses/FREETYPE-NOTICE.txt"
+          unzip -Z1 "$APK" | grep -Fx "assets/third_party_licenses/SHADERC-APACHE-2.0.txt"
           GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
           test -n "$GL4ES_REVISION"
           grep -Eq '^tag=v1\.1\.6$' "$GL4ES_REVISION"
@@ -476,8 +487,8 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           echo "$BADGING" | grep -F "package: name='com.imzyyaxis.launcher'"
-          echo "$BADGING" | grep -F "versionCode='41'"
-          echo "$BADGING" | grep -F "versionName='1.36.1-axis-jli-runtime-fix-debug'"
+          echo "$BADGING" | grep -F "versionCode='42'"
+          echo "$BADGING" | grep -F "versionName='1.36.2-axis-lwjgl-bundle-packaging-fix-debug'"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.POST_NOTIFICATIONS'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml | grep -E '(com\.imzyyaxis\.launcher\.)?AxisGameRuntimeService'
@@ -487,7 +498,7 @@ jobs:
 
       - name: Verify standalone AXIS desktop backend JAR
         run: |
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.1.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.2.jar"
           test -s "$DESKTOP_JAR"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/AxisDesktopRuntime.class"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopPlatform.class"
@@ -507,7 +518,7 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
           EVIDENCE="app/build/outputs/axis-release-evidence"
           TMP_DIR="$(mktemp -d)"
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.1.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.2.jar"
           GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
           MOBILEGLUES_REVISION=$(find app/.cxx -name axis-mobileglues-source-revision.txt -type f -print -quit)
           MOJOEXEC_REVISION=$(find app/.cxx -name axis-mojoexec-source-revision.txt -type f -print -quit)
@@ -519,7 +530,7 @@ jobs:
           test -s "$DESKTOP_JAR"
           mkdir -p "$EVIDENCE"
           printf '%s\n' \
-            'AXIS version: 1.36.1-axis-jli-runtime-fix (versionCode 41)' \
+            'AXIS version: 1.36.2-axis-lwjgl-bundle-packaging-fix (versionCode 42)' \
             'Native ABI audit: all packaged ARM64 ELF objects and DT_NEEDED dependencies checked by llvm-readelf' \
             'ABI: arm64-v8a' \
             'AGP: 9.5.0' \
@@ -527,6 +538,7 @@ jobs:
             'NDK: 28.2.13676358' \
             'CMake: 3.22.1' \
             'JDK: 17' \
+            'Android LWJGL Shaderc: AngelAuraMC/shaderc 0.0.2 @ SHA-256 2ce2607ef50315fd9864c3774709bcfdf58a7b82fd12e9d13c6775209dd767cf' \
             'OpenAL Soft: 1.24.3 @ dc7d7054a5b4f3bec1dc23a42fd616a0847af948' \
             'GL4ES: v1.1.6 @ ptitSeb/gl4es (Android GLES2 legacy compatibility build)' \
             'MobileGlues: 18b34b07966bf25d62135549f5fd272ad21b8680 (Android GLES3 compatibility source build)' \
@@ -549,6 +561,7 @@ jobs:
             'lib/arm64-v8a/libfopenhook.so' \
             'lib/arm64-v8a/libc++_shared.so' \
             'assets/runtime/axis-runtime-bridge.jar' \
+            'assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip' \
             'assets/runtime/axis-game-bridge/lwjgl-3.3.3-merged-modules.jar' \
             'assets/runtime/axis-game-bridge/lwjgl-3.4.1-merged-modules.jar' \
             'assets/runtime/axis-game-bridge/manifest.json'; do
@@ -569,10 +582,10 @@ jobs:
       - name: Upload debug APK and provenance artifact
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.1-debug-APK
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.2-debug-APK
           path: |
             app/build/outputs/apk/debug/app-debug.apk
-            axis-desktop/build/libs/axis-desktop-1.36.1.jar
+            axis-desktop/build/libs/axis-desktop-1.36.2.jar
             app/build/outputs/axis-release-evidence/
           if-no-files-found: error
           retention-days: 14

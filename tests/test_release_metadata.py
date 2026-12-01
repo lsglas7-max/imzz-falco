@@ -33,7 +33,7 @@ class ReleaseMetadataTests(unittest.TestCase):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / relative, destination)
             desktop = target / "axis-desktop/build.gradle"
-            desktop.write_text(desktop.read_text(encoding="utf-8").replace("1.36.1", "1.35.1"), encoding="utf-8")
+            desktop.write_text(desktop.read_text(encoding="utf-8").replace("1.36.2", "1.35.1"), encoding="utf-8")
             errors = collect_errors(target)
             self.assertTrue(any("axis-desktop/build.gradle" in error for error in errors))
 
@@ -59,7 +59,7 @@ class ReleaseMetadataTests(unittest.TestCase):
                 shutil.copy2(ROOT / relative, destination)
             workflow = target / ".github/workflows/android.yml"
             workflow.write_text(workflow.read_text(encoding="utf-8").replace(
-                "IMZYY-AXIS-LAUNCHER-LITE-v1.36.1-debug-APK",
+                "IMZYY-AXIS-LAUNCHER-LITE-v1.36.2-debug-APK",
                 "IMZYY-AXIS-LAUNCHER-LITE-v1.35.1-debug-APK"), encoding="utf-8")
             errors = collect_errors(target)
             self.assertTrue(any("debug-APK" in error for error in errors))

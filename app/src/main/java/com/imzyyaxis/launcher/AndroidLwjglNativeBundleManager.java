@@ -127,6 +127,7 @@ final class AndroidLwjglNativeBundleManager {
             JSONArray verifiedPlatformLibraries = new JSONArray();
             Set<String> moduleSet = new LinkedHashSet<>();
             Set<String> libraryNames = new HashSet<>();
+            Set<String> platformLibraryNames = new HashSet<>();
             for (int i = 0; i < libraries.length(); i++) {
                 JSONObject library = libraries.getJSONObject(i);
                 String module = cleanModule(library.optString("module", ""));
@@ -179,6 +180,9 @@ final class AndroidLwjglNativeBundleManager {
                     String sha256 = dependency.optString("sha256", "").toLowerCase(Locale.ROOT);
                     long expectedSize = dependency.optLong("size", -1L);
                     validatePlatformLibraryName(name);
+                    if (!platformLibraryNames.add(name)) {
+                        throw new IllegalArgumentException("Platform dependency diduplikasi: " + name);
+                    }
                     if (!relative.equals("lib/arm64-v8a/" + name)) {
                         throw new SecurityException("Platform dependency harus berada langsung di lib/arm64-v8a: " + relative);
                     }
@@ -214,6 +218,13 @@ final class AndroidLwjglNativeBundleManager {
             String version = manifest.getString("lwjglVersion");
             if ((lwjglMajor == 2) != version.startsWith("2.")) {
                 throw new IllegalArgumentException("LWJGL major dan lwjglVersion di manifest tidak cocok.");
+            }
+            Set<String> requiredPlatform = requiredPlatformLibraries(lwjglMajor, version);
+            if (!platformLibraryNames.containsAll(requiredPlatform)) {
+                Set<String> missingPlatform = new LinkedHashSet<>(requiredPlatform);
+                missingPlatform.removeAll(platformLibraryNames);
+                throw new IllegalArgumentException("Bundle Android/Bionic LWJGL " + version
+                        + " kehilangan platform dependency wajib: " + missingPlatform);
             }
             JSONArray declaredModules = manifest.optJSONArray("modules");
             if (declaredModules == null || declaredModules.length() != moduleSet.size()) {
@@ -276,7 +287,8 @@ final class AndroidLwjglNativeBundleManager {
                 JSONObject item = new JSONObject(readText(metadata));
                 if (child.getName().equals(item.optString("id")) && FORMAT.equals(item.optString("format"))) {
                     item.put("filesPresent", nativeFilesPresent(child,
-                            item.optJSONArray("libraries"), item.optJSONArray("platformLibraries")));
+                            item.optJSONArray("libraries"), item.optJSONArray("platformLibraries"),
+                            item.optInt("lwjglMajor", 0), item.optString("lwjglVersion", "")));
                     result.put(item);
                 }
             } catch (Exception ignored) { }
@@ -292,12 +304,31 @@ final class AndroidLwjglNativeBundleManager {
         if (requiredModules == null || !requiredModules.containsAll(requiredModules(lwjglMajor))) {
             throw new IllegalArgumentException("Daftar modul wajib LWJGL dari metadata Mojang tidak lengkap.");
         }
-        if (lwjglMajor == 3 && "3.3.3".equals(lwjglVersion)) ensureBundledLwjgl333();
+        boolean builtinBundleAssetAvailable = true;
+        if (lwjglMajor == 3 && "3.3.3".equals(lwjglVersion)) {
+            builtinBundleAssetAvailable = ensureBundledLwjgl333();
+        }
         Set<String> requiredNativeModules = nativeBundleRequiredModules(lwjglMajor, requiredModules);
         JSONObject bundle = findCompatibleBundle(lwjglMajor, lwjglVersion, requiredNativeModules);
         if (bundle == null) {
-            throw new IllegalStateException("Native bundle Android/Bionic ARM64 untuk LWJGL " + lwjglVersion
-                    + " tidak tersedia. Import bundle dengan versi yang sama persis di halaman Java Core sebelum menjalankan Minecraft.");
+            Set<String> missingModules = missingModulesForVersion(lwjglMajor, lwjglVersion, requiredNativeModules);
+            if (lwjglMajor == 3 && "3.3.3".equals(lwjglVersion) && !builtinBundleAssetAvailable) {
+                throw new IllegalStateException(
+                        "APK ini tidak membawa bundle Android/Bionic LWJGL 3.3.3 ARM64 di "
+                        + "assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip. "
+                        + "Ini masalah packaging APK, bukan kebutuhan import manual. "
+                        + "Build ulang lewat GitHub Actions dengan workflow AXIS v1.36.2; "
+                        + "workflow sekarang wajib memverifikasi bundle benar-benar tertanam di APK.");
+            }
+            if (!missingModules.isEmpty()) {
+                throw new IllegalStateException("Bundle Android/Bionic ARM64 LWJGL " + lwjglVersion
+                        + " ditemukan tetapi tidak lengkap untuk metadata Minecraft. Modul native yang kurang: "
+                        + missingModules + ". Build APK harus membawa seluruh modul yang diminta metadata.");
+            }
+            Set<String> missingPlatform = requiredPlatformLibraries(lwjglMajor, lwjglVersion);
+            throw new IllegalStateException("Bundle Android/Bionic ARM64 LWJGL " + lwjglVersion
+                    + " tidak lengkap atau file native-nya rusak. Platform dependency wajib untuk build Amethyst/AXIS: "
+                    + missingPlatform + ". APK harus menyertakan bundle bawaan yang lolos validasi SHA-256.");
         }
         String id = bundle.getString("id");
         File bundleDir = new File(bundleRoot, id).getCanonicalFile();
@@ -337,10 +368,40 @@ final class AndroidLwjglNativeBundleManager {
             }
             return true;
         } catch (java.io.FileNotFoundException notPackaged) {
-            // Local source builds may not have run the pinned CI LWJGL cross-build yet.
-            // The manual bundle importer remains available in that case.
+            // The APK build is now required to embed this asset. Returning false lets the
+            // launch preflight report a packaging defect rather than silently relying on manual import.
             return false;
         }
+    }
+
+    boolean hasBundledLwjgl333Asset() {
+        try (InputStream ignored = context.getAssets().open("runtime/axis-lwjgl-android-3.3.3-arm64.zip")) {
+            return true;
+        } catch (Exception missing) {
+            return false;
+        }
+    }
+
+    private Set<String> missingModulesForVersion(int major, String version, Set<String> required) throws Exception {
+        Set<String> missing = new LinkedHashSet<>(required);
+        JSONArray all = listBundles();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject item = all.optJSONObject(i);
+            if (item == null || item.optInt("lwjglMajor", 0) != major
+                    || !version.equals(item.optString("lwjglVersion", ""))
+                    || !item.optBoolean("filesPresent", false)) continue;
+            JSONArray moduleArray = item.optJSONArray("modules");
+            if (moduleArray == null) continue;
+            Set<String> present = new HashSet<>();
+            for (int j = 0; j < moduleArray.length(); j++) {
+                String module = cleanModule(moduleArray.optString(j, ""));
+                if (!module.isEmpty()) present.add(module);
+            }
+            Set<String> candidateMissing = new LinkedHashSet<>(required);
+            candidateMissing.removeAll(present);
+            if (candidateMissing.size() < missing.size()) missing = candidateMissing;
+        }
+        return missing;
     }
 
     private JSONObject findCompatibleBundle(int major, String version, Set<String> required) throws Exception {
@@ -360,15 +421,26 @@ final class AndroidLwjglNativeBundleManager {
             }
             if (!bundledModules.containsAll(required)) continue;
             File root = new File(bundleRoot, item.optString("id", ""));
-            if (nativeFilesPresent(root, item.optJSONArray("libraries"), item.optJSONArray("platformLibraries"))) return item;
+            if (nativeFilesPresent(root, item.optJSONArray("libraries"), item.optJSONArray("platformLibraries"),
+                    major, version)) return item;
         }
         return null;
     }
 
-    private boolean nativeFilesPresent(File bundleDir, JSONArray files, JSONArray platformFiles) {
+    private boolean nativeFilesPresent(File bundleDir, JSONArray files, JSONArray platformFiles,
+            int major, String version) {
         if (files == null || files.length() == 0) return false;
         if (!verifyFileEntries(bundleDir, files, false)) return false;
-        return platformFiles == null || verifyFileEntries(bundleDir, platformFiles, true);
+        if (platformFiles != null && !verifyFileEntries(bundleDir, platformFiles, true)) return false;
+        Set<String> requiredPlatform = requiredPlatformLibraries(major, version);
+        if (requiredPlatform.isEmpty()) return true;
+        if (platformFiles == null) return false;
+        Set<String> present = new HashSet<>();
+        for (int index = 0; index < platformFiles.length(); index++) {
+            JSONObject item = platformFiles.optJSONObject(index);
+            if (item != null) present.add(item.optString("name", ""));
+        }
+        return present.containsAll(requiredPlatform);
     }
 
     private boolean verifyFileEntries(File bundleDir, JSONArray files, boolean platformFiles) {
@@ -450,6 +522,13 @@ final class AndroidLwjglNativeBundleManager {
         }
     }
 
+    private static Set<String> requiredPlatformLibraries(int major, String version) {
+        if (major == 3 && "3.3.3".equals(version)) {
+            return new LinkedHashSet<>(Arrays.asList("libfreetype.so", "libshaderc.so"));
+        }
+        return new LinkedHashSet<>();
+    }
+
     private static String expectedLwjgl3FileName(String module) {
         switch (module) {
             case "core": return "liblwjgl.so";
@@ -466,10 +545,13 @@ final class AndroidLwjglNativeBundleManager {
     static Set<String> nativeBundleRequiredModules(int major, Set<String> metadataModules) {
         Set<String> result = new LinkedHashSet<>(metadataModules);
         if (major == 3) {
-            // These are platform libraries, not LWJGL JNI module roles:
-            // OpenAL Soft is libopenal.so from APK CMake; GLFW Android is libglfw.so.
+            // These are not native modules supplied by the pinned Android LWJGL build:
+            // OpenAL Soft is APK-owned libopenal.so, Android GLFW is supplied by the
+            // Amethyst/AXIS bridge, and jemalloc is disabled upstream in favor of the
+            // system allocator (see -Dorg.lwjgl.system.allocator=system at launch).
             result.remove("openal");
             result.remove("glfw");
+            result.remove("jemalloc");
         }
         return result;
     }

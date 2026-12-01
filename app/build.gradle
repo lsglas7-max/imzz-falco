@@ -17,8 +17,8 @@ android {
         applicationId 'com.imzyyaxis.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 41
-        versionName '1.36.1-axis-jli-runtime-fix'
+        versionCode 42
+        versionName '1.36.2-axis-lwjgl-bundle-packaging-fix'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
         externalNativeBuild {
@@ -73,6 +73,46 @@ android {
         abortOnError false
         checkReleaseBuilds false
     }
+}
+
+// The native LWJGL bundle is generated from a pinned Android/Bionic ARM64 source build
+// in GitHub Actions. Do not create an APK if the bundle is missing or has the wrong manifest:
+// AXIS must install this APK asset automatically and must not require a manual bundle import.
+tasks.register('verifyAxisEmbeddedLwjglBundle') {
+    def bundleFile = file('src/main/assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip')
+    doLast {
+        if (!bundleFile.isFile() || bundleFile.length() <= 0L) {
+            throw new GradleException('Required Android/Bionic LWJGL 3.3.3 ARM64 bundle is missing: ' + bundleFile)
+        }
+        def archive = new java.util.zip.ZipFile(bundleFile)
+        try {
+            def manifestEntry = archive.getEntry('axis-lwjgl-android.json')
+            if (manifestEntry == null) throw new GradleException('LWJGL bundle manifest is missing from the ZIP root.')
+            def manifest
+            archive.getInputStream(manifestEntry).withCloseable { input ->
+                manifest = new groovy.json.JsonSlurper().parse(input)
+            }
+            def modules = (manifest.modules instanceof List) ? (manifest.modules.collect { it.toString() } as Set) : ([] as Set)
+            if (manifest.format != 'AXIS_ANDROID_LWJGL_NATIVE_BUNDLE'
+                    || manifest.platform != 'android-bionic'
+                    || manifest.abi != 'arm64-v8a'
+                    || manifest.lwjglMajor != 3
+                    || manifest.lwjglVersion != '3.3.3'
+                    || !modules.containsAll(['core', 'opengl'])
+                    || !(manifest.libraries instanceof List)
+                    || manifest.libraries.size() < 2
+                    || !(manifest.platformLibraries instanceof List)
+                    || !manifest.platformLibraries.collect { it.name?.toString() }.containsAll(['libfreetype.so', 'libshaderc.so'])) {
+                throw new GradleException('Embedded LWJGL bundle must contain Android/Bionic ARM64 3.3.3 core+opengl modules and freetype+shaderc platform libraries.')
+            }
+        } finally {
+            archive.close()
+        }
+    }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('verifyAxisEmbeddedLwjglBundle')
 }
 
 abstract class PrepareAxisRuntimeBridgeAssets extends DefaultTask {

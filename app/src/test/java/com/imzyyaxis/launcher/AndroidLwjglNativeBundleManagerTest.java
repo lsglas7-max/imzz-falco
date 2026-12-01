@@ -20,7 +20,7 @@ public class AndroidLwjglNativeBundleManagerTest {
 
         assertTrue(nativeRequirements.contains("core"));
         assertTrue(nativeRequirements.contains("opengl"));
-        assertTrue(nativeRequirements.contains("jemalloc"));
+        assertFalse(nativeRequirements.contains("jemalloc"));
         assertTrue(nativeRequirements.contains("stb"));
         assertFalse(nativeRequirements.contains("glfw"));
         assertFalse(nativeRequirements.contains("openal"));

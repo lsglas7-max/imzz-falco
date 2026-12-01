@@ -1,0 +1,12 @@
+FreeType 2.13.2 notice
+
+Portions of this software are copyright © 2023 The FreeType Project
+(www.freetype.org). All rights reserved.
+
+The FreeType font engine is included as a separate Android/Bionic native
+platform dependency in the AXIS Android LWJGL 3.3.3 bundle. The FreeType
+Project License permits inclusion in binary distributions subject to the
+applicable attribution and disclaimer terms. The upstream license and source
+are available at:
+https://gitlab.freedesktop.org/freetype/freetype/-/blob/VER-2-13-2/docs/FTL.TXT
+https://gitlab.freedesktop.org/freetype/freetype/-/tree/VER-2-13-2
