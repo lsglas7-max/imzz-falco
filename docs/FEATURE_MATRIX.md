@@ -1,4 +1,4 @@
-# Feature matrix — v1.36.0
+# Feature matrix — v1.36.1
 
 | Area | Status | Evidence and boundary |
 |---|---|---|

@@ -1,6 +1,6 @@
-IMZYY AXIS LAUNCHER LITE v1.36.0 SOURCE CHECKSUMS
+IMZYY AXIS LAUNCHER LITE v1.36.1 SOURCE CHECKSUMS
 
-SOURCE-FILES.sha256 contains SHA-256 hashes for every packaged source/documentation file
+SOURCE-FILES.sha256 contains SHA-256 hashes for every packaged source and documentation file
 except SOURCE-FILES.sha256 itself. Verify after extraction with:
 
   bash scripts/verify_source_checksums.sh

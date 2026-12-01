@@ -91,6 +91,7 @@ final class AxisBackend {
     private volatile Future<?> microsoftLoginFuture;
     private volatile boolean shuttingDown;
     private volatile boolean gameLaunchActive;
+    private volatile boolean runtimeProbeActive;
     private volatile boolean shutdownRequested;
     private volatile boolean resourcesClosed;
 
@@ -248,8 +249,9 @@ final class AxisBackend {
         c.put("nativeGameInputQueue", AxisNativeEngine.isLoaded());
         c.put("nativeGameInputHostPort", AxisNativeEngine.isLoaded());
         c.put("nativeGameInputConnected", AxisNativeEngine.isLoaded() && AxisNativeEngine.getGameInputStatus().optBoolean("gameInputConnected", false));
-        c.put("jvmChildProcessHost", AxisNativeEngine.isLoaded());
-        c.put("childJvmProcessControl", AxisNativeEngine.isLoaded());
+        c.put("jvmChildProcessHost", false);
+        c.put("childJvmProcessControl", false);
+        c.put("embeddedJliHostAvailable", AxisNativeEngine.isLoaded());
         c.put("runtimeBionicInterpreterValidation", AxisNativeEngine.isLoaded());
         c.put("crossProcessInputIpc", AxisNativeEngine.isLoaded());
         c.put("lwjglInputEventConsumer", true);
@@ -257,8 +259,8 @@ final class AxisBackend {
         c.put("lwjglGlfwAndroidBackend", true); // Android GLFW surface JNI is loaded by the dedicated game process.
         c.put("upstreamLwjglGlfwAndroidNativeAbi", true); // Pinned Android/Bionic LWJGL modules are source-built and bundled by CI.
         c.put("worldAtlasOfflineIndex", true);
-        c.put("androidBionicJvmChildProcess", AxisNativeEngine.isLoaded());
-        c.put("embeddedAndroidJvmExecution", false); // JLI path is implemented; physical-device execution is not verified.
+        c.put("androidBionicJvmChildProcess", false);
+        c.put("embeddedAndroidJvmExecution", AxisNativeEngine.isLoaded());
         c.put("officialGameFileInstall", true);
         c.put("rendererHardwareDetection", true);
         c.put("vulkanCapabilityProbe", AxisNativeEngine.isLoaded());
@@ -354,10 +356,10 @@ final class AxisBackend {
             item.put("lastProbe", runtime.optJSONObject("lastProbe"));
             item.put("probe", new JSONObject().put("java", javaProbe).put("jvm", jvmProbe).put("jli", jliProbe));
             item.put("note", executionVerified
-                    ? "JVM berhasil menjalankan java -version melalui Android linker64. Belum berarti Minecraft/LWJGL siap."
+                    ? "Embedded Android JLI berhasil memuat libjvm.so dan menjalankan -version. Ini belum membuktikan Minecraft/LWJGL/renderer gameplay."
                     : candidate
-                    ? "Bionic ARM64 dan simbol JNI terdeteksi. Tekan Test JVM untuk verifikasi proses Java di perangkat."
-                    : "Runtime belum lolos validasi bin/java Android/Bionic dan libjvm.so ARM64.");
+                    ? "Bionic ARM64, JNI_CreateJavaVM dan JLI_Launch terdeteksi. Tekan Test JVM untuk menjalankan JLI di proses Android terisolasi."
+                    : "Runtime belum lolos validasi ELF Android/Bionic ARM64, libjvm.so, dan libjli.so/JLI_Launch.");
             runtimeChecks.put(item);
         }
 
@@ -429,11 +431,12 @@ final class AxisBackend {
         status.put("compatibleRuntimeVerified", compatibleRuntime != null && compatibleRuntime.optBoolean("executionVerified", false));
         status.put("compatibleRuntimeId", compatibleRuntime == null ? "" : compatibleRuntime.optString("id", ""));
         status.put("jvmCanExecute", compatibleRuntime != null && compatibleRuntime.optBoolean("executionVerified", false));
-        status.put("jvmChildProcessHost", AxisNativeEngine.isLoaded());
+        status.put("jvmChildProcessHost", false);
         status.put("embeddedJliHostAvailable", AxisNativeEngine.isLoaded());
-        status.put("embeddedAndroidJvmExecutionVerified", false);
+        status.put("embeddedAndroidJvmExecutionVerified", compatibleRuntime != null
+                && compatibleRuntime.optBoolean("executionVerified", false));
         status.put("androidGameProcessIsolated", true);
-        status.put("childJvmProcessControl", AxisNativeEngine.isLoaded());
+        status.put("childJvmProcessControl", false);
         status.put("inputIpcBridge", AxisNativeEngine.isLoaded());
         status.put("lwjglInputEventConsumer", true);
         status.put("axisGlfwCallbackProvider", true);
@@ -479,8 +482,8 @@ final class AxisBackend {
                 : compatibleRuntime == null
                 ? "Instance aktif membutuhkan Java " + requiredJavaMajor + ". Belum ada arsip runtime dengan major version yang cocok."
                 : compatibleRuntime.optBoolean("executionVerified", false)
-                ? "JVM Java " + requiredJavaMajor + " berhasil diuji sebagai proses anak. Paket Android LWJGL/GLFW, window Surface/EGL AXIS dan jalur renderer native tersedia; inisialisasi Minecraft, audio, input gameplay dan world rendering tetap harus dibuktikan di perangkat."
-                : "Arsip Java " + requiredJavaMajor + " cocok dan host JLI tersedia. Test JVM bersifat diagnostik; Launch Minecraft tetap bisa dicoba dan akan melaporkan error JVM yang sebenarnya.");
+                ? "Embedded JLI Java " + requiredJavaMajor + " berhasil diuji dalam proses Android terisolasi. Ini memvalidasi startup JVM, bukan gameplay Minecraft, audio, input, atau world rendering."
+                : "Arsip Java " + requiredJavaMajor + " cocok dan host embedded JLI tersedia. Jalankan Test JVM untuk menguji JLI; Minecraft tetap menjalani preflight terpisah.");
         return status;
     }
 
@@ -2337,51 +2340,89 @@ final class AxisBackend {
 
     String testRuntimeHost(String runtimeId) {
         if (!isSafeRuntimeId(runtimeId)) return error("ID runtime tidak valid.");
-        io.execute(() -> {
-            JSONObject result;
-            File runtimeBase = new File(runtimesDir, runtimeId);
-            try {
-                File base = runtimeBase.getCanonicalFile();
-                if (!base.isDirectory() || !base.getParentFile().equals(runtimesDir.getCanonicalFile())) {
-                    throw new IllegalArgumentException("Paket runtime tidak ditemukan.");
-                }
-                File metadataFile = new File(base, "axis-runtime.json");
-                JSONObject metadata = new JSONObject(readText(metadataFile));
-                if (!"/system/bin/linker64".equals(metadata.optString("bionicInterpreter", ""))
-                        || !metadata.optBoolean("bionicCompatible", false)) {
-                    throw new IllegalStateException("Runtime ini belum lolos validasi Android/Bionic. Impor ulang paket Bionic ARM64.");
-                }
-                String relativeRoot = metadata.optString("root", "");
-                File root = new File(base, relativeRoot).getCanonicalFile();
-                if (!root.equals(base) && !root.getPath().startsWith(base.getPath() + File.separator)) {
-                    throw new SecurityException("Root runtime keluar dari folder paket.");
-                }
-                File probeDir = new File(cacheDir, "jvm-probes/" + runtimeId);
-                File logFile = new File(probeDir, "java-version.log");
-                result = jvmHost.probeRuntime(root, AxisNativeLibraries.directory(context),
-                        new File(probeDir, "work"), logFile);
-                metadata.put("executionVerified", result.optBoolean("runtimeExecutionVerified", false));
-                metadata.put("lastProbeAt", System.currentTimeMillis());
-                metadata.put("lastProbe", result);
-                metadata.put("launchReady", false);
-                metadata.put("note", result.optBoolean("runtimeExecutionVerified", false)
-                        ? "java -version passed through Android linker64. Minecraft game bootstrap and graphics/audio/input backend still require integration."
-                        : result.optString("message", "JVM process probe failed."));
-                writeAtomic(metadataFile, metadata.toString(2).getBytes(StandardCharsets.UTF_8));
-            } catch (Exception exception) {
-                result = new JSONObject();
+        synchronized (this) {
+            if (runtimeProbeActive) return error("Tes JVM lain masih berlangsung.");
+            runtimeProbeActive = true;
+        }
+        try {
+            io.execute(() -> {
+                JSONObject result = new JSONObject();
+                File metadataFile = null;
+                JSONObject metadata = null;
+                String token = UUID.randomUUID().toString().replace("-", "");
                 try {
-                    result.put("ok", false);
-                    result.put("runtimeExecutionVerified", false);
+                    File base = new File(runtimesDir, runtimeId).getCanonicalFile();
+                    if (!base.isDirectory() || !base.getParentFile().equals(runtimesDir.getCanonicalFile())) {
+                        throw new IllegalArgumentException("Paket runtime tidak ditemukan.");
+                    }
+                    metadataFile = new File(base, "axis-runtime.json");
+                    metadata = new JSONObject(readText(metadataFile));
+                    if (!"/system/bin/linker64".equals(metadata.optString("bionicInterpreter", ""))
+                            || !metadata.optBoolean("bionicCompatible", false)
+                            || !metadata.optBoolean("jliLaunchExportVerified", false)) {
+                        throw new IllegalStateException("Runtime belum lolos validasi Android/Bionic dan ekspor JLI_Launch. Impor ulang JRE ARM64 dari engine Amethyst.");
+                    }
+                    File resultFile = AxisJvmProbeService.resultFile(context, runtimeId, token);
+                    File resultParent = resultFile.getParentFile();
+                    if (resultParent == null || (!resultParent.isDirectory() && !resultParent.mkdirs())) {
+                        throw new IllegalStateException("Folder hasil tes embedded JLI tidak dapat dibuat.");
+                    }
+                    if (resultFile.exists() && !resultFile.delete()) {
+                        throw new IllegalStateException("Hasil tes JLI sebelumnya tidak dapat dibersihkan.");
+                    }
+                    AxisJvmProbeService.start(context, runtimeId, token);
+
+                    long deadline = System.currentTimeMillis() + 60_000L;
+                    while (!resultFile.isFile() && System.currentTimeMillis() < deadline) {
+                        try {
+                            Thread.sleep(200L);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException("Tes embedded JLI dibatalkan.", interrupted);
+                        }
+                    }
+                    if (!resultFile.isFile()) {
+                        throw new IllegalStateException("Proses Android embedded JLI tidak mengembalikan hasil dalam 60 detik. Periksa logcat tag AXIS dan folder cache/axis/jvm-probes.");
+                    }
+                    result = new JSONObject(readText(resultFile));
                     result.put("runtimeId", runtimeId);
-                    result.put("message", safeMessage(exception));
-                } catch (JSONException ignored) { }
-            }
-            try { result.put("runtimeId", runtimeId); } catch (JSONException ignored) { }
-            callback.onResult("runtimeHostProbe", result);
-            dispatchState();
-        });
-        return success("Tes JVM Android/Bionic dimulai di proses terpisah. Hasilnya akan muncul setelah pemeriksaan selesai.", null);
+                    metadata.put("executionVerified", result.optBoolean("runtimeExecutionVerified", false));
+                    metadata.put("executionMode", "ANDROID_BIONIC_EMBEDDED_JLI");
+                    metadata.put("binJavaExecutableRequired", false);
+                    metadata.put("lastProbeAt", System.currentTimeMillis());
+                    metadata.put("lastProbe", result);
+                    metadata.put("launchReady", false);
+                    metadata.put("note", result.optBoolean("runtimeExecutionVerified", false)
+                            ? "Embedded Android/Bionic JLI berhasil menjalankan -version pada proses terisolasi. Ini bukan bukti gameplay Minecraft."
+                            : result.optString("message", "Embedded JLI probe failed."));
+                    writeAtomic(metadataFile, metadata.toString(2).getBytes(StandardCharsets.UTF_8));
+                } catch (Exception exception) {
+                    try {
+                        result.put("ok", false);
+                        result.put("runtimeExecutionVerified", false);
+                        result.put("executionMode", "ANDROID_BIONIC_EMBEDDED_JLI");
+                        result.put("runtimeId", runtimeId);
+                        result.put("message", safeMessage(exception));
+                        if (metadata != null && metadataFile != null) {
+                            metadata.put("executionVerified", false);
+                            metadata.put("executionMode", "ANDROID_BIONIC_EMBEDDED_JLI");
+                            metadata.put("lastProbeAt", System.currentTimeMillis());
+                            metadata.put("lastProbe", result);
+                            metadata.put("note", safeMessage(exception));
+                            writeAtomic(metadataFile, metadata.toString(2).getBytes(StandardCharsets.UTF_8));
+                        }
+                    } catch (Exception ignored) { }
+                } finally {
+                    synchronized (AxisBackend.this) { runtimeProbeActive = false; }
+                }
+                callback.onResult("runtimeHostProbe", result);
+                dispatchState();
+            });
+        } catch (RejectedExecutionException rejected) {
+            synchronized (this) { runtimeProbeActive = false; }
+            return error("Executor launcher sudah ditutup; tes embedded JLI tidak dapat dimulai.");
+        }
+        return success("Tes embedded OpenJDK JLI dimulai pada proses Android terisolasi. AXIS akan menampilkan hasil setelah libjli.so memanggil JLI_Launch -version.", null);
     }
 
     String startMicrosoftLogin() {
@@ -2484,7 +2525,7 @@ final class AxisBackend {
             jvmHost.stopActive(false);
             return success("Service notifikasi tidak tersedia; sinyal native dikirim dan AXIS akan memaksa berhenti jika child tidak keluar dalam lima detik.", null);
         }
-        return success("Permintaan berhenti dikirim. AXIS menunggu proses anak keluar, lalu membersihkan input IPC dan notifikasi.", null);
+        return success("Permintaan berhenti dikirim. AXIS menunggu proses game terisolasi keluar, lalu membersihkan input IPC dan notifikasi.", null);
     }
 
     private String scheduleMinecraftLaunch(String serverAddress) {
@@ -2525,15 +2566,14 @@ final class AxisBackend {
                 throw new IllegalStateException("Pilih instance Minecraft yang memiliki metadata resmi dan client JAR lengkap.");
             }
             JSONArray installedRuntimes = runtimeManager.listRuntimes();
-            // Test JVM memeriksa jalur proses anak linker64, sedangkan game berjalan lewat embedded JLI
-            // di Activity AXIS. Runtime yang sudah lulus Test JVM tetap diprioritaskan; runtime yang
-            // hanya lolos validasi Android/Bionic + JLI boleh dicoba, dan kegagalan JVM yang sebenarnya
-            // dilaporkan presisi oleh status embedded host di bawah.
+            // Test JVM and Minecraft both use the same embedded Android/Bionic JLI entry point.
+            // A runtime that passed the isolated -version probe is preferred; a structurally valid
+            // runtime may still be tried so the game process can report the actual JLI/JVM failure.
             JSONObject selected = MinecraftRuntimeProfile.findExactBionicRuntime(installedRuntimes, required, true);
             if (selected == null) {
                 selected = MinecraftRuntimeProfile.findExactBionicRuntime(installedRuntimes, required, false);
                 if (selected != null) {
-                    log("Runtime Java " + required + " belum lulus Test JVM proses anak; launch tetap dicoba lewat embedded JLI.");
+                    log("Runtime Java " + required + " belum lulus embedded JLI Test JVM; launch tetap dicoba melalui JLI pada proses game.");
                 }
             }
             if (selected == null) {

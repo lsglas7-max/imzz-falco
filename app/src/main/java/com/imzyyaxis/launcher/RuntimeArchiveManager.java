@@ -170,9 +170,9 @@ final class RuntimeArchiveManager {
         if (!jliElf.optBoolean("ok", false) || !jliElf.optBoolean("jliLaunchExport", false)) {
             throw new IllegalArgumentException("libjli.so tidak valid atau tidak mengekspor JLI_Launch untuk embedded JVM.");
         }
-        if (!javaBinary.setExecutable(true, false)) {
-            throw new IllegalArgumentException("bin/java tidak dapat diberi izin executable dalam direktori runtime.");
-        }
+        // AXIS does not exec bin/java. The Android/Bionic runtime is loaded through
+        // libjli.so -> JLI_Launch inside the isolated :axis_jvm_probe / :axis_game
+        // process, so Android app-data no-exec policy must not reject this archive.
 
         File runtimeRoot = javaBinary.getParentFile().getParentFile();
         String runtimeRootCanonical = runtimeRoot.getCanonicalPath();
@@ -222,8 +222,9 @@ final class RuntimeArchiveManager {
         info.put("executionVerified", false);
         info.put("launchReady", false);
         info.put("embeddedJliAvailable", true);
-        info.put("executionMode", "ANDROID_LINKER64_CHILD_PROCESS");
-        info.put("note", "Struktur ELF AArch64, PT_INTERP Android/Bionic dan ekspor JNI_CreateJavaVM tervalidasi. Uji java -version di perangkat dan integrasi LWJGL/GLFW/Surface/EGL tetap wajib.");
+        info.put("executionMode", "ANDROID_BIONIC_EMBEDDED_JLI");
+        info.put("binJavaExecutableRequired", false);
+        info.put("note", "Struktur ELF AArch64, PT_INTERP Android/Bionic, JNI_CreateJavaVM dan JLI_Launch tervalidasi. AXIS memanggil libjli.so secara embedded di proses Android terisolasi; bin/java tidak dieksekusi langsung.");
         writeText(new File(staging, "axis-runtime.json"), info.toString(2));
         if (!staging.renameTo(destination)) throw new IllegalStateException("Runtime lolos validasi tetapi gagal dipindahkan.");
         return new JSONObject().put("ok", true)
@@ -313,9 +314,9 @@ final class RuntimeArchiveManager {
                 }
                 file.getFD().sync();
             }
-            if ((entry.getMode() & 0111) != 0 && !out.setExecutable(true, false)) {
-                throw new IOException("Tidak dapat mengatur executable bit pada " + relative);
-            }
+            // Preserve the archive's executable hint when possible, but do not fail
+            // installation: the Bionic JRE is launched through embedded JLI, not execve.
+            if ((entry.getMode() & 0111) != 0) out.setExecutable(true, false);
         }
         return expanded;
     }
@@ -348,7 +349,7 @@ final class RuntimeArchiveManager {
             connection.setReadTimeout(45_000);
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("Accept", "application/octet-stream");
-            connection.setRequestProperty("User-Agent", "IMZYY-AXIS-LAUNCHER/1.36.0");
+            connection.setRequestProperty("User-Agent", "IMZYY-AXIS-LAUNCHER/1.36.1");
             int status = connection.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) throw new IOException("Server runtime mengembalikan HTTP " + status + ".");
             URL finalUrl = connection.getURL();

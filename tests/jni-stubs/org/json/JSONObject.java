@@ -40,6 +40,11 @@ public class JSONObject {
         return value == null ? fallback : String.valueOf(value);
     }
 
+    public int optInt(String key, int fallback) {
+        Object value = values.get(key);
+        return value instanceof Number ? ((Number) value).intValue() : fallback;
+    }
+
     @Override
     public String toString() {
         if (raw != null) return raw;
