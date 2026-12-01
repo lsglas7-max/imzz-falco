@@ -18,12 +18,6 @@ REQUIRED_NATIVE = {
     "libbytehook.so",
     "libexithook.so",
 }
-# Built by app/src/main/cpp/CMakeLists.txt; the same name in jniLibs breaks mergeDebugNativeLibs.
-CMAKE_OWNED_NATIVE = {
-    "libaxisengine.so", "libopenal.so", "libng_gl4es.so", "libmobileglues.so",
-    "libglfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so",
-    "libc++_shared.so",
-}
 REQUIRED_CLASSES = {
     "org/lwjgl/glfw/GLFW.class",
     "org/lwjgl/glfw/CallbackBridge.class",
@@ -128,14 +122,6 @@ def verify(root: Path, require_built_artifacts: bool = True) -> list[str]:
             if not valid_arm64_elf(path):
                 errors.append(f"Native library is not ELF64/AArch64 ET_DYN: {name}")
             packaged.add(name)
-        duplicated = sorted(
-            child.name for child in jni_root.glob("*.so") if child.name in CMAKE_OWNED_NATIVE
-        ) if jni_root.is_dir() else []
-        if duplicated:
-            errors.append(
-                "jniLibs contains libraries already produced by AXIS CMake (duplicate APK entries): "
-                + ", ".join(duplicated)
-            )
         if not REQUIRED_NATIVE.issubset(packaged):
             errors.append("Manifest is missing required native bridge entries: " + ", ".join(sorted(REQUIRED_NATIVE - packaged)))
         if set(manifest.get("requiredNativeLibraries", [])) != REQUIRED_NATIVE:

@@ -17,8 +17,9 @@ Renderer setup follows the upstream Amethyst contract: MobileGlues uses `opengle
 - `scripts/verify_engine_components.py`
 - `scripts/verify_gradle_bootstrap.py`
 - `scripts/verify_workflow_yaml.py .github/workflows/android.yml`
+- GitHub Actions retries the pinned LWJGL/Ant build, the Amethyst Gradle build and the final AXIS Gradle build only for recognized transient repository/network errors; apt has bounded network retries too. Deterministic source/compiler failures still stop immediately. Build and retry-attempt logs are uploaded for diagnosis.
 - `scripts/clean_format.py --check`
-- 73 Python unit tests across native packager/integration, native stack claims, child process lifecycle, formatting, SDK/Gradle bootstraps, Android ELF audit, LWJGL bundle packaging and runtime archive validation.
+- 75 Python unit tests across native packager/integration, native stack claims, child process lifecycle, formatting, SDK/Gradle bootstraps, Android ELF audit, LWJGL bundle packaging and runtime archive validation.
 - Child-process lifecycle test scopes startup-order assertions to `startGameHost()` and separately verifies the initialized-bridge guard in `rebindGameSurface()`, avoiding false failures from source-order-only matches.
 - Java 8 compilation of the runtime bridge, including `AxisGameBootstrap`.
 - Java 17 host smoke tests including compilation of the `JREUtils` JNI boundary and JLI launch arguments/renderer selection, LWJGL event consumption, touch controls, Android game loop/FPS pacing and OpenAL adapter behavior.

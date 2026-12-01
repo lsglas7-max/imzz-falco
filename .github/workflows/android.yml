@@ -87,12 +87,30 @@ jobs:
       - name: Build and package pinned LWJGL 3.3.3 Android/Bionic ARM64 natives
         shell: bash
         run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y ant
+          set -uo pipefail
+          # Let apt retry its own transient index/package downloads.
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update || exit $?
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y ant || exit $?
           export JAVA8_HOME="$JAVA_HOME"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          bash scripts/build_android_lwjgl_bundle.sh "$GITHUB_WORKSPACE/third_party/lwjgl3-android"
+          # Ant may resolve artifacts from remote repositories. Retry only network
+          # failures; a deterministic compiler or source error must fail immediately.
+          for attempt in 1 2 3; do
+            bash scripts/build_android_lwjgl_bundle.sh "$GITHUB_WORKSPACE/third_party/lwjgl3-android" 2>&1 | tee "$RUNNER_TEMP/axis-lwjgl-build.log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq \
+              'Received status code (429|5[0-9][0-9])|HTTP (429|5[0-9][0-9])|Could not GET|Could not HEAD|Could not resolve|Could not transfer|Read timed out|SocketTimeoutException|Connection reset|Connection refused|Connection timed out|Failed to connect|Remote host terminated|remote end hung up|early EOF|RPC failed|curl 56|GnuTLS|UnknownHostException|Temporary failure in name resolution|Network is unreachable|TLS handshake timeout' \
+              "$RUNNER_TEMP/axis-lwjgl-build.log"; then
+              echo "LWJGL build hit a temporary repository/network error (attempt $attempt/3); retrying." >&2
+              cp "$RUNNER_TEMP/axis-lwjgl-build.log" "$RUNNER_TEMP/axis-lwjgl-build-attempt-$attempt.log"
+              sleep $((attempt * 45))
+              continue
+            fi
+            exit "$status"
+          done
           BUNDLE="app/src/main/assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip"
           test -s "$BUNDLE"
           python3 - "$BUNDLE" <<'PYBUNDLE'
@@ -165,15 +183,34 @@ jobs:
         working-directory: third_party/amethyst-android
         shell: bash
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc"
-          # Maven Central / Google Maven can answer 429 or time out on hosted runners;
-          # only such network failures are retried, real build errors still fail at once.
-          AXIS_RETRY_BASE_DELAY=45 bash "$GITHUB_WORKSPACE/scripts/ci_retry_network.sh" 3 -- \
-            ./gradlew --no-daemon \
-            :jre_lwjgl3glfw:build \
-            :app_pojavlauncher:externalNativeBuildDebug \
-            :app_pojavlauncher:mergeDebugNativeLibs
+          set -uo pipefail
+          test "$(git rev-parse HEAD)" = "7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc" || {
+            echo "Amethyst checkout does not match the pinned revision." >&2
+            exit 1
+          }
+          # The Amethyst build downloads Gradle/Maven dependencies too. Retry only
+          # transient repository/network failures; source/compiler errors fail fast.
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon --stacktrace --warning-mode=all --console=plain \
+              :jre_lwjgl3glfw:build \
+              :app_pojavlauncher:externalNativeBuildDebug \
+              :app_pojavlauncher:mergeDebugNativeLibs 2>&1 | tee "$RUNNER_TEMP/axis-amethyst-gradle-build.log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq \
+              'Received status code (429|5[0-9][0-9])|HTTP (429|5[0-9][0-9])|Could not GET|Could not HEAD|Could not resolve|Could not transfer|Read timed out|SocketTimeoutException|Connection reset|Connection refused|Connection timed out|Failed to connect|Remote host terminated|remote end hung up|early EOF|RPC failed|curl 56|GnuTLS|UnknownHostException|Temporary failure in name resolution|Network is unreachable|TLS handshake timeout' \
+              "$RUNNER_TEMP/axis-amethyst-gradle-build.log"; then
+              echo "Amethyst Gradle build hit a temporary repository/network error (attempt $attempt/3); retrying." >&2
+              cp "$RUNNER_TEMP/axis-amethyst-gradle-build.log" \
+                "$RUNNER_TEMP/axis-amethyst-gradle-build-attempt-$attempt.log"
+              sleep $((attempt * 45))
+              continue
+            fi
+            exit "$status"
+          done
+          exit 1
 
       - name: Package pinned Amethyst GLFW/JNI/EGL bridge into AXIS APK inputs
         shell: bash
@@ -285,7 +322,7 @@ jobs:
           python3 scripts/verify_project.py
           python3 scripts/verify_engine_components.py
           python3 scripts/verify_amethyst_backend.py
-          python3 -m unittest tests/test_amethyst_backend_packager.py tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_ci_retry_network.py -v
+          python3 -m unittest tests/test_amethyst_backend_packager.py tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py -v
           python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/package_amethyst_android_backend.py scripts/verify_engine_components.py scripts/verify_amethyst_backend.py tests/test_amethyst_backend_packager.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_clean_format.py
           node --check app/src/main/assets/axis.js
           test -s app/src/main/assets/axis-premium.css
@@ -306,7 +343,6 @@ jobs:
           test -s app/src/main/cpp/axis_embedded_jvm.cpp
           test -s app/src/main/cpp/axis_surface_bridge.cpp
           test -s scripts/build_android_lwjgl_bundle.sh
-          test -s scripts/ci_retry_network.sh
           test -s app/src/main/assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip
           test -s app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
           test -s app/src/main/java/com/imzyyaxis/launcher/AxisAmethystBackendInstaller.java
@@ -393,7 +429,9 @@ jobs:
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ] && grep -Eq 'Received status code (429|5[0-9][0-9])|Could not GET|Could not HEAD|Read timed out|Connection reset|Remote host terminated' "$RUNNER_TEMP/axis-gradle-build.log"; then
+            if [ "$attempt" -lt 3 ] && grep -Eiq \
+              'Received status code (429|5[0-9][0-9])|HTTP (429|5[0-9][0-9])|Could not GET|Could not HEAD|Could not resolve|Could not transfer|Read timed out|SocketTimeoutException|Connection reset|Connection refused|Connection timed out|Failed to connect|Remote host terminated|remote end hung up|early EOF|RPC failed|curl 56|GnuTLS|UnknownHostException|Temporary failure in name resolution|Network is unreachable|TLS handshake timeout' \
+              "$RUNNER_TEMP/axis-gradle-build.log"; then
               echo "Gradle gagal karena jaringan repository (percobaan $attempt/3). Coba lagi setelah jeda."
               cp "$RUNNER_TEMP/axis-gradle-build.log" "$RUNNER_TEMP/axis-gradle-build-attempt-$attempt.log"
               sleep $((attempt * 45))
@@ -411,7 +449,11 @@ jobs:
           path: |
             ${{ runner.temp }}/axis-gradle-build.log
             ${{ runner.temp }}/axis-gradle-build-attempt-*.log
+            ${{ runner.temp }}/axis-amethyst-gradle-build.log
+            ${{ runner.temp }}/axis-amethyst-gradle-build-attempt-*.log
             ${{ runner.temp }}/axis-gradle-wrapper.log
+            ${{ runner.temp }}/axis-lwjgl-build.log
+            ${{ runner.temp }}/axis-lwjgl-build-attempt-*.log
             app/build/reports/
             app/build/outputs/logs/
           if-no-files-found: warn
@@ -421,8 +463,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          exec > >(tee "$RUNNER_TEMP/axis-apk-verify.log") 2>&1
-          set -x
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
@@ -524,13 +564,11 @@ jobs:
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopNativeExtractor.class"
 
       - name: Audit every packaged ARM64 ELF and its Bionic dependency closure
-        shell: bash
         run: |
-          set -euo pipefail
           python3 scripts/audit_android_native_stack.py \
             --apk app/build/outputs/apk/debug/app-debug.apk \
             --readelf "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
-            --output app/build/outputs/axis-release-evidence/native-stack-audit.json 2>&1 | tee "$RUNNER_TEMP/axis-native-audit.log"
+            --output app/build/outputs/axis-release-evidence/native-stack-audit.json
 
       - name: Generate APK and native SHA-256 provenance
         shell: bash
@@ -599,15 +637,3 @@ jobs:
             app/build/outputs/axis-release-evidence/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Upload post-build verification logs even when a verification step fails
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-post-build-diagnostics
-          path: |
-            ${{ runner.temp }}/axis-apk-verify.log
-            ${{ runner.temp }}/axis-native-audit.log
-            app/build/outputs/axis-release-evidence/
-          if-no-files-found: warn
-          retention-days: 7

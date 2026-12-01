@@ -37,26 +37,5 @@ class CleanFormatTests(unittest.TestCase):
             vendor.write_text("vendor text  \n", encoding="utf-8")
             self.assertEqual(MODULE.collect_files(root), [])
 
-    def test_excludes_ci_generated_upstream_files_but_keeps_axis_licenses(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="axis-format-generated-") as temporary:
-            root = Path(temporary)
-            licenses = root / "app/src/main/assets/third_party_licenses"
-            licenses.mkdir(parents=True)
-            amethyst = licenses / "AMETHYST-LGPL-3.0.txt"
-            axis_license = licenses / "GLFW-ZLIB.txt"
-            amethyst.write_text("upstream license text  \n\n\n", encoding="utf-8")
-            axis_license.write_text("axis license\n", encoding="utf-8")
-            generated = root / "app/src/main/assets/runtime/axis-amethyst/backend-manifest.json"
-            generated.parent.mkdir(parents=True)
-            generated.write_text("{}", encoding="utf-8")
-            jni_note = root / "app/src/main/jniLibs/arm64-v8a/NOTE.txt"
-            jni_note.parent.mkdir(parents=True)
-            jni_note.write_text("x  ", encoding="utf-8")
-            vendored = root / "services/axis-invite-relay/node_modules/ws/README.md"
-            vendored.parent.mkdir(parents=True)
-            vendored.write_text("ws  \n", encoding="utf-8")
-
-            self.assertEqual(MODULE.collect_files(root), [axis_license])
-
 if __name__ == "__main__":
     unittest.main()

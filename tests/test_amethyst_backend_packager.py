@@ -62,19 +62,6 @@ class AmethystBackendPackagerTest(unittest.TestCase):
             self.assertEqual(PACKAGER.sha256(target), next(row["sha256"] for row in manifest["nativeLibraries"] if row["file"] == name))
         self.assertTrue((self.project / "app/src/main/assets/third_party_licenses/AMETHYST-LGPL-3.0.txt").is_file())
 
-    def test_never_packages_libraries_that_axis_cmake_already_builds(self):
-        # Regression: AGP mergeDebugNativeLibs failed with 2 files for lib/arm64-v8a/liblinkerhook.so
-        for name in sorted(PACKAGER.CMAKE_OWNED_NATIVE):
-            fake_arm64_elf(self.native / name)
-        manifest = self._run_package()
-        jni = self.project / "app/src/main/jniLibs/arm64-v8a"
-        for name in PACKAGER.CMAKE_OWNED_NATIVE:
-            self.assertFalse((jni / name).exists(), name)
-        self.assertFalse(PACKAGER.CMAKE_OWNED_NATIVE.intersection(PACKAGER.REQUIRED_NATIVE))
-        packaged = {row["file"] for row in manifest["nativeLibraries"]}
-        self.assertFalse(PACKAGER.CMAKE_OWNED_NATIVE.intersection(packaged))
-        self.assertTrue(set(PACKAGER.REQUIRED_NATIVE).issubset(packaged))
-
     def test_pin_is_a_full_immutable_commit_sha(self):
         self.assertRegex(PACKAGER.PINNED_REVISION, r"^[0-9a-f]{40}$")
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")

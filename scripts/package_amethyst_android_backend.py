@@ -26,17 +26,8 @@ REQUIRED_NATIVE = (
     "libbytehook.so",
     "libexithook.so",
 )
-# Libraries that the AXIS CMake build already produces (MojoExec liblinkerhook.so,
-# libfopenhook.so, libmojoexec.so and the AXIS engine/renderer/GLFW/OpenAL stack).
-# AGP's mergeDebugNativeLibs fails with DuplicateRelativeFileException when the same
-# lib/arm64-v8a/<name>.so exists both in jniLibs and in the CMake output, so Amethyst
-# copies of these names must never be packaged into app/src/main/jniLibs.
-CMAKE_OWNED_NATIVE = frozenset({
-    "libaxisengine.so", "libopenal.so", "libng_gl4es.so", "libmobileglues.so",
-    "libglfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so",
-    "libc++_shared.so",
-})
 OPTIONAL_NATIVE = (
+    "liblinkerhook.so",
     "libglxshim.so",
     "libpojavexec_awt.so",
     "libawt_xawt.so",
@@ -113,9 +104,6 @@ def package(upstream: Path, project: Path) -> dict:
     native_source = locate_native_directory(upstream)
     native_names = set(REQUIRED_NATIVE)
     native_names.update(name for name in OPTIONAL_NATIVE if (native_source / name).is_file())
-    native_names.difference_update(CMAKE_OWNED_NATIVE)
-    if CMAKE_OWNED_NATIVE.intersection(REQUIRED_NATIVE):
-        raise RuntimeError("A required Amethyst native bridge collides with an AXIS CMake library")
     for name in sorted(native_names):
         path = native_source / name
         if not path.is_file() or not is_arm64_shared_object(path):

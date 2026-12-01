@@ -211,6 +211,42 @@ class NativeStackClaimTests(unittest.TestCase):
         gradle_toolchain_step = workflow.split("- name: Verify pinned Gradle toolchain", 1)[1].split("- name:", 1)[0]
         self.assertEqual(gradle_toolchain_step.count("shell:"), 1)
 
+    def test_lwjgl_native_build_retries_transient_network_failures(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        lwjgl_step = workflow.split(
+            "- name: Build and package pinned LWJGL 3.3.3 Android/Bionic ARM64 natives", 1
+        )[1].split("- name:", 1)[0]
+        self.assertIn("Acquire::Retries=3", lwjgl_step)
+        self.assertIn("for attempt in 1 2 3", lwjgl_step)
+        self.assertIn('tee "$RUNNER_TEMP/axis-lwjgl-build.log"', lwjgl_step)
+        self.assertIn("${PIPESTATUS[0]}", lwjgl_step)
+        self.assertIn("SocketTimeoutException", lwjgl_step)
+        self.assertIn("Could not transfer", lwjgl_step)
+        self.assertIn('exit "$status"', lwjgl_step)
+        diagnostics = workflow.split(
+            "- name: Upload Gradle diagnostics even when a build step fails", 1
+        )[1].split("- name:", 1)[0]
+        self.assertIn("axis-lwjgl-build.log", diagnostics)
+        self.assertIn("axis-lwjgl-build-attempt-*.log", diagnostics)
+
+    def test_amethyst_gradle_build_retries_transient_network_failures(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        amethyst_step = workflow.split(
+            "- name: Build only Amethyst GLFW stub and Android native bridge outputs", 1
+        )[1].split("- name:", 1)[0]
+        self.assertIn("for attempt in 1 2 3", amethyst_step)
+        self.assertIn("Amethyst checkout does not match the pinned revision.", amethyst_step)
+        self.assertIn('tee "$RUNNER_TEMP/axis-amethyst-gradle-build.log"', amethyst_step)
+        self.assertIn("${PIPESTATUS[0]}", amethyst_step)
+        self.assertIn("Could not resolve", amethyst_step)
+        self.assertIn("UnknownHostException", amethyst_step)
+        self.assertIn('exit "$status"', amethyst_step)
+        diagnostics = workflow.split(
+            "- name: Upload Gradle diagnostics even when a build step fails", 1
+        )[1].split("- name:", 1)[0]
+        self.assertIn("axis-amethyst-gradle-build.log", diagnostics)
+        self.assertIn("axis-amethyst-gradle-build-attempt-*.log", diagnostics)
+
     def test_ci_sdk_setup_and_failure_diagnostics_are_fail_closed(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
         self.assertIn("packages: 'platform-tools'", workflow)

@@ -1,10 +1,10 @@
 # Termux commands — AXIS v1.39.0
 
-Download `IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-GAME-NATIVE-INTEGRATION-SOURCE.zip` and its `.sha256` sidecar into `~/storage/downloads/`. This updates the source tree in `~/imzz-falco`, verifies the archive and runs local checks before push.
+Download `IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-NETWORK-RETRY-FIX.zip` and its `.zip.sha256` sidecar into `~/storage/downloads/`. This updates the source tree in `~/imzz-falco`, verifies the ZIP and source checksums, reruns the local source tests, then pushes the branch.
 
 ```bash
 cd ~/imzz-falco
-ZIP="$HOME/storage/downloads/IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-GAME-NATIVE-INTEGRATION-SOURCE.zip"
+ZIP="$HOME/storage/downloads/IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-NETWORK-RETRY-FIX.zip"
 (cd "$(dirname "$ZIP")" && sha256sum -c "$(basename "$ZIP").sha256") || exit 1
 unzip -o "$ZIP" -d .
 bash scripts/verify_source_checksums.sh
@@ -19,8 +19,8 @@ python3 -m unittest tests.test_amethyst_backend_packager tests.test_engine_compo
 git diff --check
 git status --short
 git add -A
-git commit -m "Connect ART bridge and Bionic linker to Minecraft native launch"
+git commit -m "v1.39.0: retry khusus gagal jaringan untuk build LWJGL dan Amethyst"
 git push https://lsglas7-max:ISI_TOKEN@github.com/lsglas7-max/imzz-falco.git HEAD
 ```
 
-Replace `ISI_TOKEN` locally with a fresh GitHub token that has repository write access. Do not paste the token into chat or commit it to the repository. The source checks do not run the hosted Android NDK APK build; inspect the GitHub Actions result after the push.
+Replace `ISI_TOKEN` locally with a fresh GitHub token that has repository write access. Do not paste the token into chat or commit it to the repository. The source checks do not run the hosted Android SDK/NDK APK build; inspect the GitHub Actions result after the push.

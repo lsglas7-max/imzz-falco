@@ -19,8 +19,6 @@ SYSTEM_LIBRARIES = {
     "libjnigraphics.so", "libmediandk.so", "libaaudio.so", "libnativewindow.so",
     "libcamera2ndk.so", "libatomic.so", "libsync.so", "libhardware.so",
     "libbinder_ndk.so", "libc++_shared.so",
-    # Public NDK platform libraries that ship in every Android 18+ system image.
-    "libGLESv3.so", "libstdc++.so",
 }
 REQUIRED_LIBRARIES = {
     "libaxisengine.so", "libopenal.so", "libng_gl4es.so", "libmobileglues.so", "libglfw.so", "libmojoexec.so", "liblinkerhook.so", "libfopenhook.so", "libc++_shared.so"
