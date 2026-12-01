@@ -1,5 +1,3 @@
-import javax.inject.Inject
-
 plugins {
     id 'com.android.application'
 }
@@ -17,8 +15,8 @@ android {
         applicationId 'com.imzyyaxis.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 43
-        versionName '1.36.3-pinned-build-libffi-fix'
+        versionCode 44
+        versionName '1.36.4-gradle-asset-staging-fix'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
         externalNativeBuild {
@@ -115,37 +113,25 @@ tasks.named('preBuild').configure {
     dependsOn tasks.named('verifyAxisEmbeddedLwjglBundle')
 }
 
-abstract class PrepareAxisRuntimeBridgeAssets extends DefaultTask {
-    @InputFile
-    @PathSensitive(PathSensitivity.NONE)
-    abstract RegularFileProperty getBridgeJar()
+// Stage the child-JVM bridge JAR with a standard Gradle Sync task.
+// Using a concrete generated assets directory avoids custom task-type and
+// Variant API wiring differences across Android Gradle Plugin releases.
+def axisRuntimeAssetsDir = layout.buildDirectory.dir('generated/axis-runtime-assets').get().asFile
+android.sourceSets.main.assets.srcDir(axisRuntimeAssetsDir)
 
-    @OutputDirectory
-    abstract DirectoryProperty getOutputDir()
-
-    @Inject
-    abstract FileSystemOperations getFileSystem()
-
-    @TaskAction
-    void prepare() {
-        def jarFile = bridgeJar
-        def runtimeDir = outputDir.dir('runtime')
-        fileSystem.sync { spec ->
-            spec.from(jarFile)
-            spec.into(runtimeDir)
-            spec.rename { 'axis-runtime-bridge.jar' }
-        }
-    }
+def axisRuntimeBridgeJar = project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile }
+def prepareAxisRuntimeBridgeAssets = tasks.register('prepareAxisRuntimeBridgeAssets', Sync) {
+    dependsOn ':axis-runtime-bridge:jar'
+    from(axisRuntimeBridgeJar)
+    into(new File(axisRuntimeAssetsDir, 'runtime'))
+    rename { 'axis-runtime-bridge.jar' }
 }
 
-// AGP 9 menolak Provider di android.sourceSets.*.srcDir(); pakai Variant API.
-androidComponents {
-    onVariants(selector().all()) { variant ->
-        def prepareAssets = tasks.register("prepare${variant.name.capitalize()}AxisRuntimeBridgeAssets", PrepareAxisRuntimeBridgeAssets) {
-            dependsOn ':axis-runtime-bridge:jar'
-            bridgeJar.set(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile })
-        }
-        variant.sources.assets?.addGeneratedSourceDirectory(prepareAssets, { task -> task.outputDir })
+// Asset merge tasks consume the generated directory only after Sync has staged
+// the JAR. This is explicit task ordering, not a best-effort preBuild side effect.
+tasks.configureEach { candidate ->
+    if (candidate.name.startsWith('merge') && candidate.name.endsWith('Assets')) {
+        candidate.dependsOn(prepareAxisRuntimeBridgeAssets)
     }
 }
 

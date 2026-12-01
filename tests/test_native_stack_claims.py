@@ -156,8 +156,8 @@ class NativeStackClaimTests(unittest.TestCase):
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "43")
-        self.assertEqual(version_name.group(1), "1.36.3-pinned-build-libffi-fix")
+        self.assertEqual(version_code.group(1), "44")
+        self.assertEqual(version_name.group(1), "1.36.4-gradle-asset-staging-fix")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")
@@ -198,7 +198,12 @@ class NativeStackClaimTests(unittest.TestCase):
         self.assertIn('$ANDROID_HOME/platforms/android-37.0', workflow)
         self.assertNotIn('platforms;android-37 ', workflow)
         self.assertNotIn("sdkmanager --licenses", workflow)
-        self.assertIn('tee "$RUNNER_TEMP/axis-gradle-build.log"', workflow)
+        self.assertIn('local log="$RUNNER_TEMP/axis-gradle-${stage}.log"', workflow)
+        self.assertIn('status=$?', workflow)
+        self.assertIn('> "$log" 2>&1', workflow)
+        self.assertIn('sed -n "${failure_line},${context_end}p"', workflow)
+        self.assertNotIn('tee "$RUNNER_TEMP/axis-gradle-build.log"', workflow)
+        self.assertIn("run_gradle_stage apk-package :app:assembleDebug", workflow)
         self.assertIn("Upload Gradle diagnostics even when a build step fails", workflow)
         self.assertIn("if: always()", workflow)
         provenance_step = workflow.split("- name: Generate APK and native SHA-256 provenance", 1)[1]

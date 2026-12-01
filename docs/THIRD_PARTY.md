@@ -1,8 +1,8 @@
-# Third-party components and licenses — v1.36.3
+# Third-party components and licenses — v1.36.4
 
 AXIS remains the only launcher/runtime integration project in this repository. The entries below are low-level libraries, not another launcher engine. A build definition does not imply that a successful Android binary or playable game session has been verified.
 
-| Component | Upstream / pinned reference | License | v1.36.3 status |
+| Component | Upstream / pinned reference | License | v1.36.4 status |
 |---|---|---|---|
 | OpenAL Soft | `https://github.com/kcat/openal-soft`, version `1.24.3`, commit `dc7d7054a5b4f3bec1dc23a42fd616a0847af948` | LGPL-2.0-or-later | CMake source-builds `libopenal.so` for Android/OpenSL. The CI-built LWJGL Android/Bionic 3.3.3 bundle contains the emitted `liblwjgl*.so` JNI modules plus separate `libfreetype.so` and `libshaderc.so` platform dependencies; the bundle manifest carries SHA-256 values. LWJGL ALC loads the APK-built OpenAL Soft `libopenal.so` directly. JLI exports `ALSOFT_DRIVERS=opensl`. Device playback/teardown remains unverified. |
 | GL4ES | `https://github.com/ptitSeb/gl4es`, tag `v1.1.6` | MIT | Added as a CMake FetchContent Android build. Configures `ANDROID`, `NOX11`, `GBM=OFF`, `USE_ANDROID_LOG` and `DEFAULT_ES=2`; exports `libGL.so`. This is legacy OpenGL 2.1/1.5 to GLES2 compatibility, not modern GL3.2. Android build and Minecraft consumption remain unverified. |
@@ -14,7 +14,7 @@ AXIS remains the only launcher/runtime integration project in this repository. T
 | Mesa Zink reference | `https://gitlab.freedesktop.org/mesa/mesa` | MIT (review component-level notices during packaging) | A preliminary Android Vulkan physical-device probe is implemented, but Mesa Gallium/Zink is not built or packaged. AXIS blocks selection unless the full runtime and device feature requirements are verified. |
 | VirGL renderer reference | `https://gitlab.freedesktop.org/virgl/virglrenderer` | MIT | Not built or packaged. VirGL is a virtual GPU for a guest/host transport; AXIS currently has no QEMU/virtio host stack. |
 
-## Runtime distribution used by v1.36.3
+## Runtime distribution used by v1.36.4
 
 - **FreeType 2.13.2** — FreeType Project License (FTL); binary attribution is packaged at `app/src/main/assets/third_party_licenses/FREETYPE-NOTICE.txt`. Source archive SHA-256 `1ac27e16c134a7f2ccea177faba19801131116fd682efc1f5737037c5db224b5`, verified before Android/Bionic cross-compilation. The compiled `libfreetype.so` is included in the versioned LWJGL native bundle.
 - **Shaderc 0.0.2** — Apache-2.0; the license is packaged at `app/src/main/assets/third_party_licenses/SHADERC-APACHE-2.0.txt`. `AngelAuraMC/shaderc` ARM64 Android release asset, SHA-256 `2ce2607ef50315fd9864c3774709bcfdf58a7b82fd12e9d13c6775209dd767cf`, verified before bundle packaging. It is a prebuilt upstream platform dependency, not source-compiled by AXIS.
@@ -37,7 +37,7 @@ AXIS remains the only launcher/runtime integration project in this repository. T
 
 No launcher runtime from PojavLauncher, Amethyst, or another launcher application is included. AXIS owns launch orchestration and its process/input integration. Third-party entries above are limited to individual libraries and renderer references.
 
-## Selectively integrated native components carried into v1.36.3
+## Selectively integrated native components carried into v1.36.4
 
 - **MojoExec** — <https://github.com/MojoLauncher/mojoexec>, pinned commit `9ec4b836e93900135bad823eaac16ebc81cf6b98`, MIT license. AXIS builds only the native helper targets `mojoexec`, `linkerhook` and `fopenhook`. It does not include the MojoLauncher application or Zink/Mesa itself.
 - **MojoLauncher Android GLFW fork** — <https://github.com/MojoLauncher/glfw>, pinned commit `7a6c6ceb51f20cd0db84dec2914ac1a0237051f6`, GLFW zlib license for the GLFW code. AXIS builds the GLFW Android platform as `libglfw.so`; it does not import the launcher UI. The source is kept as a CMake-fetched dependency and the license/attribution remains upstream.

@@ -1,4 +1,4 @@
-name: Build IMZYY AXIS Launcher Lite v1.36.3 APK
+name: Build IMZYY AXIS Launcher Lite v1.36.4 APK
 
 on:
   push:
@@ -302,8 +302,8 @@ jobs:
           python3 scripts/verify_project.py
           python3 scripts/verify_engine_components.py
           python3 scripts/verify_axis_game_bridge.py --require-generated
-          python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_build_android_lwjgl_bundle.py tests/test_verify_packaged_lwjgl_bundle.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v
-          python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/verify_packaged_lwjgl_bundle.py scripts/verify_engine_components.py scripts/verify_release_metadata.py scripts/import_amethyst_glfw_bridge.py tests/test_build_android_lwjgl_bundle.py tests/test_verify_packaged_lwjgl_bundle.py tests/test_release_metadata.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_clean_format.py
+          python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_gradle_asset_staging.py tests/test_android_lwjgl_bundle_packager.py tests/test_build_android_lwjgl_bundle.py tests/test_verify_packaged_lwjgl_bundle.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v
+          python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/verify_packaged_lwjgl_bundle.py scripts/verify_engine_components.py scripts/verify_release_metadata.py scripts/import_amethyst_glfw_bridge.py tests/test_build_android_lwjgl_bundle.py tests/test_verify_packaged_lwjgl_bundle.py tests/test_release_metadata.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_gradle_asset_staging.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_clean_format.py
           node --check app/src/main/assets/axis.js
           test -s app/src/main/assets/axis-premium.css
           grep -q 'href="axis-premium.css"' app/src/main/assets/index.html
@@ -403,31 +403,48 @@ jobs:
         env:
           AXIS_MICROSOFT_CLIENT_ID: ${{ secrets.AXIS_MICROSOFT_CLIENT_ID }}
         run: |
-          set -uo pipefail
-          # Maven Central / Google Maven kadang membalas 429 atau timeout dari runner GitHub.
-          # Ulangi hanya untuk kegagalan jaringan; error kompilasi asli tetap langsung gagal.
-          for attempt in 1 2 3; do
-            ./gradlew --no-daemon --max-workers=2 --stacktrace --warning-mode=all --console=plain clean :app:testAxisRuntimeBridge :axis-desktop:test :axis-desktop:jar testDebugUnitTest lintDebug assembleDebug 2>&1 | tee "$RUNNER_TEMP/axis-gradle-build.log"
-            status=${PIPESTATUS[0]}
-            if [ "$status" -eq 0 ]; then
-              exit 0
+          set -Eeuo pipefail
+          run_gradle_stage() {
+            local stage="$1"
+            shift
+            local log="$RUNNER_TEMP/axis-gradle-${stage}.log"
+            local status=0
+            echo "::group::Gradle stage: ${stage}"
+            set +e
+            ./gradlew --no-daemon --max-workers=2 --stacktrace --warning-mode=all --console=plain "$@" > "$log" 2>&1
+            status=$?
+            set -e
+            if [[ "$status" -ne 0 ]]; then
+              echo "::error title=Gradle ${stage} failed::Full log is saved as an Actions artifact: ${log}"
+              echo "--- First failure context (${stage}) ---"
+              failure_line="$(grep -n -m 1 -E '^\* What went wrong:|^Execution failed for task|^A problem occurred|^Could not |^FAILURE:|^e: |^error:' "$log" | cut -d: -f1 || true)"
+              if [[ -n "$failure_line" ]]; then
+                context_end=$((failure_line + 28))
+                sed -n "${failure_line},${context_end}p" "$log"
+              else
+                tail -n 30 "$log" || true
+              fi
+              echo "Full Gradle log: ${log}"
+              echo "::endgroup::"
+              return "$status"
             fi
-            if [ "$attempt" -lt 3 ] && grep -Eq 'Received status code (429|5[0-9][0-9])|Could not GET|Could not HEAD|Read timed out|Connection reset|Remote host terminated' "$RUNNER_TEMP/axis-gradle-build.log"; then
-              echo "Gradle gagal karena jaringan repository (percobaan $attempt/3). Coba lagi setelah jeda."
-              cp "$RUNNER_TEMP/axis-gradle-build.log" "$RUNNER_TEMP/axis-gradle-build-attempt-$attempt.log"
-              sleep $((attempt * 45))
-              continue
-            fi
-            exit "$status"
-          done
-          exit 1
+            echo "Gradle stage ${stage}: PASS (full log: ${log})"
+            echo "::endgroup::"
+          }
+
+          run_gradle_stage clean clean
+          run_gradle_stage bridge-and-desktop :app:testAxisRuntimeBridge :axis-desktop:test :axis-desktop:jar
+          run_gradle_stage app-unit-tests :app:testDebugUnitTest
+          run_gradle_stage app-lint :app:lintDebug
+          run_gradle_stage apk-package :app:assembleDebug
 
       - name: Upload Gradle diagnostics even when a build step fails
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.3-build-diagnostics
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.4-build-diagnostics
           path: |
+            ${{ runner.temp }}/axis-gradle-*.log
             ${{ runner.temp }}/axis-gradle-build.log
             ${{ runner.temp }}/axis-gradle-build-attempt-*.log
             ${{ runner.temp }}/axis-gradle-wrapper.log
@@ -487,8 +504,8 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           echo "$BADGING" | grep -F "package: name='com.imzyyaxis.launcher'"
-          echo "$BADGING" | grep -F "versionCode='43'"
-          echo "$BADGING" | grep -F "versionName='1.36.3-pinned-build-libffi-fix-debug'"
+          echo "$BADGING" | grep -F "versionCode='44'"
+          echo "$BADGING" | grep -F "versionName='1.36.4-gradle-asset-staging-fix-debug'"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.POST_NOTIFICATIONS'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml | grep -E '(com\.imzyyaxis\.launcher\.)?AxisGameRuntimeService'
@@ -498,7 +515,7 @@ jobs:
 
       - name: Verify standalone AXIS desktop backend JAR
         run: |
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.3.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.4.jar"
           test -s "$DESKTOP_JAR"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/AxisDesktopRuntime.class"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopPlatform.class"
@@ -518,7 +535,7 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
           EVIDENCE="app/build/outputs/axis-release-evidence"
           TMP_DIR="$(mktemp -d)"
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.3.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.4.jar"
           GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
           MOBILEGLUES_REVISION=$(find app/.cxx -name axis-mobileglues-source-revision.txt -type f -print -quit)
           MOJOEXEC_REVISION=$(find app/.cxx -name axis-mojoexec-source-revision.txt -type f -print -quit)
@@ -530,7 +547,7 @@ jobs:
           test -s "$DESKTOP_JAR"
           mkdir -p "$EVIDENCE"
           printf '%s\n' \
-            'AXIS version: 1.36.3-pinned-build-libffi-fix (versionCode 43)' \
+            'AXIS version: 1.36.4-gradle-asset-staging-fix (versionCode 44)' \
             'Native ABI audit: all packaged ARM64 ELF objects and DT_NEEDED dependencies checked by llvm-readelf' \
             'ABI: arm64-v8a' \
             'AGP: 9.5.0' \
@@ -582,10 +599,10 @@ jobs:
       - name: Upload debug APK and provenance artifact
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.3-debug-APK
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.4-debug-APK
           path: |
             app/build/outputs/apk/debug/app-debug.apk
-            axis-desktop/build/libs/axis-desktop-1.36.3.jar
+            axis-desktop/build/libs/axis-desktop-1.36.4.jar
             app/build/outputs/axis-release-evidence/
           if-no-files-found: error
           retention-days: 14

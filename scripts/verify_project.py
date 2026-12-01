@@ -132,6 +132,7 @@ def main() -> int:
         "scripts/verify_gradle_bootstrap.py",
         "scripts/audit_android_native_stack.py",
         "tests/test_gradle_bootstrap.py",
+        "tests/test_gradle_asset_staging.py",
         "tests/test_audit_android_native_stack.py",
         "docs/ENGINE_IMPLEMENTATION_STATUS.md",
         "docs/RUNTIME_PROCESS_LIFECYCLE_V1_30.0.md",
@@ -328,8 +329,8 @@ def main() -> int:
     version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", gradle)
     if not version_code or not version_name:
         fail("Application versionCode/versionName is missing from app/build.gradle")
-    if int(version_code.group(1)) != 43 or version_name.group(1) != "1.36.3-pinned-build-libffi-fix":
-        fail("Application versionCode/versionName does not match the v1.36.3 release")
+    if int(version_code.group(1)) != 44 or version_name.group(1) != "1.36.4-gradle-asset-staging-fix":
+        fail("Application versionCode/versionName does not match the v1.36.4 release")
     optimizer = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java").read_text(encoding="utf-8")
     instance_assets = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/InstanceAssetManager.java").read_text(encoding="utf-8")
     graphics_ui = (ROOT / "app/src/main/assets/index.html").read_text(encoding="utf-8")
@@ -357,15 +358,16 @@ def main() -> int:
         fail("GitHub Actions does not install the complete pinned Android SDK/NDK/CMake package set")
     if "sdkmanager --licenses" in workflow or "yes | sdkmanager" in workflow:
         fail("SDK license acceptance must be handled by setup-android, not hidden in a best-effort shell command")
-    if 'tee "$RUNNER_TEMP/axis-gradle-build.log"' not in workflow or "set -euo pipefail" not in workflow:
-        fail("Gradle log capture must preserve the real build exit status")
+    for marker in ("local log=\"$RUNNER_TEMP/axis-gradle-${stage}.log\"", 'status=$?', '> "$log" 2>&1', 'grep -n -m 1 -E', 'sed -n "${failure_line},${context_end}p"', "run_gradle_stage clean clean", "run_gradle_stage apk-package :app:assembleDebug", "set -Eeuo pipefail"):
+        if marker not in workflow:
+            fail("Gradle stage diagnostics are incomplete: " + marker)
     if "Upload Gradle diagnostics even when a build step fails" not in workflow or "if: always()" not in workflow:
         fail("GitHub Actions must upload build diagnostics after a failed APK build")
     if 'ndk;28.2.13676358' not in workflow:
         fail("GitHub Actions does not install the project's pinned Android NDK")
-    if "1.36.3-pinned-build-libffi-fix" not in gradle or "IMZYY-AXIS-LAUNCHER-LITE-v1.36.3-debug-APK" not in workflow:
+    if "1.36.4-gradle-asset-staging-fix" not in gradle or "IMZYY-AXIS-LAUNCHER-LITE-v1.36.4-debug-APK" not in workflow:
         fail("Application version and GitHub Actions artifact name are out of sync")
-    for release_marker in ("Build IMZYY AXIS Launcher Lite v1.36.3 APK", "versionCode='43'", "versionName='1.36.3-pinned-build-libffi-fix-debug'"):
+    for release_marker in ("Build IMZYY AXIS Launcher Lite v1.36.4 APK", "versionCode='44'", "versionName='1.36.4-gradle-asset-staging-fix-debug'"):
         if release_marker not in workflow:
             fail("GitHub Actions release metadata does not match app/build.gradle: " + release_marker)
     if "tests/axis_input_router_test.cpp" not in workflow or "axis-input-router-test" not in workflow:
@@ -422,12 +424,12 @@ def main() -> int:
         fail("GitHub Actions JNI smoke test does not execute the OpenAL JNI open/status/close boundary")
     if "assets/runtime/axis-runtime-bridge.jar" not in workflow:
         fail("GitHub Actions does not verify the child-JVM bridge JAR in the APK")
-    for marker in ("scripts/audit_android_native_stack.py", "tests/test_audit_android_native_stack.py", "python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_build_android_lwjgl_bundle.py tests/test_verify_packaged_lwjgl_bundle.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v", "llvm-readelf", "native-stack-audit.json"):
+    for marker in ("scripts/audit_android_native_stack.py", "tests/test_audit_android_native_stack.py", "python3 -m unittest tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_gradle_asset_staging.py tests/test_android_lwjgl_bundle_packager.py tests/test_build_android_lwjgl_bundle.py tests/test_verify_packaged_lwjgl_bundle.py tests/test_native_stack_claims.py tests/test_amethyst_native_elf.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_release_metadata.py -v", "llvm-readelf", "native-stack-audit.json"):
         if marker not in workflow:
             fail("GitHub Actions is missing the Android native dependency audit: " + marker)
     bridge_gradle = (ROOT / "axis-runtime-bridge/build.gradle").read_text(encoding="utf-8")
     app_gradle = gradle
-    if "JavaVersion.VERSION_1_8" not in bridge_gradle or "PrepareAxisRuntimeBridgeAssets" not in app_gradle or "addGeneratedSourceDirectory" not in app_gradle:
+    if "JavaVersion.VERSION_1_8" not in bridge_gradle or "prepareAxisRuntimeBridgeAssets" not in app_gradle or "Sync)" not in app_gradle or "merge" not in app_gradle:
         fail("Runtime bridge Java compatibility or APK asset staging task is missing")
     if "verifyAxisEmbeddedLwjglBundle" not in app_gradle or "dependsOn tasks.named('verifyAxisEmbeddedLwjglBundle')" not in app_gradle:
         fail("Android APK build must fail when its embedded LWJGL 3.3.3 bundle is missing")
@@ -441,13 +443,13 @@ def main() -> int:
     wrapper = (ROOT / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
     if "version '9.5.0'" not in root_gradle or "gradle-9.9.3-bin.zip" not in wrapper:
         fail("AGP 9.5.0 / Gradle 9.9.3 toolchain pin changed")
-    if "version = '1.36.3'" not in bridge_gradle:
+    if "version = '1.36.4'" not in bridge_gradle:
         fail("Runtime bridge release metadata is out of sync")
     desktop_gradle = (ROOT / "axis-desktop/build.gradle").read_text(encoding="utf-8")
     settings = (ROOT / "settings.gradle").read_text(encoding="utf-8")
     if "include ':app', ':axis-runtime-bridge', ':axis-desktop'" not in settings:
         fail("AXIS desktop backend module is not part of the Gradle build")
-    if "version = '1.36.3'" not in desktop_gradle or ":axis-desktop:test" not in workflow or ":axis-desktop:jar" not in workflow:
+    if "version = '1.36.4'" not in desktop_gradle or ":axis-desktop:test" not in workflow or ":axis-desktop:jar" not in workflow:
         fail("AXIS desktop backend source/tests are not versioned and run in CI")
     desktop_main = (ROOT / "axis-desktop/src/main/java/com/imzyyaxis/desktop/AxisDesktopRuntime.java").read_text(encoding="utf-8")
     for marker in ("ProcessBuilder", "java.library.path", "org.lwjgl.librarypath", "LD_LIBRARY_PATH"):
@@ -467,7 +469,7 @@ def main() -> int:
         fail("LWJGL OpenAL adapter must load OpenAL Soft + LWJGL core without a nonexistent lwjgl_openal module")
     if "AxisLwjglOpenALAdapter.java" not in workflow or "AxisLwjglOpenALAdapterTest" not in workflow:
         fail("GitHub Actions Java smoke compile omits the LWJGL OpenAL adapter or its test")
-    for marker in ("axis-desktop/build/libs/axis-desktop-1.36.3.jar", "axis-desktop-runtime-sha256.txt", "AxisDesktopRuntime.class"):
+    for marker in ("axis-desktop/build/libs/axis-desktop-1.36.4.jar", "axis-desktop-runtime-sha256.txt", "AxisDesktopRuntime.class"):
         if marker not in workflow:
             fail("GitHub Actions does not verify/package the desktop backend artifact: " + marker)
     if "version '3.22.1'" not in gradle:
@@ -480,7 +482,7 @@ def main() -> int:
         fail("GitHub Actions must use JDK 17")
 
     stack = json.loads((ROOT / "native-stack/STACK_LOCK.json").read_text(encoding="utf-8"))
-    if stack.get("projectVersion") != "1.36.3-pinned-build-libffi-fix" or stack.get("versionCode") != 43:
+    if stack.get("projectVersion") != "1.36.4-gradle-asset-staging-fix" or stack.get("versionCode") != 44:
         fail("Native stack inventory version is out of sync")
     runtime_pin = next((item for item in stack.get("runtimeDistributions", []) if item.get("id") == "android-openjdk-21-arm64"), None)
     if runtime_pin is None or runtime_pin.get("pinType") != "release-asset-sha256" or runtime_pin.get("targetAbi") != "arm64-v8a":
@@ -558,7 +560,7 @@ def main() -> int:
     for marker in ("llvm-readelf\" -d /tmp/libaxisengine.so | grep -F 'libopenal.so'", "Java_com_imzyyaxis_runtime_AxisRuntimeBridge_nativeOpenAudio", "Java_com_imzyyaxis_runtime_AxisRuntimeBridge_nativeAudioStatus"):
         if marker not in workflow:
             fail("GitHub Actions is missing the OpenAL JNI/linkage audit: " + marker)
-    if "(versionCode 43)" not in workflow:
+    if "(versionCode 44)" not in workflow:
         fail("GitHub Actions provenance has an incorrect versionCode")
     if 'GIT_LFS_SKIP_SMUDGE: "1"' not in workflow:
         fail("GitHub Actions must skip unrelated LFS assets while fetching source dependencies")
@@ -664,7 +666,7 @@ def main() -> int:
     windows_bootstrap = (ROOT / "gradlew.bat").read_text(encoding="utf-8")
     if "GRADLE_VERSION=9.9.3" not in windows_bootstrap or "GRADLE_SHA256=4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b" not in windows_bootstrap:
         fail("Windows Gradle bootstrap is not pinned to the expected Gradle distribution")
-    if "scripts/verify_gradle_bootstrap.py" not in workflow or "tests/test_gradle_bootstrap.py" not in workflow:
+    if "scripts/verify_gradle_bootstrap.py" not in workflow or "tests/test_gradle_bootstrap.py" not in workflow or "tests/test_gradle_asset_staging.py" not in workflow:
         fail("GitHub Actions does not verify Gradle bootstrap consistency")
 
     world_explorer = (ROOT / "app/src/main/java/com/imzyyaxis/launcher/WorldExplorer.java").read_text(encoding="utf-8")
