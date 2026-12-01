@@ -156,8 +156,8 @@ class NativeStackClaimTests(unittest.TestCase):
         version_name = re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]", self.gradle)
         self.assertIsNotNone(version_code)
         self.assertIsNotNone(version_name)
-        self.assertEqual(version_code.group(1), "42")
-        self.assertEqual(version_name.group(1), "1.36.2-axis-lwjgl-bundle-packaging-fix")
+        self.assertEqual(version_code.group(1), "43")
+        self.assertEqual(version_name.group(1), "1.36.3-pinned-build-libffi-fix")
 
     def test_input_status_distinguishes_queue_from_child_runtime_ipc(self):
         native_engine = (ROOT / "app/src/main/cpp/axisengine.cpp").read_text(encoding="utf-8")

@@ -317,7 +317,7 @@ final class AndroidLwjglNativeBundleManager {
                         "APK ini tidak membawa bundle Android/Bionic LWJGL 3.3.3 ARM64 di "
                         + "assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip. "
                         + "Ini masalah packaging APK, bukan kebutuhan import manual. "
-                        + "Build ulang lewat GitHub Actions dengan workflow AXIS v1.36.2; "
+                        + "Build ulang lewat GitHub Actions dengan workflow AXIS v1.36.3; "
                         + "workflow sekarang wajib memverifikasi bundle benar-benar tertanam di APK.");
             }
             if (!missingModules.isEmpty()) {

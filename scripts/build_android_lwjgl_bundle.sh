@@ -57,14 +57,33 @@ text = script.read_text(encoding="utf-8")
 old_shaderc = 'wget -nc "https://github.com/AngelAuraMC/shaderc/releases/latest/download/libshaderc-$NDK_ABI.zip"'
 new_shaderc = f'wget -nc "https://github.com/AngelAuraMC/shaderc/releases/download/{release}/libshaderc-$NDK_ABI.zip"'
 old_freetype = '  wget https://downloads.sourceforge.net/project/freetype/freetype2/$BUILD_FREETYPE_VERSION/freetype-$BUILD_FREETYPE_VERSION.tar.gz'
-new_freetype = old_freetype + f"\n  printf '%s  %s\\n' '{freetype_sha256}' 'freetype-$BUILD_FREETYPE_VERSION.tar.gz' | sha256sum --check --status || {{ echo 'FreeType 2.13.2 source SHA-256 mismatch.' >&2; exit 1; }}"
+new_freetype = old_freetype + f"\n  printf '%s  %s\n' '{freetype_sha256}' 'freetype-$BUILD_FREETYPE_VERSION.tar.gz' | sha256sum --check --status || {{ echo 'FreeType 2.13.2 source SHA-256 mismatch.' >&2; exit 1; }}"
+# libffi is configured in its source directory. Its --prefix is an install
+# destination, not a separate build directory, so do not assume a triplet path.
+old_libffi_copy = '  cp libffi/$NDK_TARGET-linux-android$NDK_SUFFIX/.libs/libffi.a $LWJGL_NATIVE/'
+new_libffi_copy = "\n".join([
+    "  LIBFFI_ARCHIVE=\"$(find libffi -type f -path '*/.libs/libffi.a' -print -quit)\"",
+    "  if [ -z \"$LIBFFI_ARCHIVE\" ]; then",
+    "    echo \"Android libffi build did not produce a static libffi.a archive.\" >&2",
+    "    find libffi -type f -name libffi.a -print >&2",
+    "    exit 1",
+    "  fi",
+    "  cp \"$LIBFFI_ARCHIVE\" \"$LWJGL_NATIVE/\"",
+])
 if text.count(old_shaderc) != 1:
     raise SystemExit("Pinned LWJGL build script changed: expected exactly one mutable Shaderc latest URL")
 if text.count(old_freetype) != 1:
     raise SystemExit("Pinned LWJGL build script changed: expected exactly one FreeType 2.13.2 download line")
+if text.count(old_libffi_copy) != 1:
+    raise SystemExit("Pinned LWJGL build script changed: expected exactly one libffi archive copy line")
 if text.count("  export BUILD_FREETYPE_VERSION=2.13.2") != 1:
     raise SystemExit("Pinned LWJGL build script changed: FreeType must remain exactly 2.13.2")
-script.write_text(text.replace(old_shaderc, new_shaderc).replace(old_freetype, new_freetype), encoding="utf-8")
+script.write_text(
+    text.replace(old_shaderc, new_shaderc)
+        .replace(old_freetype, new_freetype)
+        .replace(old_libffi_copy, new_libffi_copy),
+    encoding="utf-8",
+)
 PYSHADERC
 
 # The upstream script downloads these archives into the source checkout root.

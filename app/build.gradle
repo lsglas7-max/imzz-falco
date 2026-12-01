@@ -17,8 +17,8 @@ android {
         applicationId 'com.imzyyaxis.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 42
-        versionName '1.36.2-axis-lwjgl-bundle-packaging-fix'
+        versionCode 43
+        versionName '1.36.3-pinned-build-libffi-fix'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
         externalNativeBuild {

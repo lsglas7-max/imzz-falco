@@ -1,4 +1,4 @@
-name: Build IMZYY AXIS Launcher Lite v1.36.2 APK
+name: Build IMZYY AXIS Launcher Lite v1.36.3 APK
 
 on:
   push:
@@ -426,7 +426,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.2-build-diagnostics
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.3-build-diagnostics
           path: |
             ${{ runner.temp }}/axis-gradle-build.log
             ${{ runner.temp }}/axis-gradle-build-attempt-*.log
@@ -487,8 +487,8 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           echo "$BADGING" | grep -F "package: name='com.imzyyaxis.launcher'"
-          echo "$BADGING" | grep -F "versionCode='42'"
-          echo "$BADGING" | grep -F "versionName='1.36.2-axis-lwjgl-bundle-packaging-fix-debug'"
+          echo "$BADGING" | grep -F "versionCode='43'"
+          echo "$BADGING" | grep -F "versionName='1.36.3-pinned-build-libffi-fix-debug'"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | grep -F 'android.permission.POST_NOTIFICATIONS'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml | grep -E '(com\.imzyyaxis\.launcher\.)?AxisGameRuntimeService'
@@ -498,7 +498,7 @@ jobs:
 
       - name: Verify standalone AXIS desktop backend JAR
         run: |
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.2.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.3.jar"
           test -s "$DESKTOP_JAR"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/AxisDesktopRuntime.class"
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopPlatform.class"
@@ -518,7 +518,7 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
           EVIDENCE="app/build/outputs/axis-release-evidence"
           TMP_DIR="$(mktemp -d)"
-          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.2.jar"
+          DESKTOP_JAR="axis-desktop/build/libs/axis-desktop-1.36.3.jar"
           GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
           MOBILEGLUES_REVISION=$(find app/.cxx -name axis-mobileglues-source-revision.txt -type f -print -quit)
           MOJOEXEC_REVISION=$(find app/.cxx -name axis-mojoexec-source-revision.txt -type f -print -quit)
@@ -530,7 +530,7 @@ jobs:
           test -s "$DESKTOP_JAR"
           mkdir -p "$EVIDENCE"
           printf '%s\n' \
-            'AXIS version: 1.36.2-axis-lwjgl-bundle-packaging-fix (versionCode 42)' \
+            'AXIS version: 1.36.3-pinned-build-libffi-fix (versionCode 43)' \
             'Native ABI audit: all packaged ARM64 ELF objects and DT_NEEDED dependencies checked by llvm-readelf' \
             'ABI: arm64-v8a' \
             'AGP: 9.5.0' \
@@ -582,10 +582,10 @@ jobs:
       - name: Upload debug APK and provenance artifact
         uses: actions/upload-artifact@v7
         with:
-          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.2-debug-APK
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.36.3-debug-APK
           path: |
             app/build/outputs/apk/debug/app-debug.apk
-            axis-desktop/build/libs/axis-desktop-1.36.2.jar
+            axis-desktop/build/libs/axis-desktop-1.36.3.jar
             app/build/outputs/axis-release-evidence/
           if-no-files-found: error
           retention-days: 14

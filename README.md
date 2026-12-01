@@ -1,14 +1,17 @@
-# IMZYY AXIS LAUNCHER LITE — v1.36.2 Native Render + LWJGL Window Bridge
+# IMZYY AXIS LAUNCHER LITE — v1.36.3 Native Render + LWJGL Window Bridge
 
 AXIS remains the launcher, application shell, UI, instance manager, Java runtime coordinator, file manager, mod/version manager and control surface. This release does **not** copy or replace AXIS with another launcher. It selectively uses the Android-native GLFW/EGL bridge and ARM64 renderer libraries as backend components only.
 
-## v1.36.2 changes
+## v1.36.3 changes
+
+- Fix the pinned LWJGL Android/Bionic build step: locate the `libffi.a` archive produced by libtool under the build tree instead of assuming a target-triplet `.libs` path that the in-tree configure command does not create.
+- Extend the build regression test to execute the corrected archive lookup against a fixture with the actual `.libs/libffi.a` layout.
 
 - The Android game Surface host now provisions its APK-native dependencies and the CI-generated Android/Bionic LWJGL 3.3.3 bundle as soon as the launcher backend starts. The Java & Files page refreshes after the asynchronous import so the bundled archive is not hidden until the first Minecraft launch. Launch also blocks on the same built-in provisioning step, so it cannot ask the user to import the bundled 3.3.3 archive manually.
 - The pinned Amethyst Android source is used only for the Android GLFW/EGL native bridge (`libpojavexec.so`) and version-matched LWJGL GLFW/OpenGL bridge JARs exposing `org.lwjgl.glfw` and `org.lwjgl.opengl`. AXIS keeps its own navigation, layout, controls, instance handling and launcher functions.
 - The native render path remains AXIS-owned at the host layer and can select the packaged MobileGlues (GLES 3) or GL4ES (GLES 2) library through the Android game-process environment. Renderer availability now means that the device capability, library and host bridge are present; it does not mean a Minecraft world has been rendered successfully.
 - The Android LWJGL bundle importer continues to verify Android/Bionic platform, ARM64 ELF headers, module roles, per-file size and SHA-256 before installation. Desktop Mojang natives are never treated as Android libraries.
-- Application, runtime bridge, desktop module, native-stack inventory, CI artifact names and APK provenance are synchronized at versionCode 42 / `1.36.2-axis-lwjgl-bundle-packaging-fix`.
+- Application, runtime bridge, desktop module, native-stack inventory, CI artifact names and APK provenance are synchronized at versionCode 43 / `1.36.3-pinned-build-libffi-fix`.
 
 ## JVM launch fix
 
