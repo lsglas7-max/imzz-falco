@@ -45,8 +45,15 @@ cat > "$YES_WRAPPER/yes" <<'YES_EOF'
 exec /usr/bin/yes "$@" 2>/dev/null
 YES_EOF
 chmod 700 "$YES_WRAPPER/yes"
+# The upstream Ant build downloads its Java dependencies (for example jsr305) from
+# Maven Central, which sometimes answers 429/5xx to GitHub-hosted runners. Retry only
+# those network failures; the last attempt switches to Google's official Maven Central
+# mirror (identical artifacts) in case repo.maven.apache.org keeps refusing the runner.
+export AXIS_RETRY_BASE_DELAY="${AXIS_RETRY_BASE_DELAY:-30}"
+export AXIS_RETRY_FINAL_HOOK='grep -rlE --include=*.xml --include=*.bash --include=*.sh "repo[0-9]*\.maven\.apache\.org/maven2" . | xargs -r sed -i -E "s#https?://repo[0-9]*\.maven\.apache\.org/maven2#https://maven-central.storage-download.googleapis.com/maven2#g"'
 pushd "$SOURCE_DIR" >/dev/null
-PATH="$YES_WRAPPER:$PATH" bash ci_build_android.bash
+bash "$ROOT/scripts/ci_retry_network.sh" 4 -- \
+  env PATH="$YES_WRAPPER:$PATH" bash ci_build_android.bash
 popd >/dev/null
 
 OUTPUT_DIR="$SOURCE_DIR/bin/out"

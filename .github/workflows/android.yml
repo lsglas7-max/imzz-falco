@@ -167,7 +167,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "7eea3d49dd1e1e0ac577e5606ab5d95f2e3f42fc"
-          ./gradlew --no-daemon \
+          # Maven Central / Google Maven can answer 429 or time out on hosted runners;
+          # only such network failures are retried, real build errors still fail at once.
+          AXIS_RETRY_BASE_DELAY=45 bash "$GITHUB_WORKSPACE/scripts/ci_retry_network.sh" 3 -- \
+            ./gradlew --no-daemon \
             :jre_lwjgl3glfw:build \
             :app_pojavlauncher:externalNativeBuildDebug \
             :app_pojavlauncher:mergeDebugNativeLibs
@@ -282,7 +285,7 @@ jobs:
           python3 scripts/verify_project.py
           python3 scripts/verify_engine_components.py
           python3 scripts/verify_amethyst_backend.py
-          python3 -m unittest tests/test_amethyst_backend_packager.py tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py -v
+          python3 -m unittest tests/test_amethyst_backend_packager.py tests/test_clean_format.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_engine_component_integration.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_ci_retry_network.py -v
           python3 -m py_compile scripts/clean_format.py scripts/verify_project.py scripts/verify_gradle_bootstrap.py scripts/verify_workflow_yaml.py scripts/audit_android_native_stack.py scripts/package_android_lwjgl_bundle.py scripts/package_amethyst_android_backend.py scripts/verify_engine_components.py scripts/verify_amethyst_backend.py tests/test_amethyst_backend_packager.py tests/test_engine_component_integration.py tests/test_audit_android_native_stack.py tests/test_gradle_bootstrap.py tests/test_android_lwjgl_bundle_packager.py tests/test_native_stack_claims.py tests/test_child_process_lifecycle.py tests/test_runtime_bootstrap.py tests/test_clean_format.py
           node --check app/src/main/assets/axis.js
           test -s app/src/main/assets/axis-premium.css
@@ -303,6 +306,7 @@ jobs:
           test -s app/src/main/cpp/axis_embedded_jvm.cpp
           test -s app/src/main/cpp/axis_surface_bridge.cpp
           test -s scripts/build_android_lwjgl_bundle.sh
+          test -s scripts/ci_retry_network.sh
           test -s app/src/main/assets/runtime/axis-lwjgl-android-3.3.3-arm64.zip
           test -s app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
           test -s app/src/main/java/com/imzyyaxis/launcher/AxisAmethystBackendInstaller.java
