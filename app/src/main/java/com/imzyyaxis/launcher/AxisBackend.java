@@ -125,7 +125,7 @@ final class AxisBackend {
                 boolean bundled = lwjglNativeBundles.ensureBundledLwjgl333();
                 log(bundled
                         ? "Built-in Android/Bionic LWJGL 3.3.3 bundle is installed and verified"
-                        : "APK is missing the mandatory embedded LWJGL 3.3.3 bundle asset; CI must rebuild and verify the APK");
+                        : "This source build has no generated LWJGL 3.3.3 asset; manual import remains available");
             } catch (Exception error) {
                 log("Built-in Android LWJGL bundle validation failed: " + safeMessage(error));
             }
@@ -397,9 +397,11 @@ final class AxisBackend {
             if (entries != null) for (int moduleIndex = 0; moduleIndex < entries.length(); moduleIndex++) {
                 modules.add(entries.optString(moduleIndex, ""));
             }
-            int lwjglMajor = requiredLwjglVersion.startsWith("3.") ? 3 : 2;
-            Set<String> requiredNativeModules = AndroidLwjglNativeBundleManager
-                    .nativeBundleRequiredModules(lwjglMajor, requiredLwjglModules);
+            Set<String> requiredNativeModules = new HashSet<>(requiredLwjglModules);
+            if (requiredLwjglVersion.startsWith("3.")) {
+                requiredNativeModules = new HashSet<>(
+                        AndroidLwjglNativeBundleManager.nativeBundleRequiredModules(3, requiredLwjglModules));
+            }
             if (modules.containsAll(requiredNativeModules)) {
                 exactLwjglBundleAvailable = true;
                 exactLwjglBundle = bundle;
@@ -423,7 +425,6 @@ final class AxisBackend {
         status.put("requiredJavaMajor", requiredJavaMajor);
         status.put("requiredLwjglVersion", requiredLwjglVersion);
         status.put("lwjglNativeBundleCount", lwjglBundles.length());
-        status.put("builtinLwjgl333BundleAssetPresent", lwjglNativeBundles.hasBundledLwjgl333Asset());
         status.put("matchingLwjglNativeBundleAvailable", exactLwjglBundleAvailable);
         status.put("matchingLwjglNativeBundleId", exactLwjglBundle == null ? "" : exactLwjglBundle.optString("id", ""));
         status.put("compatibleRuntimeFound", compatibleRuntime != null);

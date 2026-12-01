@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "projectVersion": "1.36.4-gradle-asset-staging-fix",
+  "projectVersion": "1.36.1-axis-jli-runtime-fix",
   "targetAbi": [
     "arm64-v8a"
   ],
@@ -15,9 +15,7 @@
     "noPrebuiltPlaceholderBinaries": true,
     "buildNativeDependenciesFromSourceInCi": true,
     "axisOwnsLauncherAndRuntimeIntegration": true,
-    "apkNativeAbiAudit": "scripts/audit_android_native_stack.py; reject non-arm64 ABI, duplicate entries, unresolved DT_NEEDED, RPATH/RUNPATH, and GLIBC symbol versions",
-    "nativeDependencyProvenance": "Build from pinned source when available; any prebuilt native release asset must have an immutable version and verified SHA-256 before use.",
-    "prebuiltNativeReleaseAssetsAllowed": "Only immutable upstream release assets with pinned ABI/version and verified SHA-256; Shaderc 0.0.2 is the LWJGL build exception."
+    "apkNativeAbiAudit": "scripts/audit_android_native_stack.py; reject non-arm64 ABI, duplicate entries, unresolved DT_NEEDED, RPATH/RUNPATH, and GLIBC symbol versions"
   },
   "components": [
     {
@@ -221,36 +219,10 @@
       "buildDefinition": "scripts/build_android_lwjgl_bundle.sh; scripts/package_android_lwjgl_bundle.py",
       "buildFromSource": true,
       "status": "pinned-source-cross-build-configured-in-GitHub-Actions;APK-auto-bundle-import-wired;native-load-and-gameplay-unverified",
-      "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages every emitted JNI module plus FreeType 2.13.2 (source archive SHA-256 verified) and Shaderc 0.0.2 (release archive SHA-256 verified) as separate platform dependencies; jemalloc is disabled by the upstream build and AXIS selects the system allocator. Android GLFW (libglfw.so) and OpenAL Soft (libopenal.so) are separate platform libraries, not LWJGL bundle module roles. The app auto-imports the embedded bundle only when Minecraft metadata declares exactly LWJGL 3.3.3. Native dlopen and Minecraft rendering/audio remain device verification gates."
-    },
-    {
-      "id": "lwjgl-shaderc-arm64-release-asset",
-      "source": "https://github.com/AngelAuraMC/shaderc",
-      "pinType": "release-asset-sha256",
-      "pin": "2ce2607ef50315fd9864c3774709bcfdf58a7b82fd12e9d13c6775209dd767cf",
-      "version": "0.0.2",
-      "abi": "arm64-v8a",
-      "license": "Apache-2.0",
-      "buildDefinition": "scripts/build_android_lwjgl_bundle.sh",
-      "buildFromSource": false,
-      "status": "pinned-release-asset-SHA256-verified-before-inclusion-in-bundle",
-      "evidence": "The upstream Android LWJGL build consumes libshaderc-arm64-v8a.zip. AXIS rewrites the mutable upstream latest URL to the immutable 0.0.2 release and verifies the archive SHA-256 before trusting libshaderc.so."
-    },
-    {
-      "id": "lwjgl-freetype-android-source",
-      "source": "https://sourceforge.net/projects/freetype/files/freetype2/2.13.2/",
-      "pinType": "source-archive-sha256",
-      "pin": "1ac27e16c134a7f2ccea177faba19801131116fd682efc1f5737037c5db224b5",
-      "version": "2.13.2",
-      "abi": "arm64-v8a",
-      "license": "FreeType License (FTL) / GPL-2.0-or-later",
-      "buildDefinition": "scripts/build_android_lwjgl_bundle.sh",
-      "buildFromSource": true,
-      "status": "source-archive-SHA256-verified-and-cross-built-by-pinned-NDK",
-      "evidence": "The pinned LWJGL build downloads FreeType 2.13.2, verifies the published source archive SHA-256, cross-compiles it for Android/Bionic ARM64, and packages libfreetype.so as a platform dependency."
+      "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages core, OpenGL and additional available JNI module DSOs into an AXIS manifest with per-file SHA-256; Android GLFW (libglfw.so) and OpenAL Soft (libopenal.so) are built separately by APK CMake and are not LWJGL bundle module roles. The app auto-imports the embedded bundle only when Minecraft metadata declares exactly LWJGL 3.3.3. This is not an assertion that native dlopen or Minecraft rendering/audio have passed on a device."
     }
   ],
-  "versionCode": 44,
+  "versionCode": 41,
   "runtimeDistributions": [
     {
       "id": "android-openjdk-21-arm64",
@@ -267,7 +239,7 @@
     }
   ],
   "build": {
-    "launcher": "1.36.4-gradle-asset-staging-fix",
-    "versionCode": 44
+    "launcher": "1.36.1-axis-jli-runtime-fix",
+    "versionCode": 41
   }
 }

@@ -35,11 +35,6 @@ class AndroidLwjglBundlePackagerTests(unittest.TestCase):
             path = self.root / name
             path.write_bytes(fake_arm64_shared_object())
             self.libs[module] = path
-        self.dependencies = {}
-        for name in ("libfreetype.so", "libshaderc.so"):
-            path = self.root / name
-            path.write_bytes(fake_arm64_shared_object())
-            self.dependencies[name] = path
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -54,8 +49,6 @@ class AndroidLwjglBundlePackagerTests(unittest.TestCase):
         ]
         for module, path in self.libs.items():
             command += ["--library", f"{module}={path}"]
-        for path in self.dependencies.values():
-            command += ["--dependency", str(path)]
         if extra:
             command += extra
         return command
@@ -71,8 +64,6 @@ class AndroidLwjglBundlePackagerTests(unittest.TestCase):
             self.assertEqual(manifest["format"], "AXIS_ANDROID_LWJGL_NATIVE_BUNDLE")
             self.assertEqual(manifest["abi"], "arm64-v8a")
             self.assertEqual(set(manifest["modules"]), {"core", "glfw", "opengl", "jemalloc"})
-            self.assertEqual({item["name"] for item in manifest["platformLibraries"]},
-                             {"libfreetype.so", "libshaderc.so"})
             for item in manifest["libraries"]:
                 content = archive.read(item["path"])
                 self.assertEqual(len(content), item["size"])
@@ -90,9 +81,9 @@ class AndroidLwjglBundlePackagerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with zipfile.ZipFile(output) as archive:
             manifest = json.loads(archive.read("axis-lwjgl-android.json"))
-            platform = {item["name"]: item for item in manifest["platformLibraries"]}
-            self.assertIn("libglfw.so", platform)
-            item = platform["libglfw.so"]
+            self.assertEqual(len(manifest["platformLibraries"]), 1)
+            item = manifest["platformLibraries"][0]
+            self.assertEqual(item["name"], "libglfw.so")
             self.assertEqual(item["path"], "lib/arm64-v8a/libglfw.so")
             content = archive.read(item["path"])
             self.assertEqual(len(content), item["size"])

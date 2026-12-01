@@ -91,11 +91,6 @@ public class MinecraftLaunchSpecBuilderTest {
             java.util.List<String> jvm = Arrays.asList(spec.jvmArguments);
             assertTrue(jvm.contains("-Daxis.launch.lwjglMajor=3"));
             assertTrue(jvm.contains("-Daxis.launch.lwjglVersion=3.3.3"));
-            assertTrue(jvm.contains("-Dorg.lwjgl.system.allocator=system"));
-            assertTrue(jvm.contains("-Dorg.lwjgl.freetype.libname="
-                    + new File(fixture.nativeDir, "libfreetype.so").getCanonicalPath()));
-            assertTrue(jvm.contains("-Dorg.lwjgl.spvc.libname=spirv-cross-c-shared"));
-            assertTrue(jvm.contains("-Dorg.lwjgl.vulkan.libname=libvulkan.so"));
             assertTrue(jvm.contains("-Daxis.launch.rendererPreference=gl4es"));
             assertTrue(jvm.stream().anyMatch(argument -> argument.startsWith("-Daxis.launch.gl4esLibrary=")));
             assertTrue(jvm.contains("-Daxis.launch.fpsLimit=90"));

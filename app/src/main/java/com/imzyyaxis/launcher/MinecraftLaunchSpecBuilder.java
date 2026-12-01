@@ -275,16 +275,7 @@ final class MinecraftLaunchSpecBuilder {
         // Keep the LWJGL property here because LWJGL reads it independently on some versions.
         jvmArguments.add("-Dorg.lwjgl.librarypath=" + nativeLibraryDir.getCanonicalPath());
         jvmArguments.add("-Dorg.lwjgl.system.SharedLibraryExtractPath=" + runtimeNativeDir.getCanonicalPath());
-        if (lwjglMajor == 3) {
-            // Match the pinned Amethyst Android LWJGL build: jemalloc is disabled and
-            // LWJGL must use the Android/Bionic system allocator instead of loading it.
-            jvmArguments.add("-Dorg.lwjgl.system.allocator=system");
-            jvmArguments.add("-Dorg.lwjgl.freetype.libname="
-                    + new File(nativeLibraryDir, "libfreetype.so").getCanonicalPath());
-            // The Android fork exposes SPIRV-Cross through its shared Android library name.
-            jvmArguments.add("-Dorg.lwjgl.spvc.libname=spirv-cross-c-shared");
-            jvmArguments.add("-Dorg.lwjgl.vulkan.libname=libvulkan.so");
-        }
+        if (lwjglMajor == 3) jvmArguments.add("-Dorg.lwjgl.system.allocator=system");
         jvmArguments.add("-Daxis.launch.lwjglMajor=" + lwjglMajor);
         jvmArguments.add("-Daxis.launch.lwjglVersion=" + lwjglVersion);
         if (androidGlfwCompatibilityJar != null) {

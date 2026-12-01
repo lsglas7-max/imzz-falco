@@ -349,7 +349,7 @@ final class RuntimeArchiveManager {
             connection.setReadTimeout(45_000);
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("Accept", "application/octet-stream");
-            connection.setRequestProperty("User-Agent", "IMZYY-AXIS-LAUNCHER/1.36.4");
+            connection.setRequestProperty("User-Agent", "IMZYY-AXIS-LAUNCHER/1.36.1");
             int status = connection.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) throw new IOException("Server runtime mengembalikan HTTP " + status + ".");
             URL finalUrl = connection.getURL();
