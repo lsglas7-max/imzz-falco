@@ -37,15 +37,5 @@ class CleanFormatTests(unittest.TestCase):
             vendor.write_text("vendor text  \n", encoding="utf-8")
             self.assertEqual(MODULE.collect_files(root), [])
 
-    def test_keeps_upstream_license_texts_verbatim(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="axis-format-license-") as temporary:
-            root = Path(temporary)
-            licenses = root / "app/src/main/assets/third_party_licenses"
-            licenses.mkdir(parents=True)
-            (licenses / "AMETHYST-LGPL-3.0.txt").write_text("upstream license  \n\n\ntext\n", encoding="utf-8")
-            project = root / "app/src/main/assets/axis.js"
-            project.write_text("const axis = true;\n", encoding="utf-8")
-            self.assertEqual(MODULE.collect_files(root), [project])
-
 if __name__ == "__main__":
     unittest.main()

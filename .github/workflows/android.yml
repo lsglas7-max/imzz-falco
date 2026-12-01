@@ -417,6 +417,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/axis-apk-verify.log") 2>&1
+          set -x
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           GL4ES_REVISION=$(find app/.cxx -name axis-gl4es-source-revision.txt -type f -print -quit)
@@ -518,11 +520,13 @@ jobs:
           jar tf "$DESKTOP_JAR" | grep -Fx "com/imzyyaxis/desktop/DesktopNativeExtractor.class"
 
       - name: Audit every packaged ARM64 ELF and its Bionic dependency closure
+        shell: bash
         run: |
+          set -euo pipefail
           python3 scripts/audit_android_native_stack.py \
             --apk app/build/outputs/apk/debug/app-debug.apk \
             --readelf "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
-            --output app/build/outputs/axis-release-evidence/native-stack-audit.json
+            --output app/build/outputs/axis-release-evidence/native-stack-audit.json 2>&1 | tee "$RUNNER_TEMP/axis-native-audit.log"
 
       - name: Generate APK and native SHA-256 provenance
         shell: bash
@@ -591,3 +595,15 @@ jobs:
             app/build/outputs/axis-release-evidence/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload post-build verification logs even when a verification step fails
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: IMZYY-AXIS-LAUNCHER-LITE-v1.39.0-post-build-diagnostics
+          path: |
+            ${{ runner.temp }}/axis-apk-verify.log
+            ${{ runner.temp }}/axis-native-audit.log
+            app/build/outputs/axis-release-evidence/
+          if-no-files-found: warn
+          retention-days: 7

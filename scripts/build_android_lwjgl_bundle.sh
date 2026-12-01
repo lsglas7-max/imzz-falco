@@ -45,9 +45,6 @@ cat > "$YES_WRAPPER/yes" <<'YES_EOF'
 exec /usr/bin/yes "$@" 2>/dev/null
 YES_EOF
 chmod 700 "$YES_WRAPPER/yes"
-# Maven Central downloads made by Ant's own Java 8 HTTP client were failing in CI;
-# pre-seed the same pinned jars with curl (retries + SHA-1 check) so `ant init` skips them.
-bash "$ROOT/scripts/prefetch_lwjgl_ant_deps.sh" "$SOURCE_DIR"
 pushd "$SOURCE_DIR" >/dev/null
 PATH="$YES_WRAPPER:$PATH" bash ci_build_android.bash
 popd >/dev/null

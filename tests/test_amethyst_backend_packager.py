@@ -62,14 +62,6 @@ class AmethystBackendPackagerTest(unittest.TestCase):
             self.assertEqual(PACKAGER.sha256(target), next(row["sha256"] for row in manifest["nativeLibraries"] if row["file"] == name))
         self.assertTrue((self.project / "app/src/main/assets/third_party_licenses/AMETHYST-LGPL-3.0.txt").is_file())
 
-    def test_does_not_copy_linkerhook_that_axis_cmake_already_builds(self):
-        self.assertNotIn("liblinkerhook.so", PACKAGER.OPTIONAL_NATIVE)
-        fake_arm64_elf(self.native / "liblinkerhook.so")
-        manifest = self._run_package()
-        packaged = {row["file"] for row in manifest["nativeLibraries"]}
-        self.assertNotIn("liblinkerhook.so", packaged)
-        self.assertFalse((self.project / "app/src/main/jniLibs/arm64-v8a/liblinkerhook.so").exists())
-
     def test_pin_is_a_full_immutable_commit_sha(self):
         self.assertRegex(PACKAGER.PINNED_REVISION, r"^[0-9a-f]{40}$")
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")

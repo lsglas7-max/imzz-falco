@@ -26,11 +26,8 @@ REQUIRED_NATIVE = (
     "libbytehook.so",
     "libexithook.so",
 )
-# liblinkerhook.so is intentionally NOT listed: AXIS builds its own liblinkerhook.so
-# from the pinned MojoExec source (app CMake). Copying Amethyst's one into jniLibs too
-# makes Gradle mergeDebugNativeLibs fail with "2 files found with path
-# 'lib/arm64-v8a/liblinkerhook.so'".
 OPTIONAL_NATIVE = (
+    "liblinkerhook.so",
     "libglxshim.so",
     "libpojavexec_awt.so",
     "libawt_xawt.so",
