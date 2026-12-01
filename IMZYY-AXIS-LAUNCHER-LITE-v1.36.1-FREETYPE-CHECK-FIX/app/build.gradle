@@ -1,0 +1,131 @@
+import javax.inject.Inject
+
+plugins {
+    id 'com.android.application'
+}
+
+def axisMicrosoftClientId = (project.findProperty('axisMicrosoftClientId') ?: System.getenv('AXIS_MICROSOFT_CLIENT_ID') ?: '').toString()
+if (!axisMicrosoftClientId.isEmpty() && !(axisMicrosoftClientId ==~ /(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)) {
+    throw new GradleException('AXIS_MICROSOFT_CLIENT_ID must be a Microsoft application GUID.')
+}
+
+android {
+    namespace 'com.imzyyaxis.launcher'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.imzyyaxis.launcher'
+        minSdk 26
+        targetSdk 35
+        versionCode 41
+        versionName '1.36.1-axis-jli-runtime-fix'
+        ndk { abiFilters 'arm64-v8a' }
+        buildConfigField 'String', 'AXIS_MICROSOFT_CLIENT_ID', '"' + axisMicrosoftClientId + '"'
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_shared'
+                cppFlags '-std=c++17'
+            }
+        }
+    }
+
+    ndkVersion '28.2.13676358'
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    packaging {
+        jniLibs {
+            // AXIS loads the Bionic JVM through embedded libjli.so/JLI_Launch in an isolated app process
+            // and checks libaxisengine.so, libmobileglues.so, libopenal.so, libpojavexec.so ... as real files in
+            // ApplicationInfo.nativeLibraryDir. Without legacy packaging (the AGP default for minSdk 23+)
+            // the .so files stay inside the APK, that directory is empty and every file check fails with
+            // "libaxisengine.so tidak ditemukan di folder nativeLibraryDir aplikasi".
+            useLegacyPackaging = true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        debug {
+            versionNameSuffix '-debug'
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+abstract class PrepareAxisRuntimeBridgeAssets extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getBridgeJar()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @Inject
+    abstract FileSystemOperations getFileSystem()
+
+    @TaskAction
+    void prepare() {
+        def jarFile = bridgeJar
+        def runtimeDir = outputDir.dir('runtime')
+        fileSystem.sync { spec ->
+            spec.from(jarFile)
+            spec.into(runtimeDir)
+            spec.rename { 'axis-runtime-bridge.jar' }
+        }
+    }
+}
+
+// AGP 9 menolak Provider di android.sourceSets.*.srcDir(); pakai Variant API.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def prepareAssets = tasks.register("prepare${variant.name.capitalize()}AxisRuntimeBridgeAssets", PrepareAxisRuntimeBridgeAssets) {
+            dependsOn ':axis-runtime-bridge:jar'
+            bridgeJar.set(project(':axis-runtime-bridge').tasks.named('jar').flatMap { it.archiveFile })
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(prepareAssets, { task -> task.outputDir })
+    }
+}
+
+tasks.register('testAxisRuntimeBridge', JavaExec) {
+    dependsOn ':axis-runtime-bridge:testClasses'
+    classpath = project(':axis-runtime-bridge').sourceSets.test.runtimeClasspath
+    mainClass = 'com.imzyyaxis.runtime.AxisRuntimeBridgeTestSuite'
+}
+
+tasks.named('check').configure {
+    dependsOn tasks.named('testAxisRuntimeBridge')
+}
+
+dependencies {
+    implementation project(':axis-runtime-bridge')
+    // @Keep is used by the Android-side JNI entry points in JREUtils and CallbackBridge.
+    implementation 'androidx.annotation:annotation:1.11.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.1'
+    implementation 'org.apache.commons:commons-compress:1.28.0'
+    implementation 'org.tukaani:xz:1.10'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
