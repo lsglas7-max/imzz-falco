@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "projectVersion": "1.36.1-axis-jli-runtime-fix",
+  "targetAbi": [
+    "arm64-v8a"
+  ],
+  "toolchain": {
+    "agp": "9.5.0",
+    "gradle": "9.9.3",
+    "ndk": "28.2.13676358",
+    "cmake": "3.22.1",
+    "jdk": "17"
+  },
+  "policy": {
+    "noPrebuiltPlaceholderBinaries": true,
+    "buildNativeDependenciesFromSourceInCi": true,
+    "axisOwnsLauncherAndRuntimeIntegration": true,
+    "apkNativeAbiAudit": "scripts/audit_android_native_stack.py; reject non-arm64 ABI, duplicate entries, unresolved DT_NEEDED, RPATH/RUNPATH, and GLIBC symbol versions"
+  },
+  "components": [
+    {
+      "id": "axis-android-vulkan-probe",
+      "source": "AXIS native source",
+      "pinType": "project-source",
+      "pin": "v1.29.0",
+      "license": "project",
+      "buildDefinition": "app/src/main/cpp/axis_vulkan_probe.cpp",
+      "buildFromSource": false,
+      "status": "JNI-diagnostic-terimplementasi; Mesa-Zink-belum-terintegrasi",
+      "evidence": "Android NDK Vulkan JNI probe enumerates physical devices and basic extensions/features. It explicitly reports preliminary-only status and does not claim full Zink compatibility or package Mesa runtime."
+    },
+    {
+      "id": "axis-desktop-runtime-module",
+      "source": "AXIS Java source",
+      "pinType": "project-source",
+      "pin": "v1.29.0",
+      "license": "project",
+      "buildDefinition": "axis-desktop/build.gradle",
+      "buildFromSource": false,
+      "status": "desktop-Java-process-backend-terimplementasi; desktop-GUI-distribution-belum-ada",
+      "evidence": "Separate Java module resolves host OS/architecture, Mojang desktop native classifiers, safely extracts desktop native archives and builds ProcessBuilder launch commands. Not a complete desktop application distribution."
+    },
+    {
+      "id": "axis-lwjgl-openal-reflective-adapter",
+      "source": "AXIS Java source; loads version-matched LWJGL modules at runtime",
+      "pinType": "project-source",
+      "pin": "v1.29.0",
+      "license": "project",
+      "buildDefinition": "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisLwjglOpenALAdapter.java",
+      "buildFromSource": false,
+      "status": "adapter-source-terintegrasi;LWJGL-core-plus-OpenAL-Soft-library-contract;device-audio-test-pending",
+      "evidence": "Java bridge jar includes a reflective OpenAL adapter. The pinned LWJGL Android/Bionic build supplies liblwjgl.so and liblwjgl_opengl.so; APK CMake separately supplies libopenal.so (OpenAL Soft). ALC resolves OpenAL calls through function pointers; no liblwjgl_openal.so module is expected. Native class loading and Minecraft audio remain unverified on a physical device."
+    },
+    {
+      "id": "openal-soft",
+      "source": "https://github.com/kcat/openal-soft",
+      "pinType": "git-commit",
+      "pin": "dc7d7054a5b4f3bec1dc23a42fd616a0847af948",
+      "license": "LGPL-2.0-or-later",
+      "buildDefinition": "app/src/main/cpp/CMakeLists.txt",
+      "buildFromSource": true,
+      "status": "OpenAL-Soft-Android-built-as-libopenal.so-and-loaded-by-LWJGL-ALC;device-test-pending",
+      "evidence": "Pinned OpenAL Soft 1.24.3 source is configured in CMake and axisengine links to the OpenAL shared target; AXIS diagnostic JNI open/status/close entry points are compiled into libaxisengine.so. This is not the LWJGL org.lwjgl.openal Java/native binding and does not prove Minecraft audio. The embedded JLI host exports ALSOFT_DRIVERS=opensl and makes APK-built libopenal.so available to LWJGL ALC. This fork does not emit liblwjgl_openal.so; actual Minecraft audio must still be confirmed on device.",
+      "version": "1.24.3",
+      "sourceChecksum": "git-commit-sha1:dc7d7054a5b4f3bec1dc23a42fd616a0847af948",
+      "artifactChecksum": "sha256-generated-by-android-ci-for-apk-and-native-entries"
+    },
+    {
+      "id": "mobileglues",
+      "source": "https://github.com/MobileGL-Dev/MobileGlues",
+      "pinType": "git-commit",
+      "pin": "18b34b07966bf25d62135549f5fd272ad21b8680",
+      "license": "LGPL-2.1",
+      "buildDefinition": "app/src/main/cpp/CMakeLists.txt",
+      "buildFromSource": true,
+      "status": "terbangun-dari-source;embedded-JLI-environment-wired;renderer-device-test-pending",
+      "evidence": "Pinned immutable source is built for arm64-v8a. The embedded JLI environment exports renderer selection and MobileGlues paths, while the dedicated game process owns the Android Surface. Actual EGL context creation and Minecraft frame rendering require on-device verification.",
+      "version": "upstream source commit 18b34b0",
+      "sourceChecksum": "git-commit-sha1:18b34b07966bf25d62135549f5fd272ad21b8680",
+      "artifactChecksum": "sha256-generated-by-android-ci-for-libmobileglues.so"
+    },
+    {
+      "id": "axis-multitouch-controller",
+      "source": "AXIS Java source",
+      "pinType": "project-source",
+      "pin": "v1.29.0",
+      "license": "project",
+      "buildDefinition": "axis-runtime-bridge/src/main/java/com/imzyyaxis/runtime/AxisTouchController.java; app/src/main/java/com/imzyyaxis/launcher/AxisTouchControlsView.java",
+      "buildFromSource": false,
+      "status": "multi-touch-overlay-terhubung-ke-GLFW-input-adapter;in-game-event-delivery-device-test-pending",
+      "evidence": "Touch overlay forwards keyboard, mouse movement and buttons through the AXIS GLFW Android input adapter in the same process that hosts the game Surface and JLI VM. This source-level integration does not prove Minecraft consumes all events on every device."
+    },
+    {
+      "id": "mojoexec-android-driver-loader",
+      "source": "https://github.com/MojoLauncher/mojoexec",
+      "pinType": "git-commit",
+      "pin": "9ec4b836e93900135bad823eaac16ebc81cf6b98",
+      "license": "MIT",
+      "buildDefinition": "app/src/main/cpp/CMakeLists.txt",
+      "buildFromSource": true,
+      "status": "source-pinned-dan-CMake-Android-terintegrasi;game-Surface-EGL-bootstrap-wired;device-test-pending",
+      "evidence": "AXIS builds libmojoexec.so from the pinned source. AxisGameSurfaceActivity loads it in the isolated game process, configures native library directory/display dimensions and conditionally prepares EGL for the selected renderer. EGL/GLFW Minecraft rendering remains a device test gate.",
+      "sourceChecksum": "git-commit-sha1:9ec4b836e93900135bad823eaac16ebc81cf6b98",
+      "artifactChecksum": "sha256-generated-by-android-ci-for-mojoexec-linkerhook-fopenhook"
+    },
+    {
+      "id": "glfw-android-reference",
+      "source": "https://github.com/MojoLauncher/glfw",
+      "pinType": "git-commit",
+      "pin": "7a6c6ceb51f20cd0db84dec2914ac1a0237051f6",
+      "license": "Zlib",
+      "buildDefinition": "app/src/main/cpp/CMakeLists.txt",
+      "buildFromSource": true,
+      "status": "fork-Android-backend-dibangun-dari-source;game-Surface-dan-input-adapter-dipanggil-di-proses-JLI;LWJGL-window-test-pending",
+      "evidence": "AXIS builds the pinned Android GLFW platform library for arm64-v8a. The dedicated game Activity passes its Surface to the GLFW Android adapter and forwards touch, keyboard and mouse events in the same process as the embedded JLI VM. The independent LWJGL JNI module is bundled separately; successful Minecraft GLFW window initialization remains unverified.",
+      "sourceChecksum": "git-commit-sha1:7a6c6ceb51f20cd0db84dec2914ac1a0237051f6",
+      "artifactChecksum": "sha256-generated-by-android-ci-for-libglfw.so"
+    },
+    {
+      "id": "lwjgl3-upstream-reference",
+      "source": "https://github.com/LWJGL/lwjgl3",
+      "pinType": "git-tag",
+      "pin": "3.3.3",
+      "license": "BSD-3-Clause",
+      "buildDefinition": null,
+      "buildFromSource": false,
+      "status": "referensi-api-standar; bukan-patched-Android-runtime",
+      "evidence": "Upstream LWJGL Java/native version reference only; no Android/Bionic ABI is bundled."
+    },
+    {
+      "id": "lwjgl-android-fork-reference",
+      "source": "https://github.com/FCL-Team/LWJGL-Pojav",
+      "pinType": "unresolved-archived-branch",
+      "pin": "wip/rebase_3.3.3",
+      "license": "BSD-3-Clause",
+      "buildDefinition": null,
+      "buildFromSource": false,
+      "status": "tidak-di-adopsi",
+      "evidence": "Archived fork; source and Android ABI must be audited before any use. Not a launcher engine and not copied into AXIS."
+    },
+    {
+      "id": "mesa-zink-reference",
+      "source": "https://gitlab.freedesktop.org/mesa/mesa",
+      "pinType": "unresolved",
+      "pin": null,
+      "license": "MIT",
+      "buildDefinition": null,
+      "buildFromSource": false,
+      "status": "belum-dibangun; Vulkan-driver-and-Mesa-runtime-required",
+      "evidence": "MojoExec provides Android Vulkan custom-driver loading and namespace helpers, but it is not Mesa Zink. No Mesa Gallium Zink runtime is built or packaged by this release."
+    },
+    {
+      "id": "virglrenderer-reference",
+      "source": "https://gitlab.freedesktop.org/virgl/virglrenderer",
+      "pinType": "unresolved",
+      "pin": null,
+      "license": "MIT",
+      "buildDefinition": null,
+      "buildFromSource": false,
+      "status": "belum-dibangun; membutuhkan-QEMU-virtio-guest-host-transport",
+      "evidence": "VirGL is a virtual GPU renderer for QEMU guest/host transport, not a local GLES renderer. AXIS has no QEMU guest or virtio host transport in this release."
+    },
+    {
+      "id": "gl4es",
+      "source": "https://github.com/ptitSeb/gl4es",
+      "pinType": "git-tag",
+      "pin": "v1.1.6",
+      "license": "MIT",
+      "buildDefinition": "app/src/main/cpp/CMakeLists.txt",
+      "buildFromSource": true,
+      "status": "terimplementasi-build-definition",
+      "evidence": "FetchContent checks out upstream tag v1.1.6 and builds GL as an Android/GLES2 shared library. CMake writes the exact resolved Git commit to axis-gl4es-source-revision.txt; GitHub Actions verifies and publishes that revision plus generated libGL.so SHA-256. NDK build and Minecraft game consumption are not yet verified.",
+      "version": "1.1.6",
+      "sourceChecksum": "resolved-git-commit-recorded-by-ci",
+      "artifactChecksum": "sha256-generated-by-android-ci-for-libGL.so"
+    },
+    {
+      "id": "lwjgl-openal-android-jni-binding",
+      "source": "https://github.com/LWJGL/lwjgl3",
+      "pinType": "git-commit",
+      "pin": "6a564a8b4b1438699e9d7ccb42548e4ba454fd30",
+      "license": "BSD-3-Clause",
+      "buildDefinition": "scripts/build_android_lwjgl_bundle.sh; scripts/package_android_lwjgl_bundle.py",
+      "buildFromSource": true,
+      "status": "LWJGL-core-opengl-bundle-and-separate-OpenAL-Soft-library;CI-and-device-audio-test-pending",
+      "evidence": "The pinned LWJGL 3.3.3 Android/Bionic build emits the core liblwjgl.so and OpenGL liblwjgl_opengl.so JNI modules. The bundle packager records per-file size and SHA-256 and the runtime importer requires the exact Mojang LWJGL version. OpenAL Soft libopenal.so is built separately by APK CMake and loaded directly by LWJGL ALC; ALSOFT_DRIVERS=opensl is exported to JLI. Minecraft sound playback and teardown still require physical-device verification."
+    },
+    {
+      "id": "mojang-android-bionic-natives",
+      "source": "Mojang version metadata and individual native library source projects",
+      "pinType": "per-library-source-required",
+      "pin": null,
+      "license": "per-library",
+      "buildDefinition": null,
+      "buildFromSource": false,
+      "status": "installer-Android-native-bundle-import-validated; official-desktop-native-classifiers-still-excluded",
+      "evidence": "Desktop Mojang native archive classifiers are not Android/Bionic binaries. Each required native must be rebuilt or ported with compatible JNI exports and dependency closure; no desktop archive is renamed or shipped. AXIS v1.25 adds a manifest-driven importer for third-party Android/Bionic ARM64 LWJGL bundles, validates ELF64 ET_DYN AArch64 and SHA-256 for each library, and merges verified files with the app native directory for the child process. It does not convert Mojang desktop natives or supply missing Android GLFW/LWJGL binaries by itself."
+    },
+    {
+      "id": "axis-android-lwjgl-native-bundle-manager",
+      "source": "AXIS Java source and Python bundle packager",
+      "pinType": "project-source",
+      "pin": "v1.29.0",
+      "license": "project",
+      "buildDefinition": "app/src/main/java/com/imzyyaxis/launcher/AndroidLwjglNativeBundleManager.java; scripts/package_android_lwjgl_bundle.py",
+      "buildFromSource": false,
+      "status": "pinned-LWJGL-3.3.3-Android-Bionic-source-build-CI-and-SHA256-importer-integrated",
+      "evidence": "The importer requires an AXIS manifest, Android/Bionic platform, arm64-v8a, LWJGL major 2 or 3, versioned module roles, file size and SHA-256. It rejects path traversal, duplicate names, non-ELF files, non-AArch64 or non-ET_DYN files, and incomplete module sets. It merges verified native files with the app JNI libraries for child JVM java.library.path and LD_LIBRARY_PATH. Device dlopen, exact JNI exports, GLFW Surface/EGL ownership and Minecraft gameplay remain unverified. v1.32 adds a pinned AngelAuraMC Android/Bionic 3.3.3 source build in CI, packages the exact ARM64 module set, embeds the generated ZIP in the APK assets, then auto-imports and verifies it before launch when metadata matches exactly."
+    },
+    {
+      "id": "lwjgl-android-bionic-3.3.3",
+      "source": "https://github.com/AngelAuraMC/lwjgl3",
+      "pinType": "git-commit",
+      "pin": "6a564a8b4b1438699e9d7ccb42548e4ba454fd30",
+      "version": "3.3.3",
+      "abi": "arm64-v8a",
+      "platform": "Android/Bionic",
+      "license": "BSD-3-Clause",
+      "buildDefinition": "scripts/build_android_lwjgl_bundle.sh; scripts/package_android_lwjgl_bundle.py",
+      "buildFromSource": true,
+      "status": "pinned-source-cross-build-configured-in-GitHub-Actions;APK-auto-bundle-import-wired;native-load-and-gameplay-unverified",
+      "evidence": "CI checks out the immutable source commit, uses JDK 8, Ant and the pinned Android NDK to build ARM64 Bionic LWJGL modules. It packages core, OpenGL and additional available JNI module DSOs into an AXIS manifest with per-file SHA-256; Android GLFW (libglfw.so) and OpenAL Soft (libopenal.so) are built separately by APK CMake and are not LWJGL bundle module roles. The app auto-imports the embedded bundle only when Minecraft metadata declares exactly LWJGL 3.3.3. This is not an assertion that native dlopen or Minecraft rendering/audio have passed on a device."
+    }
+  ],
+  "versionCode": 41,
+  "runtimeDistributions": [
+    {
+      "id": "android-openjdk-21-arm64",
+      "source": "https://github.com/AngelAuraMC/angelauramc-openjdk-build",
+      "pinType": "release-asset-sha256",
+      "pin": "8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe",
+      "downloadUrl": "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre21/jre21-android-arm64.tar.xz",
+      "version": "21",
+      "archiveFormat": "tar.xz",
+      "targetAbi": "arm64-v8a",
+      "license": "retain-upstream-runtime-license-notices-from-archive",
+      "downloadRequiresExplicitUserAction": true,
+      "status": "pinned-download-and-structural-validation; device-execution-and-minecraft-integration-unverified"
+    }
+  ],
+  "build": {
+    "launcher": "1.36.1-axis-jli-runtime-fix",
+    "versionCode": 41
+  }
+}
