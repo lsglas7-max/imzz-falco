@@ -1,13 +1,13 @@
-node_modules
-.next
-out
-build
-coverage
-.env
-.env.local
-.env.*.local
-.vercel
-*.log
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
 .DS_Store
+__pycache__/
+*.py[cod]
+/tests/axis_input_router_test
 
-*.tsbuildinfo
+# Pinned upstream sources are checked out only during CI native builds.
+/third_party/
