@@ -1,0 +1,216 @@
+# IMZYY KNOX GAME TURBO v8.4 — IMZYY Auto Game Profiles
+
+## Upgrade v4.0
+- Refined dark premium interface and typography.
+- FPS precision slider in the main app and floating hub; target is resolved to a refresh mode supported by the display.
+- Floating hub uses a bounded scrollable panel with improved spacing.
+- Render profiles: System Default, Compatibility, Performance. These are saved preferences only; they do not force another game's internal renderer.
+- Smart toggles: frame-rate preference, thermal guard preference, battery balance, touch response preference, and saved game profile.
+- Permission prompts for overlay, write system settings, and notifications are not repeatedly launched. If the user declines, the app shows a reminder rather than reopening Settings on every action.
+
+## Honest Android limitations
+A normal third-party app cannot force another game's internal FPS cap, switch its Vulkan/OpenGL renderer, overclock CPU/GPU, change governors, or modify touch sampling. FPS slider chooses a display refresh mode supported by the device. Some requested values are rounded to the nearest supported mode.
+
+The thermal, battery, touch, and frame toggles are preference/profile switches and explanatory controls; they do not claim privileged hardware changes. Live sensor values remain sourced from Android APIs.
+
+
+## Upgrade v4.1
+- Added selectable display profiles: System Auto, Compatibility (lowest supported display mode), Balanced (nearest supported to 60 Hz), and Performance (highest supported display mode).
+- Added APPLY DISPLAY PROFILE actions in the main screen and floating hub. If needed, the app opens Android's per-app **Modify system settings** permission screen. The user must approve it manually.
+- Floating bubble and panel now reflow after portrait/landscape changes: bubble snaps to the nearest side and stays within the visible screen; panel width, height, and position are recalculated.
+- This changes supported display refresh settings only. A regular app cannot force another game's internal renderer, GPU/CPU overclock, or graphics API.
+
+## Upgrade v4.2 — Graphics Experience + Animated UI
+- Added saved graphics presets: Smart Auto, Ultra Clarity, Balanced, Performance, and Thermal Safe.
+- Added clear in-app guidance for texture, shadow, effects, resolution, and thermal choices.
+- Added graphic profile controls to both the main app and floating hub.
+- Added staggered screen entrance animations, subtle turbo-button breathing animation, and animated button feedback.
+- Version bumped to 4.2.
+
+### Graphics capability note
+Android apps without privileged/root access cannot directly rewrite another game's texture quality, shader settings, internal resolution, Vulkan/OpenGL renderer, or GPU clocks. These presets save a profile, offer practical in-game recommendations, and can select a supported display refresh rate. They do not pretend to modify a game's private graphics engine.
+
+
+## Upgrade v4.3 — Functional controls
+- Frame Rate Optimization applies the highest supported display refresh mode and resets to system auto when disabled.
+- Battery Balance lowers screen brightness and applies a 60 Hz-or-nearest display mode; it restores saved brightness when disabled. Requires Android Modify system settings permission.
+- Thermal Guard blocks the app's RAM/cache boost action when battery temperature is at least 40°C. It does not cool the chipset or control CPU/GPU clocks.
+- Touch Response opens Android Display settings so users can enable Samsung Touch sensitivity when exposed; the app cannot change touch sampling rate.
+- Smart Game Profile is a real game picker with saved-game launch action.
+- Graphics presets apply a supported display refresh mode; texture, shadows, shaders, internal resolution and GPU clocks remain controlled by the game/Android firmware.
+- Floating Hub uses the same functional profile actions.
+
+### Test notes
+Source-level changes only. Build and device testing are still required. Permission-dependent features must be granted by the user in Android Settings.
+
+
+## Upgrade v4.4 — Compact Dashboard + Movable Floating Hub
+- Main dashboard uses expandable cards: hero and live status remain visible, other menus start folded and expand on tap.
+- Card headers show a chevron and animate on interaction, reducing the initial page length.
+- Floating Hub is resized to a compact, screen-relative window with a wider usable layout.
+- Floating Hub can be dragged by its header and is clamped to screen bounds; the floating bubble remains draggable and snaps to the nearest screen edge.
+- This is a UI/interaction update; it does not add privileged GPU or game-renderer controls.
+
+
+## Upgrade v4.5 — Galaxy Compact Navigation
+- Portrait home now shows only Turbo and Live Status; FPS, Boost, Graphics, Tools and Device are separate navigation sections.
+- Reduced hero control size and card padding to avoid an excessively long home screen.
+- Premium serif display typography for brand headings, refined spacing and Galaxy navy/indigo/violet gradients.
+- Floating Hub uses a Galaxy notification banner with a short entrance animation.
+- RAM and cache actions report separate completion messages in the Floating Hub. RAM action requests Android to stop eligible background processes; cache action only clears this app's own cache, not every installed app's cache.
+- Floating panel remains draggable from its header and the bubble can be moved around the screen.
+
+
+## Upgrade v4.7 — Auto Game Session + Android-safe controls
+- Added AUTO START SESSION in the main app and floating hub: applies the selected display profile, runs the permitted local boost actions, then launches the saved game.
+- Thermal Guard can cancel automatic session start at 40°C battery temperature or above.
+- App Manager now explains Android 14+ process restrictions and avoids reporting a false successful stop.
+- Boost results explicitly distinguish IMZYY's own cache from other apps' cache.
+- Android 14+ prevents ordinary third-party apps from killing other packages; Android also provides no public API for silently clearing all other apps' caches. Samsung Game Booster's privileged functions cannot be remotely controlled by an unrelated app through a supported public API.
+- Source-level update only; build and real-device validation are still required.
+
+
+## Upgrade v4.8 — Voice Studio + Adaptive Thermal Guard
+- Added an in-app offline Voice Studio: records microphone audio with explicit runtime permission, then plays pitch/ring-modulated Female, Male, Robot and Child-style presets.
+- Voice effects are playback/processed-audio effects inside IMZYY. Android does not expose a supported public API for replacing the microphone stream sent by arbitrary games, phone calls, or third-party apps, so this does not claim system-wide live voice replacement.
+- Added Voice Studio and App Permissions shortcuts to the main Tools section and floating panel. Permission grants remain user-controlled in Android Settings; the app cannot silently grant every system permission.
+- Thermal Guard now warns from 42°C and blocks boost / auto-start at 44°C using the Android battery-temperature reading. This is a conservative load guard, not an active cooler; it cannot force-cool the chipset or guarantee a particular temperature while maintaining maximum performance. Android thermal status may throttle the device independently.
+- Cache cleanup remains automatic for IMZYY's own cache only. Android does not provide ordinary apps a public API to silently clear all other apps' cache. Background-process stop requests are best-effort and restricted on Android 14+.
+- Version bumped to 4.8 (versionCode 10). Source-level update; build and Samsung-device validation are still required.
+
+
+## v5.0 — Cache Control Center
+- Added installed-app inventory with search and per-app Manage shortcut to Android App Info / Storage settings.
+- Added shortcut to system Storage settings.
+- The assistant can enumerate installed packages using QUERY_ALL_PACKAGES (distribution through Google Play may require policy approval).
+- Important Android limitation: ordinary third-party apps cannot silently clear every other app's cache on modern Android. The user must confirm cleanup in each app's system settings; no cache deletion is falsely reported as completed.
+- Build/device validation has not been performed in this environment.
+
+
+## v5.0 Cache Scanner
+- Floating Window now includes CACHE SCAN with per-app cache estimates, sorted largest first, and search-free inventory display.
+- Uses Android StorageStatsManager and requires the user to enable Usage Access in Android special app access settings.
+- CLEAR opens the selected app's Android storage-management screen. The user confirms the action there.
+- Android does not expose a public third-party API for silently clearing another app's cache from an overlay. Direct mass clearing requires privileged/system access and is intentionally not faked.
+- Cache sizes are estimates returned by Android and may be unavailable for some packages or work profiles.
+
+
+## v5.1 — Android System Cache Reclaimer (no Shizuku)
+- Added a system-level cache cleanup entry point using `StorageManager.ACTION_CLEAR_APP_CACHE` on Android 11+. Android displays its own confirmation UI; IMZYY does not silently delete other apps' private data. The documented action targets eligible external cache directories; internal/protected cache may remain.
+- Added the special All files access permission flow (`MANAGE_EXTERNAL_STORAGE`). The user must explicitly enable it in Android Settings before requesting system cleanup. Some firmware may restrict or omit the system dialog. This special access may also be restricted by app-store distribution policies; this project is intended for direct testing/sideloading.
+- Cache inventory still uses Usage Access + `StorageStatsManager`; per-app row action is now labelled MANAGE because Android does not expose a public per-package cache-delete API to ordinary apps.
+- Floating Window includes SYSTEM CLEAR ALL CACHE, which opens Cache Control Center for the same permission and confirmation flow.
+- This route is independent of Shizuku/root. It requests system-managed cleanup of app external cache; Android decides what is eligible and reports whether the action completed. It is not a guarantee that every byte shown in cache estimates will be removed.
+- `ACTION_CLEAR_APP_CACHE` may affect battery life and cause apps to rebuild temporary files. Use it when storage cleanup is actually needed, not repeatedly as a performance booster.
+- Source-level update only. Gradle build and Samsung A07 device validation have not been performed in this environment.
+
+
+## v6.0 — Compact Floating Hub + IMZYY Cleaner
+- Floating panel dikecilkan (maks 300dp x 56% layar) dan dibagi jadi menu terpisah berikon: HOME, FPS, STYLE, TOOLS, APPS, CACHE, INFO.
+- Panel digeser lewat header (drag lancar, dibatasi tepi layar); bubble bisa digeser dan menempel ke sisi layar.
+- Spinner diganti selector chip (Spinner tidak andal di dalam overlay).
+- Tab APPS: aplikasi yang aktif ≤ 2 jam terakhir (Usage Access) dengan ukuran cache live (auto-refresh), tombol STOP dan CLEAR per aplikasi.
+- Tab CACHE: semua aplikasi yang punya cache, urut terbesar, CLEAR per aplikasi atau CLEAR SEMUA (antrian).
+- IMZYY Cleaner (AccessibilityService, harus diaktifkan manual): membuka Info Aplikasi lalu menekan "Clear cache" / "Force stop" seperti manual. Perlu divalidasi di perangkat; teks tombol bisa berbeda antar firmware/bahasa.
+- Credit: Game Turbo by ImzyyKnox.
+
+
+## Upgrade v7.0 - Floating hitam mewah + Clear cache satu tap
+- **Clear cache sekali tap**: tombol `CLEAR CACHE SEMUA` di tab HOME dan CACHE memindai sendiri semua aplikasi yang punya cache (>= 20 KB) lalu IMZYY Cleaner membersihkannya satu per satu otomatis. Layar ditutup tirai hitam dengan progres dan tombol BATAL, jadi tidak perlu buka Info Aplikasi manual.
+- **Posisi floating tidak balik lagi**: bubble dan panel saling mengikuti. Geser panel ke kanan/kiri lalu minimize, bubble muncul di posisi itu. Panel dibuka tepat di tempat bubble. Posisi disimpan (rasio layar) sehingga aman saat rotasi dan restart service. Auto-snap ke tepi dihapus.
+- **Jendela mengambang antar aplikasi**: tab JENDELA punya tombol FLOAT per aplikasi (dan FLOAT GAME di TOOLS) yang membuka aplikasi di jendela bentuk bebas. Sekali saja aktifkan "jendela bentuk bebas" dan "paksa resizable" di Opsi Pengembang (tombol SETUP).
+- **Manajemen RAM / anti relog**: tidak ada timer saat panel diminimize, auto-refresh daftar 20 detik, daftar dilepas saat `onTrimMemory`, service `stopWithTask=false` + restart cadangan saat task di-swipe, panel dibuka lagi otomatis jika service sempat di-restart sistem. Tombol ANTI KILL meminta pengecualian hemat baterai.
+- **Tanpa emoji**: semua menu memakai ikon vektor buatan sendiri (`IconView`), logo hexagon + petir untuk bubble dan header.
+- **Tema monokrom**: hitam, putih, abu-abu dengan aksen perak dan garis sheen tipis.
+
+### Catatan jujur
+Android tidak mengizinkan aplikasi biasa menghapus cache aplikasi lain secara diam-diam. Clear cache otomatis memakai layanan Aksesibilitas yang menekan tombol "Hapus cache" di Info Aplikasi, hanya jika pengguna mengaktifkannya sendiri. Jendela bentuk bebas bergantung pada dukungan firmware/Opsi Pengembang perangkat.
+
+
+## v7.1
+- Clear cache / Force stop dipercepat: tanpa tirai hitam, tiap aplikasi dibuka bersih (CLEAR_TASK) jadi tidak ada tekan BACK di antara aplikasi, polling 110 ms. Progres tampil sebagai LOG di tab CACHE dan JENDELA, plus tombol BATAL.
+- Tab JENDELA: tambah/hapus aplikasi jendela mengambang sesukamu (TAMBAH), ukuran KECIL/SEDANG/BESAR, FLOAT per aplikasi atau BUKA SEMUA (bertumpuk rapi).
+- Tab VOICE di floating window: REC, STOP, preset Female/Male/Robot/Child, pitch bebas. Izin mikrofon diminta sekali lewat dialog transparan, lalu rekaman jalan otomatis.
+- Info: tap logo di header floating.
+
+
+## v7.2
+- **CLEAR CACHE SEMUA langsung di floating window**: satu tap, tanpa membuka aplikasi satu per satu. Memakai API resmi `StorageManager.allocateBytes` sehingga Android sendiri melepas cache semua aplikasi; hasil (sebelum, sesudah, ruang bebas) tampil di LOG. Hasil bisa lebih kecil dari pembersihan manual; `DEEP CLEAN` (tab CACHE) tetap ada untuk pembersihan per aplikasi lewat Cleaner.
+- **Tab GPU**: info GPU asli (EGL: renderer, vendor, OpenGL ES, resolusi, Hz maks), preset AUTO/PERFORMA/SEIMBANG/HEMAT, tombol OPTIMASI GAME SEKARANG, skala animasi sistem (butuh `adb shell pm grant com.imzyyknox.gameturbo android.permission.WRITE_SECURE_SETTINGS` sekali), jalan pintas Game Launcher, Game Booster dan Opsi Pengembang. Tidak ada overclock GPU tanpa root.
+
+
+## v8.0 - Android 17, Optimalkan Samsung, tema Game Launcher
+- **Android 17 (API 37)**: `compileSdk`/`targetSdk` 37, AGP 9.1.1, Gradle 9.3.1 (JDK 17, Build Tools 36 diunduh otomatis). Panel dibuat hemat memori (batas memori aplikasi baru di Android 17).
+- **OPTIMALKAN PONSEL**: memakai fitur bawaan Samsung. IMZYY Cleaner membuka Perawatan perangkat (`com.samsung.android.lool`), menekan "Optimalkan sekarang", menunggu selesai, lalu kembali. Hasil "Ponsel sudah dioptimalkan" tampil di panel mengambang dan di app. Butuh izin Aksesibilitas sekali. Layar Perawatan perangkat tampil sekilas karena yang menjalankannya fitur Samsung sendiri.
+- **Tema Game Launcher / Gaming Hub**: latar hitam AMOLED, kartu membulat, aksen biru One UI, kartu Optimalkan besar, daftar game dengan ikon asli (tap = boost + buka game, tahan = hapus / jendela mengambang), pusat izin, switch Panel Game Booster, pilih frame rate.
+
+
+## v8.1 - Semua langsung dari floating window
+- **OPTIMALKAN PONSEL tidak lagi membuka Perawatan perangkat Samsung.** Dijalankan penuh di dalam IMZYY (`OptimizeEngine`): sistem melepas cache semua aplikasi (`StorageManager.allocateBytes`), permintaan hentikan proses latar (efektif di Android 13 ke bawah), lalu cache IMZYY dibersihkan. Progres tampil di status/LOG floating window, hasil (RAM, cache sebelum/sesudah) ditampilkan apa adanya. Hasilnya tidak sekuat Device Care karena aplikasi biasa tidak punya API istimewa milik Samsung.
+- **TOUCH SENSITIVITY BOOST** (tombol TOUCH di HOME, switch di tab STYLE, switch di app utama, dan ikut TURBO BOOST): `TouchEngine` mencari sendiri key "Touch sensitivity" One UI di tabel Settings System/Secure/Global ponsel ini, menyalakannya, dan memulihkan nilai asli saat dimatikan. Opsional "sentuh & tahan" lebih cepat (NORMAL 400 ms, CEPAT 250 ms, MAX 150 ms). Tombol CEK KEY menampilkan key yang ditemukan. Bila firmware tidak punya key itu, floating window mengatakannya terus terang.
+- **Aktivasi langsung tanpa layar Setelan** bila izin adb sekali sudah diberikan (`adb shell pm grant com.imzyyknox.gameturbo android.permission.WRITE_SECURE_SETTINGS`, tombol SALIN PERINTAH ADB): IMZYY Cleaner diaktifkan sendiri, SETUP jendela bentuk bebas menulis langsung, sentuh-tahan dan animasi sistem bisa diubah.
+- Tab TOOLS punya bagian IZIN yang menunjukkan status tiap izin.
+- Yang tetap lewat layar sistem sekali saja: izin "Ubah setelan sistem", Usage Access, dan dialog tanpa batasan baterai. Clear cache / Force stop per aplikasi tetap memakai IMZYY Cleaner dan membuka Info Aplikasi Android (bukan aplikasi Samsung).
+- Source-level update. Build Gradle dan uji di ponsel Samsung belum dilakukan di lingkungan ini; sumber Java sudah dikompilasi terhadap android.jar API 34 tanpa error.
+
+
+
+## Upgrade v8.2
+- **Clear cache langsung di floating window, tanpa membuka aplikasi.** Tap ikon sapu / tombol CLEAR CACHE SEKARANG di tab CACHE: sistem melepas cache aplikasi lain lewat API resmi (StorageManager.allocateBytes). Tidak ada dialog dan tidak ada halaman Info Aplikasi. Hasil per aplikasi (sebelum menjadi sesudah) tampil di status dan log.
+- **BERSIHKAN TUNTAS (SISTEM)**: memicu dialog resmi Android "bersihkan cache semua aplikasi" dan IMZYY Cleaner menekan konfirmasinya otomatis. Satu dialog untuk semua aplikasi. Butuh Android 11+ dan izin Akses semua file (sekali). Cleaner hanya menekan tombol di jendela aplikasi sistem yang memuat kata cache, tidak pernah di jendela game.
+- Cara lama (Info Aplikasi satu per satu) tetap ada: tombol PER APP, atau tahan lama ikon sapu pada satu aplikasi.
+- **Tab NET: optimasi network game.** Uji ping/jitter/packet loss (koneksi TCP asli) + info Wi-Fi (pita, dBm, Mbps); Wi-Fi low-latency lock; DNS pribadi tercepat (Cloudflare / Google / Quad9, butuh izin adb WRITE_SECURE_SETTINGS sekali, bisa dipulihkan). OPTIMASI GAME SEKARANG dan AUTO START ikut menjalankan optimasi network.
+- **Izin cukup sekali.** Tidak ada lagi Pengaturan yang terbuka berulang. Tiap izin diminta otomatis sekali; setelah itu hanya pemberitahuan. Tap baris izin atau REFRESH IZIN untuk meminta lagi. Di app utama ada "Aktifkan semua izin sekaligus" (berurutan, sekali per izin).
+- **Voice changer LIVE.** Mikrofon -> efek real-time -> keluaran (earphone/Bluetooth/speaker), jeda sekitar 30 ms. Efek: Normal, Female, Male, Child, Robot, Monster, Alien, Echo + pitch bebas + volume. Pitch shifter delay-line (durasi tetap), diuji: 220 Hz menjadi 331 Hz pada 1.5x. Rekam & putar ulang juga memakai mesin yang sama.
+
+### Batas jujur v8.2
+- Android tidak mengizinkan aplikasi biasa mengganti input mikrofon aplikasi lain atau audio panggilan telepon. LIVE mengubah suaramu dan memutarnya; agar terdengar di game/telepon harus lewat speaker dekat mic (suara asli ikut terdengar) atau perangkat audio eksternal. Penggantian mic sistem penuh butuh root.
+- Android menahan sebagian cache yang masih dalam kuota aplikasi pada cara tanpa dialog; BERSIHKAN TUNTAS lebih tuntas.
+- Kode v8.2 belum dikompilasi di lingkungan pembuatnya (tidak ada Android SDK). Build lewat GitHub Actions / Android Studio; kalau ada error, kirim log-nya.
+
+
+## Upgrade v8.3 — Redmi-inspired Performance Hub + Shizuku
+
+- **Shizuku integration:** menambahkan Shizuku API + provider, indikator status Binder, alur permintaan izin, pemeriksaan UID (ADB/shell atau root), grant `WRITE_SECURE_SETTINGS` untuk aplikasi ini, serta kontrol Android Game Mode (`performance`, `battery`, `standard`) untuk game yang dipilih. Perintah memakai nama paket tervalidasi dan dibatasi pada mode yang didukung aplikasi.
+- **Tetap berguna tanpa Shizuku:** floating hub, statistik lokal, pengaturan refresh rate yang diizinkan, panel, voice studio lokal, dan profil grafis tidak bergantung pada Binder Shizuku. Bila Shizuku berhenti/restart, aplikasi menampilkan ulang status koneksi; fitur privileged menunggu Shizuku aktif kembali.
+- **Auto Recovery setelah reboot:** receiver `BOOT_COMPLETED` dan `MY_PACKAGE_REPLACED` memulihkan bubble bila `Pulihkan panel setelah reboot` aktif dan izin overlay masih diberikan. Service berjalan dengan foreground notification dan `START_STICKY`. Tombol X panel sekarang hanya meminimalkan ke bubble; STOP di notifikasi menghentikan service secara sengaja.
+- **Floating window:** bubble beraksen merah gelap, garis tepi merah lembut, elevasi, animasi panel fade/scale/slide, watchdog untuk memulihkan bubble/panel jika view terlepas dari WindowManager, dan posisi tetap disimpan.
+- **Visual identity:** antarmuka hitam AMOLED dengan aksen merah dan kartu membulat terinspirasi bahasa desain gaming Android, tetapi layout/ikon/komponen tetap milik IMZYY.
+- **Minecraft Visual Lab:** profil VIBRANT, CINEMA, REALISTIC, dan FPS memberi rekomendasi setting. Ini bukan shader injector: texture pack/shader dan renderer harus tetap didukung serta diaktifkan di dalam versi Minecraft yang digunakan.
+
+### Catatan kompatibilitas dan batasan v8.3
+- Pada perangkat non-root, Shizuku yang dijalankan melalui Wireless Debugging/ADB memang harus dinyalakan lagi setelah reboot. Ini perilaku Shizuku, bukan bug Game Turbo. Sui hanya berlaku untuk perangkat yang memang sudah memiliki lingkungan root yang kompatibel.
+- Android membatasi service mikrofon dari proses boot. Karena itu pemulihan otomatis hanya menyalakan panel tanpa merekam suara; Voice LIVE/REC baru dimulai setelah pengguna mengaktifkannya sendiri.
+- Samsung/Android dapat membatasi auto-start atau mematikan proses melalui kebijakan baterai. Auto Recovery bukan jaminan melawan Force stop, pencabutan izin overlay, atau pembatasan OEM; atur Game Turbo ke unrestricted battery/background activity bila firmware menyediakan opsinya.
+- Voice Studio mengubah dan memutar audio dari mikrofon di dalam aplikasi. Aplikasi Android biasa tidak dapat mengganti sumber mikrofon yang diterima sembarang game/voice-chat lain. Shizuku tidak menghapus pembatasan rute audio tersebut.
+- `cmd game mode` tersedia hanya bila GameManager dan mode game didukung firmware. ADB/shell tidak setara root; sebagian perubahan sistem tetap tidak diizinkan.
+- Build APK **belum dapat diverifikasi di lingkungan ini** karena Gradle wrapper perlu mengunduh Gradle dan koneksi jaringan ke `services.gradle.org` tidak tersedia. Jalankan GitHub Actions atau build lokal yang memiliki Android SDK untuk validasi final.
+
+
+## Upgrade v8.4 — Auto Detect, Game Profiles, Graphic Pixel
+
+- **Automatic game / launcher detection:** scans installed launchable packages and matches the official Minecraft Bedrock package (`com.mojang.minecraftpe`), MojoLauncher / MJLauncher (`git.artdeell.mjlaunch`), Zalith Launcher (`com.movtery.zalithlauncher`), Zalith Launcher 2 (`com.movtery.zalithlauncher.v2`), and other launchable apps with Minecraft / Zalith / Mojo / Pojav labels. Repacked or unofficial builds are label-based matches, not guaranteed package matches.
+- **Detected-app profiles:** every detected entry opens its own profile with 10 actions: Android Game Mode via Shizuku, display refresh rate, touch response, Wi-Fi low-latency lock, Thermal Guard, Keep Screen Awake, DND, system cache reclaim, RAM boost, and Floating Game Hub. Force Stop is a separate confirmation action and requires Shizuku permission.
+- **Foreground auto detection:** while the floating service is running and Usage Access is granted, it watches Android usage events. When a recognised Minecraft / launcher package moves to foreground, it stores the selected package and shows the bottom intro banner `IMZYY BOOSTER KNOX DIAKTIFKAN`.
+- **Graphic Pixel by Imzyy:** replaces the old Minecraft Shader / Visual Lab menu. It includes a normal-vs-pixel-block comparison and an optional non-touchable pixel-grid overlay that can appear above other apps when overlay permission is enabled. It is a display decoration, not a framebuffer effect, shader injector, or texture replacement; protected / secure game surfaces may hide overlays.
+- **Neon Spark arcade overlay:** replaces the requested physical-whip simulation with a non-weapon decorative particle effect: four abstract skins, draggable FX bubble, hide / restore at its saved position, short tone effects, and the score words AMAZING / PERFECT / WOW / NICE.
+- **Existing cache action:** one tap calls Android's supported cache-reclaim request. Android decides which eligible caches can be reclaimed; this does not silently clear every app's private cache or game data.
+- **Existing voice studio:** continues to process microphone audio locally and play it through the phone's audio output. Android does not provide ordinary apps with a permission to replace the microphone stream delivered to arbitrary third-party games, so an external permission dialog cannot make universal in-game mic injection possible. This version does not claim that voice chat in another app receives the processed voice.
+- **Reboot / Shizuku:** the ordinary overlay and local features can recover separately from Shizuku. Wireless-Debugging Shizuku itself still needs to be started again after reboot; privileged Game Mode / force-stop actions are unavailable until Shizuku is back and permission is granted. Android/OEM battery policy can still restrict auto-start.
+- **Build status:** source and workflow updated. APK build and physical-device testing have not been completed in this environment. The local build environment did not have the Android SDK and Gradle distribution download was unavailable; GitHub Actions is the intended build route.
+
+### Permissions needed for v8.4
+
+1. Display over other apps — floating hub, Graphic Pixel, Neon Spark, and activation banner.
+2. Usage Access — foreground game detection and the activation banner.
+3. Shizuku — Android Game Mode and force-stop actions.
+4. Modify system settings — supported display refresh / touch settings where the firmware exposes them.
+5. Notification access / DND special access — only when using DND.
+6. Microphone — only for the local Voice Studio.
+
+### Package recognition notes
+
+- Official Minecraft Bedrock package ID is corroborated by the Google Play listing and Mojang help documentation.
+- MojoLauncher also appears as MJLauncher on devices; its official FAQ lists `git.artdeell.mjlaunch`.
+- Zalith Launcher 2 is a separate Android Minecraft: Java Edition launcher project; the source checks its release package ID.
+- Label-based recognition for unofficial / repacked Minecraft APKs depends on Android package visibility and the visible app label. If a repack uses an unrelated label, add it manually through the Game picker.

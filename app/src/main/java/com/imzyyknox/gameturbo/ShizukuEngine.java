@@ -1,0 +1,123 @@
+package com.imzyyknox.gameturbo;
+
+import android.content.pm.PackageManager;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
+
+import rikka.shizuku.Shizuku;
+
+/** Shizuku bridge for Android Game Mode. Commands are fixed and package names are validated. */
+final class ShizukuEngine {
+    static final int REQUEST_CODE = 8312;
+
+    private ShizukuEngine() { }
+
+    static boolean isRunning() {
+        try { return Shizuku.pingBinder() && !Shizuku.isPreV11(); }
+        catch (Throwable ignored) { return false; }
+    }
+
+    static boolean hasPermission() {
+        try { return isRunning() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
+        catch (Throwable ignored) { return false; }
+    }
+
+    static int uid() {
+        try { return hasPermission() ? Shizuku.getUid() : -1; }
+        catch (Throwable ignored) { return -1; }
+    }
+
+    static String validatePackage(String packageName) {
+        if (packageName == null || !packageName.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) {
+            throw new IllegalArgumentException("Paket game tidak valid");
+        }
+        return packageName;
+    }
+
+    static Result runGameMode(String mode, String packageName) throws Exception {
+        if (!("performance".equals(mode) || "battery".equals(mode) || "standard".equals(mode))) {
+            throw new IllegalArgumentException("Mode tidak dikenal");
+        }
+        String pkg = validatePackage(packageName);
+        return execute(new String[]{"cmd", "game", "mode", mode, pkg}, 9000);
+    }
+
+    static Result checkGameModes(String packageName) throws Exception {
+        String pkg = validatePackage(packageName);
+        return execute(new String[]{"cmd", "game", "list-modes", pkg}, 9000);
+    }
+
+    static Result forceStopPackage(String packageName) throws Exception {
+        String pkg = validatePackage(packageName);
+        return execute(new String[]{"am", "force-stop", pkg}, 9000);
+    }
+
+    static Result grantSecureSettings(String packageName) throws Exception {
+        String pkg = validatePackage(packageName);
+        return execute(new String[]{"pm", "grant", pkg, "android.permission.WRITE_SECURE_SETTINGS"}, 9000);
+    }
+
+    private static Process newRemoteProcess(String[] command) throws Exception {
+        if (!isRunning()) throw new IllegalStateException("Shizuku belum berjalan");
+        if (!hasPermission()) throw new SecurityException("Izin Shizuku belum diberikan");
+        // API 13.1.5 keeps newProcess private while transitioning toward UserService.
+        // Reflection is isolated here and the API version is pinned in Gradle.
+        Method method = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+        method.setAccessible(true);
+        Object value = method.invoke(null, command, null, null);
+        if (!(value instanceof Process)) throw new IllegalStateException("Shizuku process API tidak kompatibel");
+        return (Process) value;
+    }
+
+    private static Result execute(String[] command, long timeoutMs) throws Exception {
+        Process process = newRemoteProcess(command);
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+        Thread outThread = copyAsync(process.getInputStream(), stdout, "imzyy-shizuku-out");
+        Thread errThread = copyAsync(process.getErrorStream(), stderr, "imzyy-shizuku-err");
+        boolean done = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+        if (!done) {
+            process.destroy();
+            throw new IllegalStateException("Perintah melewati batas waktu");
+        }
+        outThread.join(500);
+        errThread.join(500);
+        int code = process.exitValue();
+        String out = stdout.toString(StandardCharsets.UTF_8.name()).trim();
+        String err = stderr.toString(StandardCharsets.UTF_8.name()).trim();
+        return new Result(code, out, err);
+    }
+
+    private static Thread copyAsync(InputStream input, ByteArrayOutputStream output, String name) {
+        Thread t = new Thread(() -> {
+            byte[] buffer = new byte[1024];
+            try (InputStream in = input) {
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    if (output.size() > 8192) break;
+                    output.write(buffer, 0, n);
+                }
+            } catch (Exception ignored) { }
+        }, name);
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    static final class Result {
+        final int exitCode;
+        final String stdout;
+        final String stderr;
+        Result(int code, String out, String err) { exitCode = code; stdout = out; stderr = err; }
+        boolean isSuccess() { return exitCode == 0; }
+        String message() {
+            String value = !stdout.isEmpty() ? stdout : stderr;
+            if (value.isEmpty()) value = isSuccess() ? "Perintah diterima sistem." : "Perintah tidak didukung oleh firmware atau GameManager.";
+            return value.length() > 420 ? value.substring(0, 420) : value;
+        }
+    }
+}

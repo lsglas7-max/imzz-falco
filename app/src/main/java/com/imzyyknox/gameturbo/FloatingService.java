@@ -1,0 +1,2596 @@
+package com.imzyyknox.gameturbo;
+
+import android.animation.ValueAnimator;
+import android.app.ActivityManager;
+import android.app.ActivityOptions;
+import android.app.AlarmManager;
+import android.app.AppOpsManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.app.usage.StorageStats;
+import android.app.usage.StorageStatsManager;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
+import android.app.usage.UsageEvents;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
+import android.content.res.ColorStateList;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.os.storage.StorageManager;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+import java.io.File;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Map;
+import rikka.shizuku.Shizuku;
+
+/**
+ * IMZYY KNOX Game Turbo v8.4 - floating performance hub hitam dengan aksen merah. Semua fitur jalan langsung dari sini.
+ * Posisi bubble dan panel selalu sinkron dan tersimpan (tidak balik ke posisi lama),
+ * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
+ */
+public class FloatingService extends Service {
+    static boolean running;
+    private static FloatingService inst;
+    private static final ArrayList<String> LOG = new ArrayList<>();
+
+    // Palet monokrom: hitam, putih, abu-abu.
+    private static final int CY = 0xFFF4F4F6, BL = 0xFFC8C8CE, PU = 0xFF86868E, OK = 0xFFFFFFFF, WARN = 0xFFBDBDC4, BAD = 0xFFFF6464, MUTE = 0xFF8B8B93;
+    private static final int TXT = 0xFFEDEDF0, DARK = 0xFF050505, ACC = 0xFFFF594D;
+    private static final int[] TARGETS = {10, 30, 60, 90, 0};
+    private static final int[] TAB_ICON = {IconView.BOLT, IconView.FPS, IconView.STYLE, IconView.TOOLS, IconView.FLOAT, IconView.CACHE, IconView.MIC, IconView.GPU, IconView.PING, IconView.SHIELD, IconView.INFO};
+    private static final String[] TAB_NAME = {"HOME", "FPS", "PIXEL", "TOOLS", "JENDELA", "CACHE", "VOICE", "GPU", "NET", "SYSTEM"};
+    private static final int TAB_APPS = 4, TAB_CACHE = 5, TAB_NET = 8, TAB_SYSTEM = 9, TAB_INFO = 10;
+    private static final long MIN_CACHE_BYTES = 64L * 1024;
+    private static final String[] GPU_NAMES = {"AUTO", "PERFORMA", "SEIMBANG", "HEMAT"};
+
+    private WindowManager wm;
+    private SharedPreferences sp;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final FpsEngine.Meter meter = new FpsEngine.Meter();
+    private WindowManager.LayoutParams bp, pp;
+    private View bubble;
+    private View pixelOverlay;
+    private View activationBanner;
+    private View arcadeFxBubble, arcadeFxMenu, arcadeFxBurst;
+    private WindowManager.LayoutParams fxParams;
+    private ToneGenerator arcadeTone;
+    private String lastDetectedGamePackage = "";
+    private TextView status;
+    private LinearLayout panel;
+    private FrameLayout content;
+    private final ArrayList<LinearLayout> navItems = new ArrayList<>();
+    private final ArrayList<TextView> fpsBtns = new ArrayList<>();
+    private final ArrayList<TextView> toggles = new ArrayList<>();
+    private TextView tRam, tBat, tTemp, tTherm, tHz;
+    private View barFill, barRest;
+    private LinearLayout appList, logBox;
+    private TextView gpuName, gpuSub, optLine;
+    private final VoiceEngine voice = new VoiceEngine();
+    private float customPitch = 1.0f;
+    private final ArrayList<TextView> fxChips = new ArrayList<>();
+    private int micFor; // 0 = izin saja, 1 = rekam, 2 = LIVE
+    private TextView netLine, netSub;
+    private volatile boolean netBusy, sysCleaning;
+    private volatile long sysBefore = -1;
+    private TextView appSummary, shizukuState, gameModeResult;
+    private int curTab = 0, tickCount = 0, scanGen = 0;
+    private boolean loadingApps = false;
+    private final ArrayList<AppRow> lastRows = new ArrayList<>();
+    private final Shizuku.OnBinderReceivedListener shizukuBinderReceived = () -> ui.post(this::refreshShizukuState);
+    private final Shizuku.OnBinderDeadListener shizukuBinderDead = () -> ui.post(this::refreshShizukuState);
+    private final Shizuku.OnRequestPermissionResultListener shizukuPermissionListener = (requestCode, grantResult) -> ui.post(() -> {
+        if (requestCode == ShizukuEngine.REQUEST_CODE) {
+            refreshShizukuState();
+            status(grantResult == PackageManager.PERMISSION_GRANTED ? "Shizuku diizinkan" : "Izin Shizuku ditolak", grantResult == PackageManager.PERMISSION_GRANTED ? OK : WARN);
+        }
+    });
+
+    private static class AppRow {
+        String label, pkg; long cache; long last;
+        AppRow(String l, String p, long c, long t) { label = l; pkg = p; cache = c; last = t; }
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            tickCount++;
+            refresh();
+            if ((curTab == TAB_APPS || curTab == TAB_CACHE) && tickCount % 10 == 0 && CleanerService.pending() == 0) reloadApps();
+            ui.postDelayed(this, 2000);
+        }
+    };
+    private final Runnable overlayWatchdog = new Runnable() {
+        @Override public void run() {
+            if (!running) return;
+            if (!Settings.canDrawOverlays(FloatingService.this)) {
+                ui.postDelayed(this, 8000);
+                return;
+            }
+            if (sp.getBoolean("pixel_overlay", false) && (pixelOverlay == null || !pixelOverlay.isAttachedToWindow())) showPixelOverlay();
+            if (panel != null && !panel.isAttachedToWindow()) {
+                panel = null; pp = null; content = null; status = null;
+                navItems.clear();
+                showBubble();
+                if (sp.getBoolean("panel_open", false)) ui.postDelayed(FloatingService.this::openPanel, 350);
+            } else if (panel == null && (bubble == null || !bubble.isAttachedToWindow())) {
+                showBubble();
+            }
+            ui.postDelayed(this, 4500);
+        }
+    };
+    private final Runnable foregroundGameMonitor = new Runnable() {
+        @Override public void run() {
+            if (!running) return;
+            detectForegroundGame();
+            ui.postDelayed(this, 2800);
+        }
+    };
+
+    private final BroadcastReceiver orientationReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) { ui.postDelayed(FloatingService.this::reflow, 150); }
+    };
+
+    // ------------------------------------------------------------ lifecycle
+    @Override public void onCreate() {
+        super.onCreate();
+        running = true; inst = this;
+        sp = getSharedPreferences("turbo", MODE_PRIVATE);
+        curTab = sp.getInt("tab", 0);
+        // Service overlay tidak meminta tipe microphone sampai pengguna menekan LIVE/REC.
+        // Ini membuat pemulihan setelah boot tidak melanggar aturan microphone foreground-service.
+        foreground(false);
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
+        Shizuku.addBinderReceivedListener(shizukuBinderReceived);
+        Shizuku.addBinderDeadListener(shizukuBinderDead);
+        IntentFilter cfg = new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(orientationReceiver, cfg, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(orientationReceiver, cfg);
+        CleanerService.listener = this::onCleaner;
+        if (sp.getBoolean("net_boost", false)) NetEngine.lockOn(this);
+        if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
+        if (sp.getBoolean("pixel_overlay", false)) showPixelOverlay();
+        showBubble();
+        if (sp.getBoolean("fx_enabled", false) && !sp.getBoolean("fx_hidden", false)) showArcadeFxBubble();
+        ui.postDelayed(overlayWatchdog, 4500);
+        ui.postDelayed(foregroundGameMonitor, 2800);
+        if (sp.getBoolean("panel_open", false) && Settings.canDrawOverlays(this)) ui.postDelayed(this::openPanel, 300);
+    }
+
+    @Override public int onStartCommand(Intent i, int flags, int id) {
+        if (i != null && "STOP".equals(i.getAction())) {
+            sp.edit().putBoolean("panel_open", false).apply();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY; }
+        if (bubble == null || !bubble.isAttachedToWindow()) ui.post(this::showBubble);
+        // Apply the selected game's screen-awake profile even when this service already existed.
+        ui.post(this::applyAwake);
+        if (i != null) {
+            String activatedFor = i.getStringExtra("activation_label");
+            if (activatedFor != null && !activatedFor.trim().isEmpty()) ui.postDelayed(() -> showBottomBanner(activatedFor), 350);
+        }
+        if (i != null && (i.getBooleanExtra("open", false) || "OPEN_PANEL".equals(i.getAction()))) {
+            curTab = sp.getInt("tab", 0);
+            ui.post(() -> { if (panel == null) openPanel(); else showTab(curTab); });
+        }
+        return START_STICKY;
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        // START_STICKY lets Android recreate the foreground service; boot recovery is handled separately.
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // Lepas daftar aplikasi & hentikan pemindaian saat RAM sistem sempit. Bubble tetap ringan.
+        if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+            lastRows.clear(); lastRows.trimToSize();
+            scanGen++; loadingApps = false;
+            if (panel == null) meter.stop();
+        }
+    }
+
+    @Override public void onDestroy() {
+        running = false; inst = null;
+        ui.removeCallbacks(foregroundGameMonitor);
+        removePixelOverlay();
+        removeActivationBanner();
+        removeArcadeFxViews();
+        voice.release();
+        NetEngine.lockOff();
+        CleanerService.listener = null;
+        Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener);
+        Shizuku.removeBinderReceivedListener(shizukuBinderReceived);
+        Shizuku.removeBinderDeadListener(shizukuBinderDead);
+        try { unregisterReceiver(orientationReceiver); } catch (Exception ignored) { }
+        ui.removeCallbacksAndMessages(null);
+        meter.stop();
+        try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) { }
+        try { if (panel != null) wm.removeView(panel); } catch (Exception ignored) { }
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    private boolean hasMic() { return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }
+
+    /** Tipe foreground menyesuaikan izin mikrofon supaya rekaman jalan walau game di depan. */
+    private void foreground(boolean mic) {
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE | (mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
+                startForeground(7, notification(), t);
+            } else if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(7, notification(), mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
+            } else startForeground(7, notification());
+        } catch (Throwable e) {
+            // API 34+: jangan fallback ke overload tanpa tipe, karena itu bisa mengaktifkan
+            // semua tipe manifest termasuk microphone saat service dipulihkan dari boot.
+            if (Build.VERSION.SDK_INT >= 34) {
+                stopSelf();
+            } else {
+                try { startForeground(7, notification()); } catch (Throwable ignored) { stopSelf(); }
+            }
+        }
+    }
+
+    /** Dipanggil MicPermissionActivity setelah dialog izin mikrofon. */
+    static void micResult(boolean ok) {
+        final FloatingService f = inst;
+        if (f == null) return;
+        f.ui.post(() -> {
+            int purpose = f.micFor; f.micFor = 0;
+            if (!ok) { f.status("Izin mikrofon ditolak • aktifkan di TOOLS > IZIN", BAD); return; }
+            if (purpose == 2) f.startLive(); else if (purpose == 1) f.startRec(); else f.status("Izin mikrofon aktif", OK);
+        });
+    }
+
+    /** Dipanggil CacheClearActivity setelah dialog bersihkan cache sistem selesai. -2 = firmware tidak punya dialog itu. */
+    static void cacheDialogResult(final int code) {
+        final FloatingService f = inst;
+        if (f == null) return;
+        f.ui.post(() -> f.onSystemCleanDone(code));
+    }
+
+    private Notification notification() {
+        String ch = "imzyy_turbo";
+        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(
+                new NotificationChannel(ch, "Game Turbo Panel", NotificationManager.IMPORTANCE_LOW));
+        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, FloatingService.class).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent openPanel = PendingIntent.getService(this, 2, new Intent(this, FloatingService.class).setAction("OPEN_PANEL"), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this, ch).setContentTitle("IMZYY KNOX Game Turbo")
+                .setContentText("Performance hub aktif • tap untuk membuka panel")
+                .setSmallIcon(android.R.drawable.ic_menu_manage)
+                .setContentIntent(openPanel).setOngoing(true)
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "STOP", stop).build()).build();
+    }
+
+    // ------------------------------------------------------------ ui helpers
+    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
+
+    private GradientDrawable bg(int c1, int c2, int r, int stroke) {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{c1, c2});
+        g.setCornerRadius(dp(r));
+        if (stroke != 0) g.setStroke(dp(1), stroke);
+        return g;
+    }
+
+    private TextView txt(String s, int sz, int c, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s); t.setTextSize(sz); t.setTextColor(c);
+        t.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+        return t;
+    }
+
+    private IconView icon(int type, int sizeDp, int color) {
+        IconView v = new IconView(this).set(type, color, false);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return v;
+    }
+
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        return r;
+    }
+
+    private LinearLayout.LayoutParams mt(int top) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.topMargin = dp(top); return p; }
+    private LinearLayout.LayoutParams w1(boolean first) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1); if (!first) p.leftMargin = dp(5); return p; }
+
+    private WindowManager.LayoutParams lp(int w, int h) {
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.START;
+        if (Build.VERSION.SDK_INT >= 28) p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        return p;
+    }
+
+    private void status(String s, int c) {
+        if (status == null) return;
+        status.setText(s);
+        status.setTextColor(c == BAD ? BAD : c == MUTE ? MUTE : TXT);
+        status.setBackground(bg(0xFF1D1D20, 0xFF111113, 10, c == WARN ? 0x66FFFFFF : c == OK ? 0x44FFFFFF : 0x22FFFFFF));
+    }
+
+    private void open(Intent i) {
+        try { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); }
+        catch (Exception e) { status("Tidak tersedia di perangkat ini", WARN); }
+    }
+
+    private void openWriteSettings() { open(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()))); }
+
+    /** Permintaan otomatis izin "Ubah setelan sistem": hanya SEKALI. Setelah itu cukup pemberitahuan. */
+    private void askWrite() {
+        if (Perm.first(this, "write")) openWriteSettings();
+        else status("Izin 'Ubah setelan sistem' belum aktif • aktifkan di TOOLS > IZIN", WARN);
+    }
+
+    private boolean hasAllFiles() { return Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager(); }
+
+    private LinearLayout newPage() {
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(2), 0, dp(6));
+        sv.addView(col, new ScrollView.LayoutParams(-1, -2));
+        content.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+        return col;
+    }
+
+    private TextView title(String s) {
+        TextView t = txt(s, 8, MUTE, true);
+        t.setLetterSpacing(.16f);
+        t.setPadding(dp(2), dp(10), 0, dp(2));
+        return t;
+    }
+
+    private TextView note(String s) {
+        TextView t = txt(s, 8, MUTE, false);
+        t.setLineSpacing(0, 1.12f);
+        return t;
+    }
+
+    private View sheen() {
+        View v = new View(this);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0x00FF594D, 0xAAFF776C, 0x00FF594D});
+        v.setBackground(g);
+        v.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+        return v;
+    }
+
+    private TextView tile(LinearLayout r, int ic, String label, boolean first) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER); c.setPadding(0, dp(8), 0, dp(8));
+        c.setBackground(bg(0xFF1A1A1D, 0xFF0C0C0D, 12, 0x22FFFFFF));
+        LinearLayout lr = row(); lr.setGravity(Gravity.CENTER);
+        lr.addView(icon(ic, 11, MUTE));
+        TextView l = txt(label, 7, MUTE, false); l.setLetterSpacing(.12f); l.setPadding(dp(4), 0, 0, 0);
+        lr.addView(l);
+        TextView v = txt("--", 15, 0xFFFFFFFF, true);
+        v.setGravity(Gravity.CENTER);
+        c.addView(lr); c.addView(v);
+        r.addView(c, w1(first));
+        return v;
+    }
+
+    private TextView btn(LinearLayout r, String s, boolean first, Runnable a) {
+        TextView t = txt(s, 9, TXT, true);
+        t.setGravity(Gravity.CENTER); t.setPadding(dp(3), dp(10), dp(3), dp(10));
+        t.setMaxLines(1); t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setBackground(bg(0xFF262629, 0xFF161618, 11, 0x33FFFFFF));
+        t.setOnClickListener(v -> a.run());
+        r.addView(t, w1(first));
+        return t;
+    }
+
+    /** Tombol dengan ikon buatan sendiri di depan label. */
+    private LinearLayout ibtn(LinearLayout r, int ic, String s, boolean first, Runnable a) {
+        LinearLayout b = row(); b.setGravity(Gravity.CENTER); b.setPadding(dp(4), dp(9), dp(4), dp(9));
+        b.setBackground(bg(0xFF262629, 0xFF161618, 11, 0x33FFFFFF));
+        b.addView(icon(ic, 13, TXT));
+        TextView t = txt(s, 8, TXT, true); t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END); t.setPadding(dp(4), 0, 0, 0);
+        b.addView(t);
+        b.setOnClickListener(v -> a.run());
+        r.addView(b, w1(first));
+        return b;
+    }
+
+    private void bigButton(LinearLayout parent, int ic, String s, Runnable a, boolean primary) {
+        LinearLayout b = row(); b.setGravity(Gravity.CENTER); b.setPadding(0, dp(12), 0, dp(12));
+        int fg = primary ? 0xFFFFFFFF : TXT;
+        b.setBackground(primary ? bg(ACC, 0xFFB52C2A, 14, 0) : bg(0xFF232326, 0xFF121214, 14, 0x44FFFFFF));
+        b.addView(icon(ic, 15, fg));
+        TextView t = txt(s, 11, fg, true); t.setLetterSpacing(.1f); t.setPadding(dp(7), 0, 0, 0);
+        b.addView(t);
+        b.setOnClickListener(v -> a.run());
+        parent.addView(b, mt(8));
+    }
+
+    private void paintChips(List<TextView> chips, int sel) {
+        for (int i = 0; i < chips.size(); i++) {
+            TextView t = chips.get(i); boolean on = i == sel;
+            t.setTextColor(on ? 0xFFFFFFFF : TXT);
+            t.setBackground(on ? bg(ACC, 0xFFB52C2A, 10, 0) : bg(0xFF262629, 0xFF161618, 10, 0x2AFFFFFF));
+        }
+    }
+
+    /** Segmented selector (replaces Spinner, which does not work well inside an overlay). */
+    private void chips(LinearLayout parent, final String key, String[] labels) { chips(parent, key, labels, null); }
+
+    private void chips(LinearLayout parent, final String key, String[] labels, final Runnable onChange) {
+        LinearLayout line = row();
+        final ArrayList<TextView> cs = new ArrayList<>();
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView t = txt(labels[i], 8, TXT, true);
+            t.setGravity(Gravity.CENTER); t.setPadding(0, dp(9), 0, dp(9)); t.setMaxLines(1);
+            t.setOnClickListener(v -> { sp.edit().putInt(key, idx).apply(); paintChips(cs, idx); if (onChange != null) onChange.run(); });
+            cs.add(t); line.addView(t, w1(i == 0));
+        }
+        paintChips(cs, sp.getInt(key, 0));
+        parent.addView(line, mt(6));
+    }
+
+    private void toggle(LinearLayout r, final String key, final String label, boolean first) {
+        TextView t = txt(label, 9, 0xFF9C9CA4, true);
+        t.setGravity(Gravity.CENTER); t.setPadding(dp(3), dp(10), dp(3), dp(10)); t.setMaxLines(1);
+        t.setTag(new String[]{key, label});
+        t.setOnClickListener(v -> {
+            boolean n = !sp.getBoolean(key, false);
+            if (key.equals("dnd")) dnd(n); else if (key.equals("bright")) bright(n); else if (key.equals("touch_profile")) touchBoost(n, true); else awake(n);
+            paintAll();
+        });
+        toggles.add(t); paintToggle(t);
+        r.addView(t, w1(first));
+    }
+
+    private void paintToggle(TextView t) {
+        String[] k = (String[]) t.getTag();
+        boolean on = sp.getBoolean(k[0], false);
+        t.setText(k[1]);
+        t.setTextColor(on ? 0xFFFFFFFF : 0xFF9C9CA4);
+        t.setBackground(on ? bg(ACC, 0xFFB52C2A, 11, 0) : bg(0xFF161618, 0xFF0C0C0D, 11, 0x2AFFFFFF));
+    }
+
+    private void paintAll() { for (TextView t : toggles) paintToggle(t); }
+
+    private void tintSwitch(Switch sw) {
+        int[][] st = {{android.R.attr.state_checked}, {}};
+        sw.setThumbTintList(new ColorStateList(st, new int[]{0xFFFFFFFF, 0xFF9A9AA2}));
+        sw.setTrackTintList(new ColorStateList(st, new int[]{0xFFFF594D, 0xFF2C2C30}));
+    }
+
+    private void smartSwitch(LinearLayout parent, final String key, int ic, String name, String detail) {
+        LinearLayout item = row();
+        item.setPadding(dp(9), dp(7), dp(7), dp(7));
+        item.setBackground(bg(0xFF141416, 0xFF0A0A0B, 11, 0x1FFFFFFF));
+        IconView iv = icon(ic, 15, TXT);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(15), dp(15)); ilp.rightMargin = dp(8);
+        item.addView(iv, ilp);
+        LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(txt(name, 9, 0xFFF5F5F7, true));
+        col.addView(txt(detail, 7, MUTE, false));
+        final Switch sw = new Switch(this);
+        tintSwitch(sw);
+        sw.setChecked(sp.getBoolean(key, false));
+        final boolean[] guard = new boolean[1];
+        sw.setOnCheckedChangeListener((btnView, on) -> {
+            if (guard[0]) return;
+            if ("frame_opt".equals(key)) {
+                sp.edit().putBoolean(key, on).apply();
+                if (on) setFps(0); else { FpsEngine.reset(this); status("Frame optimization off • refresh otomatis", WARN); }
+            } else if ("battery_profile".equals(key)) {
+                if (!ProfileEngine.batteryBalance(this, on)) {
+                    guard[0] = true; sw.setChecked(!on); guard[0] = false;
+                    askWrite();
+                } else {
+                    sp.edit().putBoolean(key, on).apply();
+                    status(on ? "Battery Balance aktif" : "Pengaturan layar dipulihkan", OK);
+                }
+            } else if ("touch_profile".equals(key)) {
+                if (!touchBoost(on, true)) { guard[0] = true; sw.setChecked(!on); guard[0] = false; }
+            } else if ("net_boost".equals(key)) {
+                sp.edit().putBoolean(key, on).apply();
+                if (on) {
+                    boolean held = NetEngine.lockOn(this);
+                    if (!held) { guard[0] = true; sw.setChecked(false); guard[0] = false; sp.edit().putBoolean(key, false).apply(); }
+                    status(held ? "Wi-Fi low-latency aktif • Wi-Fi tidak masuk hemat daya" : "Wi-Fi lock gagal • tidak ada Wi-Fi?", held ? OK : WARN);
+                } else { NetEngine.lockOff(); status("Wi-Fi low-latency dilepas", MUTE); }
+            } else sp.edit().putBoolean(key, on).apply();
+        });
+        item.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+        item.addView(sw);
+        parent.addView(item, mt(6));
+    }
+
+    // ------------------------------------------------------------ position memory
+    private int sw() { return getResources().getDisplayMetrics().widthPixels; }
+    private int sh() { return getResources().getDisplayMetrics().heightPixels; }
+    private int bsz() { return dp(50); }
+    private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(v, Math.max(lo, hi))); }
+
+    private void clampBubble() {
+        bp.x = clamp(bp.x, 0, sw() - bsz());
+        bp.y = clamp(bp.y, 0, sh() - bsz());
+    }
+
+    private void savePos() {
+        sp.edit().putFloat("bxr", bp.x / (float) sw()).putFloat("byr", bp.y / (float) sh()).apply();
+    }
+
+    private void pushBubble() {
+        try { if (bubble != null && bubble.isAttachedToWindow()) wm.updateViewLayout(bubble, bp); } catch (Exception ignored) { }
+    }
+
+    // ------------------------------------------------------------ bubble
+    private void showBubble() {
+        if (wm == null || !Settings.canDrawOverlays(this)) return;
+        if (bubble != null && bubble.isAttachedToWindow()) return;
+        int s = bsz();
+        FrameLayout b = new FrameLayout(this);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFFFF685C, 0xFF171113, 0xFF050505});
+        g.setShape(GradientDrawable.OVAL); g.setStroke(dp(1), 0xCCFF8A80);
+        b.setBackground(g);
+        b.setElevation(dp(7));
+        b.setTranslationZ(dp(7));
+        IconView ic = new IconView(this).set(IconView.LOGO, 0xFFFFFFFF, true);
+        b.addView(ic, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+        bubble = b;
+        bp = lp(s, s);
+        bp.x = sp.contains("bxr") ? Math.round(sp.getFloat("bxr", 0f) * sw()) : dp(4);
+        bp.y = sp.contains("byr") ? Math.round(sp.getFloat("byr", .3f) * sh()) : dp(220);
+        clampBubble();
+        int f0 = sp.getInt("fps", -1);
+        if (f0 >= 0) FpsEngine.prefer(bp, this, FpsEngine.pick(this, f0));
+        applyAwake();
+        bubble.setAlpha(.92f);
+        bubble.setOnTouchListener(new View.OnTouchListener() {
+            int sx, sy; float tx, ty; boolean moved;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        sx = bp.x; sy = bp.y; tx = e.getRawX(); ty = e.getRawY(); moved = false; bubble.setAlpha(1f); return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = e.getRawX() - tx, dy = e.getRawY() - ty;
+                        if (Math.abs(dx) + Math.abs(dy) > dp(6)) moved = true;
+                        if (moved) { bp.x = sx + (int) dx; bp.y = sy + (int) dy; clampBubble(); pushBubble(); }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        bubble.setAlpha(.92f);
+                        if (!moved) openPanel(); else { clampBubble(); pushBubble(); savePos(); } // tetap di tempat dilepas, tidak ditarik ke tepi
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        bubble.setAlpha(.92f); clampBubble(); pushBubble(); savePos(); return true;
+                    default: return true;
+                }
+            }
+        });
+        try {
+            wm.addView(bubble, bp);
+        } catch (RuntimeException e) {
+            bubble = null;
+            // Keep the foreground service alive; the watchdog retries when WindowManager recovers.
+        }
+    }
+
+    // ------------------------------------------------------------ panel shell
+    private int[] panelSize() {
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        boolean land = m.widthPixels > m.heightPixels;
+        int w = Math.min(dp(316), (int) (m.widthPixels * .90f));
+        int h = Math.min((int) (m.heightPixels * (land ? .88f : .58f)), dp(440));
+        return new int[]{w, h};
+    }
+
+    private void openPanel() {
+        if (panel != null || !Settings.canDrawOverlays(this)) return;
+        if (bubble == null || !bubble.isAttachedToWindow()) showBubble();
+        if (bubble == null) return;
+        bubble.setVisibility(View.GONE);
+        int[] sz = panelSize();
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(11), dp(9), dp(11), dp(8));
+        GradientDrawable shell = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF51A1A1D, 0xF5060607, 0xF5000000});
+        shell.setCornerRadius(dp(22)); shell.setStroke(dp(1), 0x66FF756B);
+        box.setBackground(shell);
+        box.setElevation(dp(14));
+
+        // header = drag handle
+        LinearLayout head = row();
+        head.setPadding(0, 0, 0, dp(6));
+        IconView logo = new IconView(this).set(IconView.LOGO, 0xFFFFFFFF, true);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(26), dp(26)); llp.rightMargin = dp(9);
+        LinearLayout titles = new LinearLayout(this); titles.setOrientation(LinearLayout.VERTICAL);
+        TextView t1 = txt("GAME TURBO", 13, 0xFFFFFFFF, true); t1.setLetterSpacing(.14f);
+        TextView t2 = txt("IMZYY KNOX  •  TAHAN & GESER", 7, MUTE, false); t2.setLetterSpacing(.1f);
+        titles.addView(t1); titles.addView(t2);
+        logo.setOnClickListener(v -> showTab(TAB_INFO));
+        head.addView(logo, llp); head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        IconView min = new IconView(this).set(IconView.MIN, TXT, false);
+        min.setPadding(dp(5), dp(5), dp(5), dp(5)); min.setOnClickListener(v -> closePanel());
+        IconView close = new IconView(this).set(IconView.CLOSE, 0xFFFF8080, false);
+        close.setPadding(dp(5), dp(5), dp(5), dp(5));
+        close.setOnClickListener(v -> closePanel());
+        head.addView(min, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        head.addView(close, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        head.setOnTouchListener(new View.OnTouchListener() {
+            int sx, sy; float tx, ty;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                if (pp == null || panel == null) return false;
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        sx = pp.x; sy = pp.y; tx = e.getRawX(); ty = e.getRawY(); return true;
+                    case MotionEvent.ACTION_MOVE:
+                        pp.x = clamp(sx + (int) (e.getRawX() - tx), 0, sw() - pp.width);
+                        pp.y = clamp(sy + (int) (e.getRawY() - ty), 0, sh() - pp.height);
+                        // bubble ikut posisi panel supaya saat di-minimize muncul di sini, bukan di tempat lama
+                        bp.x = pp.x; bp.y = pp.y; clampBubble();
+                        try { wm.updateViewLayout(panel, pp); } catch (Exception ignored) { }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        bp.x = pp.x; bp.y = pp.y; clampBubble(); savePos();
+                        return true;
+                    default: return true;
+                }
+            }
+        });
+        box.addView(head);
+        box.addView(sheen());
+
+        status = txt("SIAP", 9, TXT, true);
+        status.setPadding(dp(9), dp(6), dp(9), dp(6));
+        status.setSingleLine(true); status.setEllipsize(TextUtils.TruncateAt.END);
+        status.setBackground(bg(0xFF1D1D20, 0xFF111113, 10, 0x22FFFFFF));
+        box.addView(status, mt(6));
+
+        content = new FrameLayout(this);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, 0, 1);
+        clp.topMargin = dp(4);
+        box.addView(content, clp);
+
+        box.addView(sheen());
+        // bottom icon navigation (ikon buatan sendiri, tanpa emoji)
+        LinearLayout nav = row();
+        nav.setPadding(0, dp(6), 0, 0);
+        navItems.clear();
+        for (int i = 0; i < TAB_NAME.length; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL); item.setGravity(Gravity.CENTER);
+            item.setPadding(0, dp(6), 0, dp(5));
+            IconView ic = new IconView(this).set(TAB_ICON[i], MUTE, false);
+            item.addView(ic, new LinearLayout.LayoutParams(dp(18), dp(18)));
+            TextView lb = txt(TAB_NAME[i], 6, MUTE, true);
+            lb.setLetterSpacing(.04f); lb.setSingleLine(true);
+            item.addView(lb);
+            item.setOnClickListener(v -> showTab(idx));
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) nlp.leftMargin = dp(2);
+            nav.addView(item, nlp);
+            navItems.add(item);
+        }
+        box.addView(nav);
+
+        panel = box;
+        pp = lp(sz[0], sz[1]);
+        // Panel muncul tepat di tempat bubble berada (tidak lompat ke tengah lagi).
+        pp.x = clamp(bp.x, 0, sw() - sz[0]);
+        pp.y = clamp(bp.y, 0, sh() - sz[1]);
+        bp.x = pp.x; bp.y = pp.y; clampBubble();
+        applyAwake();
+        int f0 = sp.getInt("fps", -1);
+        if (f0 >= 0) FpsEngine.prefer(pp, this, FpsEngine.pick(this, f0));
+        box.setAlpha(0f); box.setScaleX(.96f); box.setScaleY(.96f); box.setTranslationY(dp(10));
+        try {
+            wm.addView(panel, pp);
+        } catch (RuntimeException e) {
+            panel = null; pp = null; status = null; content = null;
+            if (bubble != null && bubble.isAttachedToWindow()) bubble.setVisibility(View.VISIBLE);
+            else showBubble();
+            return;
+        }
+        box.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(220).start();
+        sp.edit().putBoolean("panel_open", true).apply();
+        showTab(curTab);
+        ui.removeCallbacks(tick);
+        ui.post(tick);
+    }
+
+    private void closePanel() {
+        ui.removeCallbacks(tick);
+        stopLive();
+        if (panel != null) {
+            // minimize: bubble muncul di posisi panel terakhir
+            if (pp != null) { bp.x = pp.x; bp.y = pp.y; clampBubble(); savePos(); }
+            try { wm.removeView(panel); } catch (Exception ignored) { }
+        }
+        panel = null; pp = null; status = null; content = null;
+        navItems.clear();
+        sp.edit().putBoolean("panel_open", false).apply();
+        if (bubble != null) { pushBubble(); bubble.setVisibility(View.VISIBLE); }
+    }
+
+    private void stopLive() {
+        meter.stop();
+        tRam = tBat = tTemp = tTherm = tHz = null;
+        barFill = barRest = null;
+        appList = null; logBox = null; gpuName = null; gpuSub = null; optLine = null; appSummary = null; loadingApps = false;
+        netLine = null; netSub = null;
+        fpsBtns.clear(); toggles.clear(); fxChips.clear();
+        scanGen++;
+    }
+
+    private void paintNav() {
+        for (int i = 0; i < navItems.size(); i++) {
+            boolean on = i == curTab;
+            LinearLayout it = navItems.get(i);
+            it.setBackground(on ? bg(0xFF7B2928, 0xFF351516, 11, 0x99FF756B) : bg(0xFF121214, 0xFF0A0A0B, 11, 0x14FFFFFF));
+            ((IconView) it.getChildAt(0)).setColor(on ? 0xFFFFFFFF : MUTE, on);
+            ((TextView) it.getChildAt(1)).setTextColor(on ? 0xFFFFFFFF : MUTE);
+        }
+    }
+
+    private void showTab(int i) {
+        if (content == null) return;
+        curTab = i;
+        sp.edit().putInt("tab", i).apply();
+        stopLive();
+        content.removeAllViews();
+        paintNav();
+        switch (i) {
+            case 6: pageVoice(); break;
+            case 7: pageGpu(); break;
+            case TAB_NET: pageNet(); break;
+            case TAB_SYSTEM: pageShizuku(); break;
+            case 0: pageHome(); break;
+            case 1: pageFps(); break;
+            case 2: pageStyle(); break;
+            case 3: pageTools(); break;
+            case TAB_APPS: pageApps(true); break;
+            case TAB_CACHE: pageApps(false); break;
+            default: pageInfo(); break;
+        }
+    }
+
+    // ------------------------------------------------------------ pages
+    private void pageHome() {
+        LinearLayout c = newPage();
+        LinearLayout oc = row();
+        oc.setPadding(dp(10), dp(8), dp(10), dp(8));
+        oc.setBackground(bg(0xFF1D1D20, 0xFF0C0C0D, 12, 0x33FFFFFF));
+        oc.addView(icon(IconView.CHECK, 14, 0xFFFFFFFF));
+        optLine = txt(optText(), 9, 0xFFFFFFFF, true); optLine.setPadding(dp(8), 0, 0, 0);
+        oc.addView(optLine);
+        c.addView(oc, mt(2));
+        LinearLayout r1 = row(); tRam = tile(r1, IconView.RAM, "RAM", true); tBat = tile(r1, IconView.BATTERY, "BATERAI", false); c.addView(r1, mt(2));
+        LinearLayout r2 = row(); tTemp = tile(r2, IconView.THERMO, "SUHU", true); tTherm = tile(r2, IconView.FPS, "THERMAL", false); c.addView(r2, mt(5));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackground(bg(0xFF202024, 0xFF202024, 3, 0));
+        barFill = new View(this); barFill.setBackground(bg(CY, PU, 3, 0));
+        barRest = new View(this);
+        bar.addView(barFill, new LinearLayout.LayoutParams(0, dp(6), 50));
+        bar.addView(barRest, new LinearLayout.LayoutParams(0, dp(6), 50));
+        c.addView(bar, mt(8));
+        bigButton(c, IconView.CACHE, "OPTIMALKAN PONSEL", this::optimizePhone, true);
+        bigButton(c, IconView.BOLT, "TURBO BOOST", () -> boost(0), false);
+        LinearLayout tg = row();
+        toggle(tg, "dnd", "DND", true); toggle(tg, "awake", "AWAKE", false); toggle(tg, "bright", "BRIGHT", false); toggle(tg, "touch_profile", "TOUCH", false);
+        c.addView(tg, mt(8));
+        c.addView(note("Turbo: bersihkan RAM, layar tetap menyala, DND dan Touch boost bila diizinkan. Optimalkan Ponsel: RAM + cache semua aplikasi dibersihkan langsung dari sini, tanpa membuka aplikasi lain. TOUCH: Touch sensitivity boost."), mt(6));
+        refresh();
+    }
+
+    private void pageFps() {
+        LinearLayout c = newPage();
+        LinearLayout live = row();
+        TextView ll = txt("LIVE", 8, MUTE, true); ll.setLetterSpacing(.2f);
+        tHz = txt("-- Hz", 24, CY, true); tHz.setPadding(dp(10), 0, 0, 0);
+        live.addView(ll); live.addView(tHz);
+        c.addView(live, mt(4));
+        meter.start(tHz);
+        c.addView(title("FPS TARGET"), mt(0));
+        LinearLayout fr = row();
+        for (int i = 0; i < TARGETS.length; i++) {
+            final int tgt = TARGETS[i];
+            fpsBtns.add(btn(fr, tgt == 0 ? "MAX" : String.valueOf(tgt), i == 0, () -> setFps(tgt)));
+        }
+        c.addView(fr, mt(2));
+        c.addView(title("PRECISION"), mt(0));
+        final TextView readout = txt("90 Hz", 18, CY, true);
+        c.addView(readout, mt(0));
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(110); slider.setProgress(80);
+        slider.setProgressTintList(ColorStateList.valueOf(CY));
+        slider.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean user) {
+                int req = 10 + p, act = FpsEngine.pick(FloatingService.this, req);
+                readout.setText(act + " Hz" + (act != req ? " • terdekat" : ""));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) { }
+            @Override public void onStopTrackingTouch(SeekBar sb) { int val = 10 + sb.getProgress(); setFps(val >= 115 ? 0 : val); }
+        });
+        c.addView(slider, mt(2));
+        btn1(c, "RESET AUTO", () -> { FpsEngine.reset(this); paintFps(); status("Refresh rate kembali otomatis", MUTE); });
+        c.addView(note("Mengunci laju layar (nyata). Aplikasi biasa tidak bisa memaksa FPS di dalam game lain tanpa root."), mt(6));
+        paintFps();
+    }
+
+    private void btn1(LinearLayout parent, String s, Runnable a) {
+        LinearLayout r = row();
+        btn(r, s, true, a);
+        parent.addView(r, mt(8));
+    }
+
+    private void showArcadeFxBubble() {
+        if (wm == null || !Settings.canDrawOverlays(this)) { status("Izinkan overlay untuk Neon Spark", WARN); return; }
+        sp.edit().putBoolean("fx_enabled", true).putBoolean("fx_hidden", false).apply();
+        if (arcadeFxBubble != null && arcadeFxBubble.isAttachedToWindow()) { arcadeFxBubble.setVisibility(View.VISIBLE); return; }
+        TextView fx = txt("FX", 11, 0xFFFFFFFF, true);
+        fx.setGravity(Gravity.CENTER); fx.setBackground(bg(0xFF3B283F, 0xFF151219, 16, 0xAAE8B9FF)); fx.setElevation(dp(8));
+        arcadeFxBubble = fx;
+        fxParams = lp(dp(48), dp(48));
+        fxParams.x = sp.getInt("fx_x", Math.max(dp(8), sw() - dp(66)));
+        fxParams.y = sp.getInt("fx_y", sh() / 2);
+        fxParams.x = clamp(fxParams.x, 0, sw() - dp(48)); fxParams.y = clamp(fxParams.y, 0, sh() - dp(48));
+        fx.setOnTouchListener(new View.OnTouchListener() {
+            int sx, sy; float tx, ty; boolean moved;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: sx = fxParams.x; sy = fxParams.y; tx = e.getRawX(); ty = e.getRawY(); moved = false; return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = e.getRawX() - tx, dy = e.getRawY() - ty;
+                        if (Math.abs(dx) + Math.abs(dy) > dp(5)) moved = true;
+                        if (moved) { fxParams.x = clamp(sx + (int) dx, 0, sw() - dp(48)); fxParams.y = clamp(sy + (int) dy, 0, sh() - dp(48)); try { wm.updateViewLayout(arcadeFxBubble, fxParams); } catch (Throwable ignored) { } }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (moved) sp.edit().putInt("fx_x", fxParams.x).putInt("fx_y", fxParams.y).apply();
+                        else showArcadeFxMenu();
+                        return true;
+                    default: return true;
+                }
+            }
+        });
+        try { wm.addView(fx, fxParams); status("Neon Spark FX siap • geser bubble FX", OK); }
+        catch (Throwable e) { arcadeFxBubble = null; status("FX overlay gagal dipasang", WARN); }
+    }
+
+    private void showArcadeFxMenu() {
+        if (wm == null || arcadeFxMenu != null && arcadeFxMenu.isAttachedToWindow()) return;
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(10), dp(9), dp(10), dp(9));
+        box.setBackground(bg(0xF21B1B20, 0xFF0A0A0C, 16, 0x66D4B2FF)); box.setElevation(dp(12));
+        TextView head = txt("NEON SPARK  /  SKIN", 9, 0xFFFFFFFF, true); box.addView(head);
+        String[] skins = {"CHROME • AMAZING", "PLASMA • PERFECT", "AURORA • WOW", "PIXEL • NICE"};
+        for (int i = 0; i < skins.length; i++) {
+            final int skin = i;
+            TextView item = txt(skins[i], 9, 0xFFEDEDF0, true); item.setPadding(dp(8), dp(9), dp(8), dp(9));
+            item.setBackground(bg(0xFF29292F, 11, 0x1AFFFFFF));
+            item.setOnClickListener(v -> playArcadeFx(skin)); box.addView(item, mt(5));
+        }
+        TextView hide = txt("HIDE FX BUBBLE", 8, 0xFFFFB8B8, true); hide.setGravity(Gravity.CENTER); hide.setPadding(dp(8), dp(9), dp(8), dp(9));
+        hide.setOnClickListener(v -> { removeArcadeFxMenu(); hideArcadeFxBubble(); }); box.addView(hide, mt(5));
+        arcadeFxMenu = box;
+        WindowManager.LayoutParams p = lp(dp(190), -2); p.x = clamp(fxParams == null ? dp(8) : fxParams.x - dp(142), 0, sw() - dp(190));
+        p.y = clamp(fxParams == null ? dp(180) : fxParams.y - dp(130), 0, sh() - dp(260));
+        try { wm.addView(box, p); } catch (Throwable ignored) { arcadeFxMenu = null; }
+    }
+
+    private void playArcadeFx(int skin) {
+        removeArcadeFxMenu();
+        sp.edit().putInt("fx_skin", skin).apply();
+        if (arcadeFxBurst != null) try { if (arcadeFxBurst.isAttachedToWindow()) wm.removeView(arcadeFxBurst); } catch (Throwable ignored) { }
+        ArcadeFxBurstView burst = new ArcadeFxBurstView(this, skin);
+        WindowManager.LayoutParams p = lp(-1, -1); p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        p.gravity = Gravity.TOP | Gravity.START;
+        try {
+            wm.addView(burst, p); arcadeFxBurst = burst;
+            int[] tones = {ToneGenerator.TONE_PROP_BEEP, ToneGenerator.TONE_PROP_ACK, ToneGenerator.TONE_PROP_PROMPT, ToneGenerator.TONE_PROP_BEEP2};
+            try { if (arcadeTone == null) arcadeTone = new ToneGenerator(AudioManager.STREAM_MUSIC, 25); arcadeTone.startTone(tones[skin], 130); } catch (Throwable ignored) { }
+            ui.postDelayed(() -> {
+                if (arcadeFxBurst == burst) {
+                    try { if (burst.isAttachedToWindow()) wm.removeView(burst); } catch (Throwable ignored) { }
+                    arcadeFxBurst = null;
+                }
+            }, 1250);
+        } catch (Throwable e) { arcadeFxBurst = null; status("FX tidak bisa tampil di layar ini", WARN); }
+    }
+
+    private void removeArcadeFxMenu() {
+        View old = arcadeFxMenu; arcadeFxMenu = null;
+        if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
+    }
+
+    private void hideArcadeFxBubble() {
+        sp.edit().putBoolean("fx_hidden", true).apply(); removeArcadeFxMenu();
+        View old = arcadeFxBubble; arcadeFxBubble = null; fxParams = null;
+        if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
+        status("Neon Spark disembunyikan • posisi terakhir tersimpan", MUTE);
+    }
+
+    private void removeArcadeFxViews() {
+        removeArcadeFxMenu();
+        View[] views = {arcadeFxBubble, arcadeFxBurst}; arcadeFxBubble = null; arcadeFxBurst = null; fxParams = null;
+        for (View v : views) if (v != null) try { if (v.isAttachedToWindow()) wm.removeView(v); } catch (Throwable ignored) { }
+        try { if (arcadeTone != null) arcadeTone.release(); } catch (Throwable ignored) { }
+        arcadeTone = null;
+    }
+
+    private void pageStyle() {
+        LinearLayout c = newPage();
+        c.addView(title("RENDER / DISPLAY PROFILE"), mt(0));
+        chips(c, "render_profile", new String[]{"AUTO", "LOW", "60Hz", "MAX"});
+        btn1(c, "APPLY DISPLAY PROFILE", this::applyRenderProfile);
+        c.addView(title("GRAPHICS PRESET"), mt(4));
+        chips(c, "graphics_profile", new String[]{"AUTO", "ULTRA", "BAL", "PERF", "SAFE"});
+        btn1(c, "APPLY GRAPHIC PRESET", () -> {
+            String res = ProfileEngine.applyGraphics(this, sp.getInt("graphics_profile", 0));
+            if (res.startsWith("Izin")) askWrite();
+            status(res, res.startsWith("Refresh") ? OK : WARN);
+        });
+        c.addView(note("Preset display dan grafis yang sudah ada tetap dipertahankan. Minecraft Shader menu lama dihapus; tekstur/shader internal tetap dikendalikan oleh game."), mt(4));
+        c.addView(title("SMART SWITCH"), mt(8));
+        smartSwitch(c, "frame_opt", IconView.FPS, "FRAME RATE OPT", "Refresh rate tertinggi yang didukung.");
+        smartSwitch(c, "thermal_guard", IconView.THERMO, "THERMAL GUARD", "Waspada 42°C • tahan boost 44°C.");
+        smartSwitch(c, "battery_profile", IconView.BATTERY, "BATTERY BALANCE", "Brightness & refresh rate turun.");
+        c.addView(title("TOUCH SENSITIVITY BOOST"), mt(4));
+        smartSwitch(c, "touch_profile", IconView.STYLE, "TOUCH BOOST", "Langsung dari sini • tanpa buka Setelan.");
+        if (!sp.contains("touch_hold")) sp.edit().putInt("touch_hold", 1).apply();
+        c.addView(title("SENTUH & TAHAN"), mt(2));
+        chips(c, "touch_hold", TouchEngine.HOLD_LABEL, () -> {
+            if (sp.getBoolean("touch_profile", false)) {
+                TouchEngine.setHold(this, sp.getInt("touch_hold", 1));
+                status("Sentuh & tahan: " + TouchEngine.HOLD_LABEL[sp.getInt("touch_hold", 1)], OK);
+            }
+        });
+        final TextView touchInfo = note("Membaca key sentuhan Samsung…");
+        c.addView(touchInfo, mt(4));
+        LinearLayout tr = row();
+        ibtn(tr, IconView.TOOLS, "CEK KEY", true, () -> scanTouch(touchInfo));
+        c.addView(tr, mt(4));
+        scanTouch(touchInfo);
+
+        c.addView(title("GRAPHIC PIXEL BY IMZYY"), mt(12));
+        c.addView(note("Perbandingan visual: kiri tampilan normal, kanan lapisan pixel-block. Overlay dapat tampil di atas aplikasi/game apa pun, tetapi bukan shader injector dan tidak mengubah tekstur internal game."), mt(3));
+        GraphicPixelPreviewView preview = new GraphicPixelPreviewView(this);
+        LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(-1, dp(132)); pv.topMargin = dp(10);
+        c.addView(preview, pv);
+        LinearLayout labels = row();
+        TextView normal = txt("NORMAL", 8, MUTE, true); normal.setGravity(Gravity.CENTER);
+        TextView pixel = txt("PIXEL TEXTURE", 8, CY, true); pixel.setGravity(Gravity.CENTER);
+        labels.addView(normal, w1(true)); labels.addView(pixel, w1(false)); c.addView(labels, mt(4));
+        final TextView state = txt(sp.getBoolean("pixel_overlay", false) ? "OVERLAY AKTIF • SEMUA APLIKASI" : "OVERLAY NONAKTIF", 9, sp.getBoolean("pixel_overlay", false) ? OK : MUTE, true);
+        c.addView(state, mt(8));
+        btn1(c, "AKTIFKAN GRAPHIC PIXEL", () -> {
+            sp.edit().putBoolean("pixel_overlay", true).apply();
+            showPixelOverlay();
+            state.setText(pixelOverlay != null ? "OVERLAY AKTIF • SEMUA APLIKASI" : "IZIN OVERLAY DIPERLUKAN");
+            state.setTextColor(pixelOverlay != null ? OK : WARN);
+        });
+        btn1(c, "HIDE GRAPHIC PIXEL", () -> {
+            sp.edit().putBoolean("pixel_overlay", false).apply();
+            hidePixelOverlay(); state.setText("OVERLAY NONAKTIF"); state.setTextColor(MUTE);
+        });
+        c.addView(title("PIXEL INTENSITY"), mt(10));
+        SeekBar intensity = new SeekBar(this); intensity.setMax(3); intensity.setProgress(Math.max(0, Math.min(3, sp.getInt("pixel_strength", 1))));
+        intensity.setProgressTintList(ColorStateList.valueOf(CY)); intensity.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        intensity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seek, int progress, boolean fromUser) {
+                sp.edit().putInt("pixel_strength", progress + 1).apply();
+                if (pixelOverlay instanceof PixelGridOverlayView) ((PixelGridOverlayView) pixelOverlay).setStrength(progress + 1);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seek) { }
+            @Override public void onStopTrackingTouch(SeekBar seek) { }
+        });
+        c.addView(intensity, mt(1));
+        c.addView(note("Batas teknis: Android tidak memberi aplikasi biasa akses untuk memproses framebuffer semua game. Graphic Pixel membuat estetika pixel-grid transparan di atas layar; tidak mengganti tekstur Minecraft atau game lain."), mt(5));
+    }
+
+    private void showPixelOverlay() {
+        if (wm == null || !Settings.canDrawOverlays(this)) {
+            status("Izinkan Tampil di atas aplikasi untuk Graphic Pixel", WARN);
+            return;
+        }
+        if (pixelOverlay != null && pixelOverlay.isAttachedToWindow()) return;
+        PixelGridOverlayView view = new PixelGridOverlayView(this);
+        view.setStrength(sp.getInt("pixel_strength", 2));
+        WindowManager.LayoutParams p = lp(-1, -1);
+        p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        p.gravity = Gravity.TOP | Gravity.START;
+        try { wm.addView(view, p); pixelOverlay = view; status("Graphic Pixel by Imzyy aktif di atas aplikasi", OK); }
+        catch (Throwable e) { pixelOverlay = null; status("Overlay Pixel gagal dipasang: " + e.getClass().getSimpleName(), WARN); }
+    }
+
+    private void hidePixelOverlay() {
+        if (pixelOverlay != null) {
+            try { if (pixelOverlay.isAttachedToWindow()) wm.removeView(pixelOverlay); } catch (Throwable ignored) { }
+            pixelOverlay = null;
+        }
+    }
+
+    private void removePixelOverlay() { hidePixelOverlay(); }
+
+    private void showBottomBanner(String gameLabel) {
+        if (wm == null || !Settings.canDrawOverlays(this)) return;
+        removeActivationBanner();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(18), dp(11), dp(18), dp(11));
+        GradientDrawable shell = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xF12B2B30, 0xF20A0A0C});
+        shell.setCornerRadius(dp(18)); shell.setStroke(dp(1), 0x66FF756B); card.setBackground(shell);
+        TextView main = txt("IMZYY BOOSTER KNOX DIAKTIFKAN", 10, 0xFFFFFFFF, true);
+        main.setGravity(Gravity.CENTER); main.setLetterSpacing(.08f);
+        TextView sub = txt(gameLabel == null ? "GAME SESSION" : gameLabel.toUpperCase(Locale.ROOT), 8, 0xFFC8C8CE, true);
+        sub.setGravity(Gravity.CENTER); sub.setPadding(0, dp(3), 0, 0);
+        card.addView(main); card.addView(sub);
+        WindowManager.LayoutParams p = lp(Math.min(sw() - dp(28), dp(300)), -2);
+        p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL; p.y = dp(28);
+        p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        try {
+            wm.addView(card, p); activationBanner = card;
+            card.setAlpha(0f); card.setTranslationY(dp(54));
+            card.animate().alpha(1f).translationY(0).setDuration(320).start();
+            ui.postDelayed(() -> {
+                if (activationBanner != card) return;
+                card.animate().alpha(0f).translationY(dp(36)).setDuration(260).withEndAction(() -> {
+                    try { if (card.isAttachedToWindow()) wm.removeView(card); } catch (Throwable ignored) { }
+                    if (activationBanner == card) activationBanner = null;
+                }).start();
+            }, 2600);
+        } catch (Throwable ignored) { activationBanner = null; }
+    }
+
+    private void removeActivationBanner() {
+        View old = activationBanner; activationBanner = null;
+        if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
+    }
+
+    private void detectForegroundGame() {
+        if (!hasUsageAccess()) return;
+        try {
+            long now = System.currentTimeMillis();
+            UsageStatsManager manager = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
+            UsageEvents events = manager.queryEvents(now - 12000, now);
+            UsageEvents.Event event = new UsageEvents.Event();
+            String foreground = ""; long newest = 0;
+            while (events != null && events.hasNextEvent()) {
+                events.getNextEvent(event);
+                int type = event.getEventType();
+                if (type == UsageEvents.Event.ACTIVITY_RESUMED || type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                    if (event.getTimeStamp() >= newest) { newest = event.getTimeStamp(); foreground = event.getPackageName(); }
+                }
+            }
+            if (foreground.isEmpty()) return;
+            if (!foreground.equals(lastDetectedGamePackage)) {
+                lastDetectedGamePackage = foreground;
+                if (GameDetector.isRecognized(this, foreground)) {
+                    showBottomBanner(GameDetector.labelFor(this, foreground));
+                    sp.edit().putString("saved_game_package", foreground)
+                            .putString("saved_game_name", GameDetector.labelFor(this, foreground)).apply();
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    /** Cari key Touch sensitivity Samsung di HP ini dan tampilkan hasilnya di floating window. */
+    private void scanTouch(final TextView out) {
+        new Thread(() -> {
+            final ArrayList<String[]> ks = TouchEngine.scan(this);
+            ui.post(() -> {
+                if (out == null) return;
+                if (ks.isEmpty()) { out.setText("Tidak ada key Touch sensitivity di firmware ini. Boost memakai sentuh & tahan cepat (butuh izin adb sekali)."); return; }
+                StringBuilder sb = new StringBuilder("Key terdeteksi:");
+                for (String[] k : ks) sb.append("\n• ").append(TouchEngine.describe(k));
+                out.setText(sb.toString());
+            });
+        }).start();
+    }
+
+    /**
+     * Touch Sensitivity Boost langsung dari floating window (tanpa membuka Setelan / aplikasi Samsung).
+     * Return true bila perubahan benar-benar tertulis.
+     */
+    private boolean touchBoost(boolean on, boolean announce) {
+        TouchEngine.Result r = TouchEngine.apply(this, on, sp.getInt("touch_hold", 1));
+        if (r.needWrite && !Settings.System.canWrite(this)) askWrite();
+        sp.edit().putBoolean("touch_profile", on ? r.ok : !r.ok).apply();
+        addLog("Touch boost " + (on ? "ON" : "OFF") + ": " + r.msg);
+        if (announce) status("Touch: " + r.msg, r.ok ? OK : WARN);
+        paintAll();
+        return r.ok;
+    }
+
+    private void pageTools() {
+        LinearLayout c = newPage();
+        String game = sp.getString("saved_game_name", "");
+        c.addView(title("GAME SESSION"), mt(0));
+        LinearLayout gl = row();
+        gl.addView(icon(IconView.GAME, 14, TXT));
+        TextView gt = txt(game.isEmpty() ? "Belum ada game dipilih" : game, 11, 0xFFFFFFFF, true); gt.setPadding(dp(6), 0, 0, 0);
+        gl.addView(gt);
+        c.addView(gl, mt(2));
+        LinearLayout g1 = row();
+        ibtn(g1, IconView.GAME, "PILIH GAME", true, this::pageGamePicker);
+        ibtn(g1, IconView.PLAY, "AUTO START", false, this::startGameSession);
+        c.addView(g1, mt(6));
+        c.addView(title("BOOST"), mt(4));
+        LinearLayout b1 = row();
+        ibtn(b1, IconView.RAM, "CLEAN RAM", true, () -> boost(1));
+        ibtn(b1, IconView.CACHE, "CACHE APP", false, () -> boost(2));
+        ibtn(b1, IconView.PING, "PING", false, this::ping);
+        c.addView(b1, mt(2));
+        c.addView(title("ARCADE FX OVERLAY"), mt(4));
+        LinearLayout fxRow = row();
+        ibtn(fxRow, IconView.STYLE, "TAMPILKAN FX", true, this::showArcadeFxBubble);
+        ibtn(fxRow, IconView.CLOSE, "HIDE FX", false, this::hideArcadeFxBubble);
+        c.addView(fxRow, mt(2));
+        c.addView(note("Neon Spark adalah overlay dekoratif: empat tema partikel, efek suara nada pendek, skor AMAZING / PERFECT / WOW / NICE, tombol FX bisa digeser, dan posisi tersimpan saat disembunyikan."), mt(3));
+        c.addView(title("GRAPHIC PIXEL BY IMZYY"), mt(8));
+        LinearLayout pixelRow = row();
+        ibtn(pixelRow, IconView.STYLE, "ATUR PIXEL", true, () -> showTab(2));
+        ibtn(pixelRow, IconView.CHECK, sp.getBoolean("pixel_overlay", false) ? "HIDE PIXEL" : "SHOW PIXEL", false, () -> {
+            boolean on = !sp.getBoolean("pixel_overlay", false);
+            sp.edit().putBoolean("pixel_overlay", on).apply();
+            if (on) showPixelOverlay(); else hidePixelOverlay();
+            status(on ? "Graphic Pixel diaktifkan" : "Graphic Pixel disembunyikan", on ? OK : MUTE);
+        });
+        c.addView(pixelRow, mt(2));
+        c.addView(note("Pixel Grid adalah lapisan estetika di atas semua aplikasi, bukan pemrosesan tekstur internal game."), mt(3));
+        c.addView(title("JENDELA MENGAMBANG"), mt(4));
+        LinearLayout f1 = row();
+        ibtn(f1, IconView.FLOAT, "FLOAT GAME", true, () -> launchFloating(sp.getString("saved_game_package", ""), sp.getString("saved_game_name", ""), 0, true));
+        ibtn(f1, IconView.TOOLS, "SETUP", false, this::setupFreeform);
+        ibtn(f1, IconView.SHIELD, "ANTI KILL", false, this::antiKill);
+        c.addView(f1, mt(2));
+        c.addView(note("Atur aplikasi jendela mengambang di tab JENDELA: tambah aplikasi sesukamu, pilih ukuran, lalu FLOAT. Sekali saja tap SETUP: jendela bentuk bebas diaktifkan langsung (butuh izin adb sekali)."), mt(4));
+        c.addView(title("IZIN"), mt(4));
+        permRow(c, "Ubah setelan sistem", Settings.System.canWrite(this), this::openWriteSettings);
+        permRow(c, "Izin adb (touch, animasi, jendela)", GpuEngine.canSecure(this), this::copyAdb);
+        permRow(c, "Usage Access", hasUsageAccess(), () -> open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+        permRow(c, "IMZYY Cleaner", CleanerService.enabled(), () -> enableCleaner(true));
+        permRow(c, "Akses semua file (bersihkan tuntas)", hasAllFiles(), () -> open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName()))));
+        permRow(c, "Mikrofon (voice changer)", hasMic(), () -> launchMicPermission(0));
+        LinearLayout pr = row();
+        ibtn(pr, IconView.PLAY, "REFRESH IZIN", true, () -> { Perm.resetAll(this); showTab(3); status("Izin dicek ulang • yang kurang bisa diminta sekali lagi", OK); });
+        c.addView(pr, mt(4));
+        c.addView(note("Izin hanya diminta SEKALI. Kalau tadi kamu tolak, tap barisnya atau REFRESH IZIN. Izin adb sekali: tap barisnya untuk menyalin perintah, jalankan lewat debugging nirkabel. Setelah itu Touch, SETUP, animasi, DNS, dan Cleaner aktif otomatis dari sini."), mt(4));
+        c.addView(title("SHORTCUT"), mt(4));
+        LinearLayout s1 = row();
+        ibtn(s1, IconView.STYLE, "DISPLAY", true, () -> open(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
+        ibtn(s1, IconView.BATTERY, "BATERAI", false, () -> open(new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)));
+        ibtn(s1, IconView.APPS, "STORAGE", false, () -> open(new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)));
+        c.addView(s1, mt(2));
+        LinearLayout s2 = row();
+        ibtn(s2, IconView.MIC, "VOICE", true, () -> showTab(6));
+        ibtn(s2, IconView.LOGO, "BUKA APP", false, () -> open(new Intent(this, MainActivity.class)));
+        ibtn(s2, IconView.SHIELD, "IZIN APP", false, () -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+        c.addView(s2, mt(6));
+    }
+
+    private void permRow(LinearLayout parent, String name, boolean ok, Runnable fix) {
+        LinearLayout r = row();
+        r.setPadding(dp(9), dp(7), dp(9), dp(7));
+        r.setBackground(bg(0xFF141416, 0xFF0A0A0B, 10, 0x1FFFFFFF));
+        TextView n = txt(name, 9, 0xFFF5F5F7, true); n.setSingleLine(true); n.setEllipsize(TextUtils.TruncateAt.END);
+        r.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(txt(ok ? "AKTIF" : "AKTIFKAN", 8, ok ? OK : WARN, true));
+        if (!ok) r.setOnClickListener(v -> fix.run());
+        parent.addView(r, mt(4));
+    }
+
+    /** Salin perintah adb sekali (WRITE_SECURE_SETTINGS) ke clipboard. */
+    private void copyAdb() {
+        try {
+            ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("adb",
+                    "adb shell pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS"));
+            status("Perintah adb disalin • jalankan sekali, lalu semua otomatis", OK);
+        } catch (Exception e) { status("Gagal menyalin. Perintah ada di tab GPU.", WARN); }
+    }
+
+    /** Aktifkan IMZYY Cleaner: langsung bila izin adb ada, kalau tidak buka Aksesibilitas (sekali). */
+    private void enableCleaner() { enableCleaner(false); }
+
+    /** force = tap manual pengguna pada baris izin. Pemanggilan otomatis hanya membuka Aksesibilitas sekali. */
+    private void enableCleaner(boolean force) {
+        if (CleanerService.enableViaSecure(this)) { status("IMZYY Cleaner diaktifkan langsung • tap aksinya lagi", OK); return; }
+        if (force || Perm.first(this, "cleaner")) {
+            open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            status("Cari 'IMZYY Cleaner' lalu aktifkan (sekali saja)", WARN);
+        } else status("IMZYY Cleaner belum aktif • aktifkan di TOOLS > IZIN", WARN);
+    }
+
+    /** Jendela bentuk bebas + paksa resizable: ditulis langsung bila izin adb ada, kalau tidak buka Opsi Pengembang. */
+    private void setupFreeform() {
+        if (GpuEngine.canSecure(this)) {
+            try {
+                ContentResolver cr = getContentResolver();
+                Settings.Global.putInt(cr, "enable_freeform_support", 1);
+                Settings.Global.putInt(cr, "force_resizable_activities", 1);
+                addLog("Jendela bentuk bebas + paksa resizable: ON");
+                status("Jendela mengambang diaktifkan • restart HP sekali bila belum berlaku", OK);
+                return;
+            } catch (Throwable ignored) { }
+        }
+        if (Perm.first(this, "freeform")) {
+            open(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+            status("Aktifkan 'jendela bentuk bebas' + 'paksa resizable' (atau beri izin adb agar otomatis)", WARN);
+        } else status("Jendela bentuk bebas belum aktif • aktifkan di Opsi Pengembang atau beri izin adb sekali", WARN);
+    }
+
+    private void antiKill() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm.isIgnoringBatteryOptimizations(getPackageName())) { status("Sudah kebal hemat baterai • hub tidak mudah dimatikan", OK); return; }
+        open(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        status("Izinkan 'Tanpa batasan' supaya hub tidak di-kill sistem", WARN);
+    }
+
+    private void pageGamePicker() {
+        if (content == null) return;
+        stopLive();
+        content.removeAllViews();
+        LinearLayout c = newPage();
+        LinearLayout head = row();
+        LinearLayout back = row(); back.setPadding(0, dp(4), dp(10), dp(4));
+        back.addView(icon(IconView.BACK, 13, CY));
+        TextView bt = txt("KEMBALI", 9, CY, true); bt.setPadding(dp(3), 0, 0, 0); back.addView(bt);
+        back.setOnClickListener(v -> showTab(3));
+        head.addView(back); head.addView(txt("PILIH GAME", 10, 0xFFFFFFFF, true));
+        c.addView(head, mt(0));
+        final PackageManager pm = getPackageManager();
+        List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        Collections.sort(apps, (x, y) -> String.CASE_INSENSITIVE_ORDER.compare(String.valueOf(x.loadLabel(pm)), String.valueOf(y.loadLabel(pm))));
+        HashSet<String> seen = new HashSet<>();
+        for (ResolveInfo ri : apps) {
+            final String pkg = ri.activityInfo.packageName;
+            if (pkg.equals(getPackageName()) || !seen.add(pkg)) continue;
+            final String label = String.valueOf(ri.loadLabel(pm));
+            TextView t = txt(label, 10, 0xFFFFFFFF, true);
+            t.setPadding(dp(10), dp(10), dp(10), dp(10));
+            t.setBackground(bg(0xFF1A1A1D, 0xFF0E0E10, 10, 0x22FFFFFF));
+            t.setOnClickListener(v -> {
+                sp.edit().putString("saved_game_package", pkg).putString("saved_game_name", label).apply();
+                showTab(3);
+                status("Tersimpan: " + label, OK);
+            });
+            c.addView(t, mt(4));
+        }
+    }
+
+    // ------------------------------------------------------------ GPU
+    private void pageGpu() {
+        LinearLayout c = newPage();
+        c.addView(title("GPU PERANGKAT"), mt(0));
+        LinearLayout card = row();
+        card.setPadding(dp(10), dp(9), dp(10), dp(9));
+        card.setBackground(bg(0xFF1D1D20, 0xFF0C0C0D, 12, 0x33FFFFFF));
+        IconView gi = new IconView(this).set(IconView.GPU, 0xFFFFFFFF, true);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(26), dp(26)); glp.rightMargin = dp(10);
+        card.addView(gi, glp);
+        LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+        gpuName = txt("Membaca GPU…", 12, 0xFFFFFFFF, true);
+        gpuSub = txt("", 8, MUTE, false);
+        col.addView(gpuName); col.addView(gpuSub);
+        card.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+        c.addView(card, mt(2));
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        List<Integer> rates = FpsEngine.rates(this);
+        final String disp = Math.max(m.widthPixels, m.heightPixels) + "x" + Math.min(m.widthPixels, m.heightPixels)
+                + (rates.isEmpty() ? "" : " • hingga " + rates.get(rates.size() - 1) + " Hz");
+        new Thread(() -> {
+            final String[] g = GpuEngine.info();
+            ui.post(() -> {
+                if (gpuName == null) return;
+                gpuName.setText(g[0]);
+                gpuSub.setText(g[1] + " • " + g[2] + "\n" + disp);
+            });
+        }).start();
+
+        bigButton(c, IconView.BOLT, "OPTIMASI GAME SEKARANG", this::optimizeGame, true);
+
+        c.addView(title("PRESET GPU / PERFORMA"), mt(6));
+        chips(c, "gpu_profile", GPU_NAMES);
+        btn1(c, "TERAPKAN PRESET", this::applyGpuPreset);
+        c.addView(note("PERFORMA: refresh rate maksimum + animasi 0.5x + bersihkan RAM. SEIMBANG: 90 Hz. HEMAT: 60 Hz. AUTO: kembali ke bawaan sistem."), mt(4));
+
+        c.addView(title("ANIMASI SISTEM (BEBAN GPU UI)"), mt(6));
+        c.addView(txt(GpuEngine.canSecure(this) ? "Izin animasi: AKTIF" : "Izin animasi: belum (lihat catatan)", 8, GpuEngine.canSecure(this) ? OK : WARN, true), mt(0));
+        chips(c, "anim_scale", new String[]{"1.0x", "0.5x", "OFF"});
+        btn1(c, "TERAPKAN ANIMASI", () -> {
+            float[] v = {1f, .5f, 0f};
+            int i = sp.getInt("anim_scale", 0);
+            if (GpuEngine.setAnim(this, v[i])) { addLog("Animasi sistem " + (i == 2 ? "OFF" : v[i] + "x")); status("Animasi sistem " + (i == 2 ? "OFF" : v[i] + "x"), OK); }
+            else status("Butuh izin sekali lewat adb (lihat catatan)", WARN);
+        });
+
+        c.addView(title("PENGATURAN GRAFIS SAMSUNG"), mt(6));
+        LinearLayout s1 = row();
+        ibtn(s1, IconView.GAME, "GAME LAUNCHER", true, () -> openPkg("com.samsung.android.game.gamehome", "Game Launcher"));
+        ibtn(s1, IconView.BOLT, "GAME BOOSTER", false, () -> openPkg("com.samsung.android.game.gametools", "Game Booster"));
+        c.addView(s1, mt(2));
+        LinearLayout s2 = row();
+        ibtn(s2, IconView.TOOLS, "OPSI PENGEMBANG", true, () -> { open(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); status("Cari: Force GPU rendering, Force 4x MSAA, Game driver", WARN); });
+        ibtn(s2, IconView.STYLE, "DISPLAY", false, () -> open(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
+        c.addView(s2, mt(5));
+        btn1(c, "SALIN PERINTAH ADB", this::copyAdb);
+        c.addView(note("Catatan jujur: aplikasi biasa tidak bisa overclock GPU atau ganti driver per game tanpa root. Yang dilakukan di sini nyata: kunci refresh rate, kurangi beban animasi, bersihkan RAM/cache, jaga suhu, dan jalan pintas ke Game Booster serta Opsi Pengembang (MSAA, game driver).\n\nIzin animasi (sekali): sambungkan debugging lalu jalankan\nadb shell pm grant com.imzyyknox.gameturbo android.permission.WRITE_SECURE_SETTINGS"), mt(6));
+    }
+
+    private void openPkg(String pkg, String name) {
+        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) { status(name + " tidak terpasang di HP ini", WARN); return; }
+        open(i);
+    }
+
+    private void applyGpuPreset() {
+        int p = sp.getInt("gpu_profile", 0);
+        if (p == 0) {
+            FpsEngine.reset(this);
+            GpuEngine.setAnim(this, 1f);
+            sp.edit().remove("fps").apply();
+            addLog("GPU AUTO: kembali ke bawaan sistem");
+            status("GPU AUTO: bawaan sistem dipulihkan", OK);
+            return;
+        }
+        float anim = p == 1 ? .5f : p == 2 ? .75f : 1f;
+        boolean animOk = GpuEngine.setAnim(this, anim);
+        setFps(p == 1 ? 0 : p == 2 ? 90 : 60);
+        addLog("GPU " + GPU_NAMES[p] + (animOk ? " • animasi " + anim + "x" : " • animasi butuh izin adb"));
+    }
+
+    private void optimizeGame() {
+        if (thermalBlocked()) return;
+        sp.edit().putInt("gpu_profile", 1).apply();
+        addLog("Optimasi game: GPU PERFORMA + boost RAM + network");
+        applyGpuPreset();
+        boost(0);
+        netBoost(false);
+    }
+
+    // ------------------------------------------------------------ NETWORK GAME
+    private void pageNet() {
+        LinearLayout c = newPage();
+        c.addView(title("KUALITAS JARINGAN GAME"), mt(0));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(10), dp(9), dp(10), dp(9));
+        card.setBackground(bg(0xFF1D1D20, 0xFF0C0C0D, 12, 0x33FFFFFF));
+        netLine = txt("Belum diuji", 15, 0xFFFFFFFF, true);
+        netSub = txt("Tap UJI JARINGAN untuk ping, jitter, dan packet loss", 8, MUTE, false);
+        card.addView(netLine); card.addView(netSub);
+        c.addView(card, mt(2));
+        String last = sp.getString("net_last", "");
+        if (!last.isEmpty()) {
+            String[] parts = last.split("\\|", 2);
+            netLine.setText(parts[0]);
+            if (parts.length > 1) netSub.setText(parts[1]);
+        }
+        bigButton(c, IconView.PING, "UJI JARINGAN", this::netTest, true);
+        bigButton(c, IconView.BOLT, "OPTIMALKAN NETWORK GAME", () -> netBoost(true), false);
+        c.addView(title("PENGATURAN"), mt(6));
+        smartSwitch(c, "net_boost", IconView.PING, "WI-FI LOW-LATENCY", "Wi-Fi tidak masuk hemat daya selama hub aktif.");
+        LinearLayout d = row();
+        ibtn(d, IconView.TOOLS, "DNS TERCEPAT", true, this::netDns);
+        ibtn(d, IconView.BACK, "PULIHKAN DNS", false, this::netDnsRestore);
+        c.addView(d, mt(4));
+        String dh = sp.getBoolean("dns_applied", false) ? "DNS pribadi aktif: " + sp.getString("dns_host", "") : "DNS pribadi: bawaan sistem";
+        c.addView(note(dh), mt(4));
+        c.addView(note("OPTIMALKAN NETWORK GAME melakukan 3 hal nyata: kunci Wi-Fi low-latency, pilih DNS pribadi tercepat (Cloudflare / Google / Quad9, butuh izin adb sekali, bisa dipulihkan), lalu uji ulang kualitasnya. Aplikasi biasa tidak bisa memprioritaskan paket game atau mempercepat server game tanpa root; kecepatan akhir tetap bergantung pada sinyal dan provider."), mt(6));
+    }
+
+    private void showQuality(NetEngine.Quality q) {
+        String head = q.avg >= 0 ? q.rating + " • " + q.avg + " ms" : q.rating;
+        StringBuilder sb = new StringBuilder();
+        if (q.avg >= 0) sb.append("Ping terbaik ").append(q.best).append(" ms • jitter ").append(q.jitter).append(" ms • loss ").append(q.loss).append("%\n");
+        sb.append(q.link);
+        if (!q.tip.isEmpty()) sb.append("\n").append(q.tip);
+        sp.edit().putString("net_last", head + "|" + sb).apply();
+        if (netLine != null) netLine.setText(head);
+        if (netSub != null) netSub.setText(sb.toString());
+    }
+
+    private void netTest() {
+        if (netBusy) { status("Sedang menguji…", WARN); return; }
+        netBusy = true;
+        status("Menguji jaringan…", WARN);
+        new Thread(() -> {
+            final NetEngine.Quality q = NetEngine.measure(this);
+            ui.post(() -> {
+                netBusy = false;
+                showQuality(q);
+                String m = q.avg >= 0 ? "Jaringan " + q.rating + " • " + q.avg + " ms • loss " + q.loss + "%" : "Tidak ada internet";
+                addLog(m);
+                status(m, q.avg >= 0 ? OK : BAD);
+            });
+        }).start();
+    }
+
+    /** Optimasi network game: Wi-Fi low-latency + DNS pribadi tercepat (bila ada izin adb) + uji ulang. */
+    private void netBoost(final boolean announce) {
+        if (netBusy) { if (announce) status("Sedang berjalan…", WARN); return; }
+        netBusy = true;
+        final boolean held = NetEngine.lockOn(this);
+        sp.edit().putBoolean("net_boost", held).apply();
+        if (announce) status("Mengoptimalkan network game…", WARN);
+        new Thread(() -> {
+            String dns;
+            if (NetEngine.canSecure(this)) {
+                int[] best = NetEngine.fastestDns();
+                if (best != null && NetEngine.applyDns(this, NetEngine.DNS_HOST[best[0]])) dns = "DNS " + NetEngine.DNS_NAME[best[0]] + " " + best[1] + " ms";
+                else dns = "DNS tidak diubah";
+            } else dns = "DNS butuh izin adb sekali";
+            final String dnsMsg = dns;
+            final NetEngine.Quality q = NetEngine.measure(this);
+            ui.post(() -> {
+                netBusy = false;
+                String msg = (held ? "Wi-Fi low-latency ON" : "Wi-Fi lock tidak aktif") + " • " + dnsMsg + " • " + q.rating + (q.avg >= 0 ? " " + q.avg + " ms" : "");
+                addLog(msg);
+                if (announce) status(msg, q.avg >= 0 ? OK : WARN);
+                showQuality(q);
+                if (curTab == TAB_NET) showTab(TAB_NET);
+            });
+        }).start();
+    }
+
+    private void netDns() {
+        if (!NetEngine.canSecure(this)) { copyAdb(); status("DNS butuh izin adb sekali • perintah disalin, atau atur manual: DNS Pribadi", WARN); return; }
+        if (netBusy) { status("Sedang berjalan…", WARN); return; }
+        netBusy = true;
+        status("Mencari DNS tercepat…", WARN);
+        new Thread(() -> {
+            final int[] best = NetEngine.fastestDns();
+            final boolean ok = best != null && NetEngine.applyDns(this, NetEngine.DNS_HOST[best[0]]);
+            ui.post(() -> {
+                netBusy = false;
+                String m = ok ? "DNS pribadi: " + NetEngine.DNS_NAME[best[0]] + " (" + best[1] + " ms)" : "Semua DNS gagal dijangkau / izin ditolak";
+                addLog(m);
+                status(m, ok ? OK : WARN);
+                if (curTab == TAB_NET) showTab(TAB_NET);
+            });
+        }).start();
+    }
+
+    private void netDnsRestore() {
+        boolean ok = NetEngine.restoreDns(this);
+        String m = ok ? "DNS pribadi dipulihkan ke pengaturan semula" : "Tidak ada perubahan DNS dari IMZYY untuk dipulihkan";
+        addLog(m);
+        status(m, ok ? OK : MUTE);
+        if (curTab == TAB_NET) showTab(TAB_NET);
+    }
+
+    // ------------------------------------------------------------ Shizuku / Android Game Mode
+    private void pageShizuku() {
+        LinearLayout c = newPage();
+        c.addView(title("ADVANCED SYSTEM ACCESS"), mt(0));
+        TextView intro = note("Shizuku memberi izin ADB/shell yang disetujui pengguna. Non-root: buka Shizuku, pilih Pairing lewat Wireless Debugging, lalu Start. Panel dan boost dasar tetap berjalan tanpa Shizuku; mode sistem lanjutan saja yang memerlukannya.");
+        c.addView(intro, mt(2));
+        shizukuState = txt("Memeriksa Shizuku…", 10, CY, true);
+        shizukuState.setPadding(dp(10), dp(10), dp(10), dp(10));
+        shizukuState.setBackground(bg(0xFF161618, 0xFF0B0B0C, 12, 0x33FFFFFF));
+        c.addView(shizukuState, mt(8));
+        btn1(c, "BUKA / AKTIFKAN SHIZUKU", this::openShizuku);
+        btn1(c, "MINTA IZIN SHIZUKU", this::requestShizukuPermission);
+        c.addView(title("IZIN SISTEM TAMBAHAN"), mt(8));
+        btn1(c, "AKTIFKAN WRITE_SECURE_SETTINGS", this::grantSecureSettings);
+        c.addView(note("Izin ini dipakai oleh fitur animasi sistem, sentuh-tahan, dan DNS yang menggunakan Settings Secure/Global. Perintah hanya memberi izin kepada aplikasi IMZYY ini dan hanya dijalankan setelah kamu menyetujui Shizuku."), mt(3));
+
+        c.addView(title("ANDROID GAME MODE"), mt(10));
+        String pkg = selectedGamePackage();
+        TextView selected = note(pkg.isEmpty() ? "Belum ada game dipilih. Tambahkan game di tab JENDELA / daftar game di aplikasi utama." : "Game target: " + gameLabel(pkg) + "\n" + pkg);
+        c.addView(selected, mt(2));
+        gameModeResult = note("Performa, Hemat baterai, dan Standar hanya bekerja bila firmware menyediakan GameManager dan game tersebut mendukung modenya.");
+        c.addView(gameModeResult, mt(4));
+        btn1(c, "CEK MODE YANG DIDUKUNG", () -> runGameMode("check"));
+        LinearLayout modes1 = row();
+        btn(modes1, "PERFORMANCE", true, () -> runGameMode("performance"));
+        c.addView(modes1, mt(5));
+        LinearLayout modes2 = row();
+        btn(modes2, "BATTERY", false, () -> runGameMode("battery"));
+        btn(modes2, "STANDARD / RESET", false, () -> runGameMode("standard"));
+        c.addView(modes2, mt(5));
+
+        c.addView(title("RECOVERY"), mt(10));
+        LinearLayout auto = row();
+        auto.setPadding(dp(10), dp(10), dp(8), dp(10));
+        auto.setBackground(bg(0xFF161618, 0xFF0B0B0C, 12, 0x22FFFFFF));
+        LinearLayout autoText = new LinearLayout(this); autoText.setOrientation(LinearLayout.VERTICAL);
+        autoText.addView(txt("Pulihkan floating panel setelah reboot", 9, TXT, true));
+        autoText.addView(note("Game Turbo hidup lagi tanpa menunggu Shizuku. Permission overlay harus tetap aktif."));
+        auto.addView(autoText, new LinearLayout.LayoutParams(0, -2, 1));
+        Switch autoSwitch = new Switch(this); tintSwitch(autoSwitch);
+        autoSwitch.setChecked(sp.getBoolean("auto_start", true));
+        autoSwitch.setOnCheckedChangeListener((v, on) -> {
+            sp.edit().putBoolean("auto_start", on).apply();
+            status(on ? "Auto recovery setelah reboot aktif" : "Auto recovery dimatikan", on ? OK : MUTE);
+        });
+        auto.addView(autoSwitch);
+        c.addView(auto, mt(4));
+        c.addView(note("Catatan: Shizuku mode Wireless Debugging/ADB perlu dinyalakan lagi setelah reboot. Memulai ulang Shizuku tidak diperlukan untuk bubble, FPS display profile, sensor, atau fungsi lokal Game Turbo."), mt(7));
+        refreshShizukuState();
+    }
+
+    private String selectedGamePackage() {
+        String pkg = sp.getString("saved_game_package", "");
+        return pkg == null ? "" : pkg.trim();
+    }
+
+    private String gameLabel(String pkg) {
+        try { return String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0))); }
+        catch (Exception ignored) { return pkg; }
+    }
+
+    private void refreshShizukuState() {
+        if (shizukuState == null) return;
+        boolean runningNow = ShizukuEngine.isRunning();
+        boolean granted = runningNow && ShizukuEngine.hasPermission();
+        String value;
+        if (!runningNow) value = "SHIZUKU OFFLINE • mulai service Shizuku terlebih dahulu";
+        else if (!granted) value = "TERHUBUNG • izin untuk IMZYY belum diberikan";
+        else {
+            int uid = ShizukuEngine.uid();
+            value = "SHIZUKU SIAP • " + (uid == 0 ? "ROOT" : uid == 2000 ? "ADB / SHELL" : "UID " + uid);
+        }
+        shizukuState.setText(value);
+        shizukuState.setTextColor(granted ? 0xFF9BE7B0 : runningNow ? 0xFFFFD48A : 0xFFFF8888);
+    }
+
+    private void openShizuku() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
+        if (launch != null) { launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); open(launch); }
+        else open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")));
+    }
+
+    private void requestShizukuPermission() {
+        if (!ShizukuEngine.isRunning()) {
+            status("Shizuku belum berjalan • buka aplikasi Shizuku dulu", WARN);
+            openShizuku();
+            return;
+        }
+        if (ShizukuEngine.hasPermission()) { refreshShizukuState(); status("Izin Shizuku sudah aktif", OK); return; }
+        try { Shizuku.requestPermission(ShizukuEngine.REQUEST_CODE); }
+        catch (Throwable e) { status("Gagal meminta izin: " + e.getMessage(), BAD); }
+    }
+
+    private void grantSecureSettings() {
+        if (!ShizukuEngine.isRunning()) { status("Shizuku belum berjalan", WARN); openShizuku(); return; }
+        if (!ShizukuEngine.hasPermission()) { requestShizukuPermission(); return; }
+        status("Meminta izin WRITE_SECURE_SETTINGS…", WARN);
+        new Thread(() -> {
+            String message;
+            boolean success;
+            try {
+                ShizukuEngine.Result result = ShizukuEngine.grantSecureSettings(getPackageName());
+                success = result.isSuccess();
+                message = result.message();
+            } catch (Throwable e) {
+                success = false;
+                message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
+            final boolean okay = success;
+            final String detail = message;
+            ui.post(() -> {
+                boolean active = GpuEngine.canSecure(FloatingService.this);
+                String state = active ? "WRITE_SECURE_SETTINGS aktif" : detail;
+                addLog("Shizuku permission grant: " + state);
+                status(active ? state : "Izin tidak berhasil diberikan", active ? OK : WARN);
+                if (gameModeResult != null && curTab == TAB_SYSTEM) gameModeResult.setText(state);
+            });
+        }, "imzyy-shizuku-grant").start();
+    }
+
+    private void runGameMode(String mode) {
+        if (!ShizukuEngine.isRunning()) { status("Shizuku belum berjalan", WARN); return; }
+        if (!ShizukuEngine.hasPermission()) { requestShizukuPermission(); return; }
+        final String pkg = selectedGamePackage();
+        if (pkg.isEmpty()) { status("Pilih game di aplikasi utama dahulu", WARN); return; }
+        if (gameModeResult != null) gameModeResult.setText("Menjalankan pemeriksaan Android Game Mode…");
+        new Thread(() -> {
+            String message;
+            boolean okay = false;
+            try {
+                ShizukuEngine.Result result = "check".equals(mode)
+                        ? ShizukuEngine.checkGameModes(pkg)
+                        : ShizukuEngine.runGameMode(mode, pkg);
+                okay = result.isSuccess();
+                message = result.message();
+                if ("check".equals(mode) && !okay && message.isEmpty()) message = "GameManager tidak tersedia di firmware ini.";
+            } catch (Throwable e) { message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
+            final String finalMessage = message;
+            final boolean success = okay;
+            ui.post(() -> {
+                refreshShizukuState();
+                if (gameModeResult != null) gameModeResult.setText(finalMessage);
+                status(success ? "Android Game Mode: perintah diterima" : "Android Game Mode tidak tersedia / gagal", success ? OK : WARN);
+                addLog("Shizuku Game Mode " + mode + ": " + finalMessage);
+            });
+        }, "imzyy-game-mode").start();
+    }
+
+    private void pageInfo() {
+        LinearLayout c = newPage();
+        IconView logo = new IconView(this).set(IconView.LOGO, 0xFFFFFFFF, true);
+        LinearLayout.LayoutParams lg = new LinearLayout.LayoutParams(dp(54), dp(54)); lg.gravity = Gravity.CENTER_HORIZONTAL; lg.topMargin = dp(8);
+        c.addView(logo, lg);
+        TextView n = txt("GAME TURBO", 18, 0xFFFFFFFF, true); n.setGravity(Gravity.CENTER); n.setLetterSpacing(.14f);
+        c.addView(n, mt(6));
+        TextView by = txt("BY IMZYYKNOX", 11, CY, true); by.setGravity(Gravity.CENTER); by.setLetterSpacing(.22f);
+        c.addView(by, mt(2));
+        TextView ver = txt("Redmi-inspired Performance Suite • v8.3", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
+        c.addView(ver, mt(4));
+        c.addView(title("CREDIT"), mt(10));
+        c.addView(txt("Game Turbo by ImzyyKnox\nDesain, kode & konsep: ImzyyKnox", 10, 0xFFC9C9CF, false), mt(0));
+        c.addView(title("CATATAN"), mt(6));
+        c.addView(note("• Bubble dan panel memiliki posisi tersimpan serta dipulihkan setelah reboot jika Auto Recovery aktif.\n• Shizuku diperlukan hanya untuk Android Game Mode. Saat Shizuku mati, overlay dan fitur lokal tetap berjalan.\n• Refresh rate layar: nyata, via izin Ubah setelan sistem.\n• Optimalkan Ponsel, Touch boost, FPS, GPU, Voice: jalan langsung dari floating window.\n• Touch boost mencari key Touch sensitivity Samsung sendiri, tanpa buka Setelan.\n• Clear cache & Force Stop per aplikasi: lewat IMZYY Cleaner (Aksesibilitas), progres tampil di LOG.\n• Jendela mengambang antar aplikasi: perlu opsi jendela bentuk bebas di Opsi Pengembang (sekali saja).\n• Daftar app aktif memakai Usage Access (aplikasi yang dipakai ≤ 2 jam terakhir).\n• Graphic Pixel adalah lapisan tampilan transparan untuk semua aplikasi, bukan shader atau pengganti tekstur internal game."), mt(0));
+    }
+
+    // ------------------------------------------------------------ apps / cache pages
+    private boolean hasUsageAccess() {
+        try {
+            AppOpsManager ops = (AppOpsManager) getSystemService(APP_OPS_SERVICE);
+            return ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), getPackageName()) == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) { return false; }
+    }
+
+    private String sizeText(long b) {
+        if (b < 1024) return b + " B";
+        if (b < 1024L * 1024) return String.format(Locale.US, "%.0f KB", b / 1024d);
+        if (b < 1024L * 1024 * 1024) return String.format(Locale.US, "%.1f MB", b / (1024d * 1024));
+        return String.format(Locale.US, "%.2f GB", b / (1024d * 1024 * 1024));
+    }
+
+    private ArrayList<String> getFavs() {
+        ArrayList<String> out = new ArrayList<>();
+        String raw = sp.getString("float_pkgs", "");
+        PackageManager pm = getPackageManager();
+        for (String x : raw.split(",")) {
+            if (x.isEmpty() || out.contains(x)) continue;
+            if (pm.getLaunchIntentForPackage(x) != null) out.add(x);
+        }
+        return out;
+    }
+
+    private void setFavs(List<String> l) { sp.edit().putString("float_pkgs", TextUtils.join(",", l)).apply(); }
+
+    private String labelOf(String pkg) {
+        try { return String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0))); }
+        catch (Exception e) { return pkg; }
+    }
+
+    private void pageApps(final boolean runningMode) {
+        LinearLayout c = newPage();
+        if (CleanerService.enabled()) {
+            c.addView(txt("IMZYY Cleaner aktif • CLEAR/STOP otomatis", 8, OK, true), mt(0));
+        } else {
+            TextView warn = txt("Aktifkan IMZYY Cleaner (Aksesibilitas) agar CLEAR/STOP berjalan otomatis. Ketuk di sini.", 8, TXT, true);
+            warn.setPadding(dp(8), dp(6), dp(8), dp(6));
+            warn.setBackground(bg(0xFF2A2A2D, 0xFF1A1A1C, 10, 0x66FFFFFF));
+            warn.setOnClickListener(v -> enableCleaner(true));
+            c.addView(warn, mt(2));
+        }
+        if (runningMode) {
+            c.addView(title("JENDELA APLIKASI • UKURAN"), mt(2));
+            chips(c, "float_size", new String[]{"SEDANG", "KECIL", "BESAR"});
+            c.addView(title("APLIKASI PILIHANMU"), mt(2));
+            ArrayList<String> favs = getFavs();
+            if (favs.isEmpty()) c.addView(note("Belum ada aplikasi. Tap TAMBAH untuk memilih aplikasi yang mau dibuka di jendela mengambang."), mt(2));
+            int idx = 0;
+            for (final String pkg : favs) {
+                final String label = labelOf(pkg); final int at = idx++;
+                LinearLayout item = row();
+                item.setPadding(dp(8), dp(6), dp(5), dp(6));
+                item.setBackground(bg(0xFF1A1A1D, 0xFF0E0E10, 10, 0x22FFFFFF));
+                TextView nm = txt(label, 10, 0xFFFFFFFF, true); nm.setSingleLine(true); nm.setEllipsize(TextUtils.TruncateAt.END);
+                item.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
+                item.addView(iconBtn(IconView.FLOAT, 0xFFFFFFFF, () -> launchFloating(pkg, label, at, true)));
+                item.addView(iconBtn(IconView.CLOSE, 0xFFFF8080, () -> {
+                    ArrayList<String> l = getFavs(); l.remove(pkg); setFavs(l); showTab(TAB_APPS); addLog("Dihapus dari jendela: " + label);
+                }));
+                c.addView(item, mt(4));
+            }
+            LinearLayout fa = row();
+            ibtn(fa, IconView.PLUS, "TAMBAH", true, this::pageFloatPicker);
+            ibtn(fa, IconView.FLOAT, "BUKA SEMUA", false, this::floatAll);
+            c.addView(fa, mt(6));
+            c.addView(title("AKTIF ≤ 2 JAM • FLOAT / STOP / CLEAR"), mt(6));
+        } else {
+            c.addView(title("BERSIHKAN CACHE • TANPA BUKA APLIKASI"), mt(2));
+            bigButton(c, IconView.CACHE, "CLEAR CACHE SEKARANG", this::clearAllCache, true);
+            bigButton(c, IconView.SHIELD, "BERSIHKAN TUNTAS (SISTEM)", this::systemClean, false);
+            c.addView(note("CLEAR CACHE SEKARANG: langsung di sini, tanpa dialog, tanpa membuka aplikasi. Android sendiri yang melepas cache aplikasi lain, jadi sebagian cache yang masih dalam kuota bisa tertahan. BERSIHKAN TUNTAS: dialog resmi Android dikonfirmasi otomatis oleh IMZYY Cleaner, sekali tekan untuk semua aplikasi (butuh Akses semua file sekali)."), mt(4));
+            c.addView(title("SEMUA APLIKASI BERCACHE • TAP SAPU = BERSIHKAN"), mt(4));
+        }
+        LinearLayout acts = row();
+        ibtn(acts, IconView.PLAY, "REFRESH", true, this::reloadApps);
+        if (runningMode) ibtn(acts, IconView.STOP, "STOP SEMUA", false, this::stopAll);
+        if (!runningMode) ibtn(acts, IconView.CACHE, "PER APP", false, this::deepClean);
+        ibtn(acts, IconView.CLOSE, "BATAL", false, () -> CleanerService.cancel());
+        c.addView(acts, mt(6));
+        c.addView(title("LOG"), mt(6));
+        logBox = new LinearLayout(this);
+        logBox.setOrientation(LinearLayout.VERTICAL);
+        c.addView(logBox, mt(2));
+        renderLog();
+        appSummary = txt("Memuat…", 8, CY, true);
+        c.addView(appSummary, mt(8));
+        appList = new LinearLayout(this);
+        appList.setOrientation(LinearLayout.VERTICAL);
+        c.addView(appList, mt(2));
+        lastRows.clear();
+        reloadApps();
+    }
+
+    private void addLog(String m) {
+        String t = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        LOG.add(t + "  " + m);
+        while (LOG.size() > 80) LOG.remove(0);
+        renderLog();
+    }
+
+    private void renderLog() {
+        if (logBox == null) return;
+        logBox.removeAllViews();
+        logBox.setPadding(dp(8), dp(6), dp(8), dp(6));
+        logBox.setBackground(bg(0xFF0E0E10, 0xFF070708, 10, 0x22FFFFFF));
+        if (LOG.isEmpty()) { logBox.addView(note("Belum ada aktivitas. Progres clear cache dan force stop tampil di sini. PER APP membuka Info Aplikasi satu per satu.")); return; }
+        int from = Math.max(0, LOG.size() - 7);
+        for (int i = LOG.size() - 1; i >= from; i--) {
+            TextView t = txt(LOG.get(i), 8, i == LOG.size() - 1 ? TXT : MUTE, false);
+            t.setTypeface(Typeface.MONOSPACE); t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END);
+            logBox.addView(t);
+        }
+    }
+
+    /** Pilih aplikasi apa saja yang mau dipakai di jendela mengambang (tap untuk tambah / hapus). */
+    private void pageFloatPicker() {
+        if (content == null) return;
+        stopLive();
+        content.removeAllViews();
+        LinearLayout c = newPage();
+        LinearLayout head = row();
+        LinearLayout back = row(); back.setPadding(0, dp(4), dp(10), dp(4));
+        back.addView(icon(IconView.BACK, 13, CY));
+        TextView bt = txt("SELESAI", 9, CY, true); bt.setPadding(dp(3), 0, 0, 0); back.addView(bt);
+        back.setOnClickListener(v -> showTab(TAB_APPS));
+        head.addView(back); head.addView(txt("TAMBAH APLIKASI JENDELA", 10, 0xFFFFFFFF, true));
+        c.addView(head, mt(0));
+        final PackageManager pm = getPackageManager();
+        List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        Collections.sort(apps, (x, y) -> String.CASE_INSENSITIVE_ORDER.compare(String.valueOf(x.loadLabel(pm)), String.valueOf(y.loadLabel(pm))));
+        final ArrayList<String> favs = getFavs();
+        HashSet<String> seen = new HashSet<>();
+        for (ResolveInfo ri : apps) {
+            final String pkg = ri.activityInfo.packageName;
+            if (pkg.equals(getPackageName()) || !seen.add(pkg)) continue;
+            final String label = String.valueOf(ri.loadLabel(pm));
+            LinearLayout item = row();
+            item.setPadding(dp(10), dp(9), dp(10), dp(9));
+            item.setBackground(bg(0xFF1A1A1D, 0xFF0E0E10, 10, 0x22FFFFFF));
+            TextView nm = txt(label, 10, 0xFFFFFFFF, true); nm.setSingleLine(true); nm.setEllipsize(TextUtils.TruncateAt.END);
+            item.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
+            final IconView mark = new IconView(this).set(favs.contains(pkg) ? IconView.CHECK : IconView.PLUS, favs.contains(pkg) ? 0xFFFFFFFF : MUTE, favs.contains(pkg));
+            item.addView(mark, new LinearLayout.LayoutParams(dp(16), dp(16)));
+            item.setOnClickListener(v -> {
+                if (favs.contains(pkg)) { favs.remove(pkg); mark.set(IconView.PLUS, MUTE, false); status("Dihapus: " + label, MUTE); }
+                else { favs.add(pkg); mark.set(IconView.CHECK, 0xFFFFFFFF, true); status("Ditambahkan: " + label, OK); }
+                setFavs(favs);
+            });
+            c.addView(item, mt(4));
+        }
+    }
+
+    // ------------------------------------------------------------ voice changer di dalam floating window
+    private int voiceFx() { return sp.getInt("voice_fx", 1); }
+
+    private String voiceFxName() { int f = voiceFx(); return f >= 0 && f < VoiceEngine.FX_NAME.length ? VoiceEngine.FX_NAME[f] : "PITCH " + String.format(Locale.US, "%.2fx", customPitch); }
+
+    private void paintFx() { paintChips(fxChips, voiceFx()); }
+
+    private void pickFx(int idx) {
+        sp.edit().putInt("voice_fx", idx).apply();
+        paintFx();
+        if (voice.isLive()) { voice.setLive(idx, customPitch); status("LIVE • efek " + voiceFxName(), OK); }
+        else status("Efek " + voiceFxName() + " dipilih", MUTE);
+    }
+
+    private void pageVoice() {
+        LinearLayout c = newPage();
+        c.addView(title("VOICE CHANGER LIVE"), mt(0));
+        LinearLayout l1 = row();
+        ibtn(l1, IconView.MIC, "LIVE ON", true, this::requestLive);
+        ibtn(l1, IconView.STOP, "LIVE OFF", false, this::stopLiveVoice);
+        c.addView(l1, mt(2));
+        c.addView(title("EFEK SUARA"), mt(4));
+        fxChips.clear();
+        for (int rIdx = 0; rIdx < 2; rIdx++) {
+            LinearLayout line = row();
+            for (int k = 0; k < 4; k++) {
+                final int idx = rIdx * 4 + k;
+                TextView t = txt(VoiceEngine.FX_NAME[idx], 7, TXT, true);
+                t.setGravity(Gravity.CENTER); t.setPadding(0, dp(9), 0, dp(9)); t.setMaxLines(1);
+                t.setOnClickListener(v -> pickFx(idx));
+                fxChips.add(t); line.addView(t, w1(k == 0));
+            }
+            c.addView(line, mt(rIdx == 0 ? 2 : 4));
+        }
+        paintFx();
+        c.addView(title("PITCH BEBAS"), mt(4));
+        final TextView readout = txt(String.format(Locale.US, "%.2fx", customPitch), 16, CY, true);
+        c.addView(readout, mt(0));
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(120); sb.setProgress(Math.round((customPitch - 0.6f) * 100));
+        sb.setProgressTintList(ColorStateList.valueOf(CY));
+        sb.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
+                customPitch = 0.6f + p / 100f;
+                readout.setText(String.format(Locale.US, "%.2fx", customPitch));
+                if (!user) return;
+                sp.edit().putInt("voice_fx", -1).apply();
+                paintFx();
+                if (voice.isLive()) voice.setLive(-1, customPitch);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
+        });
+        c.addView(sb, mt(2));
+        c.addView(title("VOLUME KELUARAN"), mt(4));
+        SeekBar vol = new SeekBar(this);
+        vol.setMax(100); vol.setProgress(Math.round((sp.getFloat("voice_gain", 1f) - 0.2f) / 2.3f * 100));
+        vol.setProgressTintList(ColorStateList.valueOf(CY));
+        vol.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
+                float g = 0.2f + p / 100f * 2.3f;
+                sp.edit().putFloat("voice_gain", g).apply();
+                voice.setGain(g);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
+        });
+        c.addView(vol, mt(2));
+        voice.setGain(sp.getFloat("voice_gain", 1f));
+        c.addView(title("REKAM & PUTAR ULANG"), mt(4));
+        LinearLayout r1 = row();
+        ibtn(r1, IconView.MIC, "REC", true, this::requestRec);
+        ibtn(r1, IconView.STOP, "STOP REC", false, () -> {
+            voice.stop();
+            foreground(false);
+            status(voice.hasAudio() ? "Rekaman siap • " + voice.seconds() + " detik" : "Belum ada rekaman", voice.hasAudio() ? OK : WARN);
+        });
+        c.addView(r1, mt(2));
+        LinearLayout r4 = row();
+        ibtn(r4, IconView.PLAY, "PUTAR EFEK", true, this::playVoice);
+        ibtn(r4, IconView.STOP, "STOP PUTAR", false, () -> { voice.stopPlay(); status("Playback dihentikan", MUTE); });
+        c.addView(r4, mt(5));
+        c.addView(note("LIVE: suaramu diubah real-time (jeda sekitar 30 ms) dan keluar di earphone, Bluetooth, atau speaker. Pakai earphone supaya tidak berdengung. Jujur: Android tidak mengizinkan aplikasi biasa menggantikan mikrofon game atau panggilan telepon, itu butuh root atau perangkat audio eksternal. Lewat speaker dekat mic, lawan bicara mendengar efek dan suara asli bersamaan."), mt(6));
+        if (voice.isLive()) status("LIVE aktif • efek " + voiceFxName(), OK);
+    }
+
+    private void launchMicPermission(int purpose) {
+        micFor = purpose;
+        Intent i = new Intent(this, MicPermissionActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        try { startActivity(i); } catch (Exception e) { status("Buka izin mikrofon dari IZIN APP", WARN); }
+    }
+
+    private void requestLive() {
+        if (!hasMic()) {
+            if (Perm.first(this, "mic")) { status("Izinkan mikrofon (sekali saja)…", WARN); launchMicPermission(2); }
+            else status("Izin mikrofon belum aktif • aktifkan di TOOLS > IZIN", WARN);
+            return;
+        }
+        startLive();
+    }
+
+    private void startLive() {
+        foreground(true);
+        String err = voice.startLive(voiceFx(), customPitch);
+        if (err != null) { foreground(false); status(err, BAD); return; }
+        boolean hs = VoiceEngine.hasHeadset(this);
+        status(hs ? "LIVE • efek " + voiceFxName() + " • keluar di earphone" : "LIVE • efek " + voiceFxName() + " • tanpa earphone bisa berdengung", hs ? OK : WARN);
+        addLog("Voice LIVE: " + voiceFxName());
+    }
+
+    private void stopLiveVoice() {
+        if (!voice.isLive()) { status("LIVE tidak aktif", MUTE); return; }
+        voice.stopLive();
+        foreground(false);
+        status("LIVE dihentikan", MUTE);
+        addLog("Voice LIVE berhenti");
+    }
+
+    private void requestRec() {
+        if (!hasMic()) {
+            if (Perm.first(this, "mic")) { status("Izinkan mikrofon (sekali saja)…", WARN); launchMicPermission(1); }
+            else status("Izin mikrofon belum aktif • aktifkan di TOOLS > IZIN", WARN);
+            return;
+        }
+        startRec();
+    }
+
+    private void startRec() {
+        foreground(true);
+        String err = voice.start();
+        if (err != null) { foreground(false); status(err, BAD); return; }
+        ui.removeCallbacks(recTick);
+        ui.post(recTick);
+    }
+
+    private final Runnable recTick = new Runnable() {
+        @Override public void run() {
+            if (!voice.isRecording()) return;
+            status("Merekam… " + voice.seconds() + " dtk • tap STOP REC", WARN);
+            ui.postDelayed(this, 500);
+        }
+    };
+
+    private void playVoice() {
+        String err = voice.play(voiceFx(), customPitch);
+        if (err != null) status(err, WARN); else status("Memutar efek " + voiceFxName(), OK);
+    }
+
+    private void reloadApps() {
+        if (appList == null || loadingApps) return;
+        if (!hasUsageAccess()) {
+            appList.removeAllViews();
+            if (appSummary != null) appSummary.setText("Usage Access belum aktif");
+            LinearLayout b = row(); b.setGravity(Gravity.CENTER); b.setPadding(0, dp(12), 0, dp(12)); b.setBackground(bg(CY, PU, 12, 0));
+            TextView t = txt("IZINKAN USAGE ACCESS", 10, DARK, true);
+            b.addView(t);
+            b.setOnClickListener(v -> open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+            appList.addView(b, mt(4));
+            return;
+        }
+        loadingApps = true;
+        final int gen = ++scanGen;
+        final boolean runningMode = curTab == TAB_APPS;
+        new Thread(() -> {
+            final ArrayList<AppRow> rows = scanApps(runningMode);
+            ui.post(() -> {
+                loadingApps = false;
+                if (gen != scanGen || appList == null) return;
+                lastRows.clear(); lastRows.addAll(rows);
+                renderApps(runningMode);
+            });
+        }).start();
+    }
+
+    private ArrayList<AppRow> scanApps(boolean runningMode) {
+        PackageManager pm = getPackageManager();
+        StorageStatsManager sm = (StorageStatsManager) getSystemService(STORAGE_STATS_SERVICE);
+        UsageStatsManager um = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
+        long now = System.currentTimeMillis();
+        HashMap<String, Long> last = new HashMap<>();
+        try {
+            List<UsageStats> us = um.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 24L * 3600 * 1000, now);
+            if (us != null) for (UsageStats u : us) {
+                Long old = last.get(u.getPackageName());
+                if (old == null || u.getLastTimeUsed() > old) last.put(u.getPackageName(), u.getLastTimeUsed());
+            }
+        } catch (Exception ignored) { }
+        ArrayList<String> pkgs = new ArrayList<>();
+        if (runningMode) {
+            for (Map.Entry<String, Long> en : last.entrySet())
+                if (now - en.getValue() <= 2L * 3600 * 1000 && en.getValue() > 0) pkgs.add(en.getKey());
+        } else {
+            for (ApplicationInfo ai : pm.getInstalledApplications(0)) pkgs.add(ai.packageName);
+        }
+        ArrayList<AppRow> out = new ArrayList<>();
+        for (String pkg : pkgs) {
+            if (pkg.equals(getPackageName())) continue;
+            try {
+                if (runningMode && pm.getLaunchIntentForPackage(pkg) == null) continue;
+                long cache = 0;
+                try {
+                    StorageStats st = sm.queryStatsForPackage(StorageManager.UUID_DEFAULT, pkg, android.os.Process.myUserHandle());
+                    cache = st.getCacheBytes();
+                } catch (Exception ignored) { }
+                if (!runningMode && cache <= 0) continue;
+                String label = String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
+                Long lt = last.get(pkg);
+                out.add(new AppRow(label, pkg, cache, lt == null ? 0 : lt));
+            } catch (Exception ignored) { }
+        }
+        if (runningMode) Collections.sort(out, (x, y) -> Long.compare(y.last, x.last));
+        else Collections.sort(out, (x, y) -> Long.compare(y.cache, x.cache));
+        return out;
+    }
+
+    private void renderApps(boolean runningMode) {
+        if (appList == null) return;
+        appList.removeAllViews();
+        long total = 0;
+        for (AppRow r : lastRows) total += r.cache;
+        if (appSummary != null) appSummary.setText(lastRows.size() + " aplikasi • total cache " + sizeText(total));
+        if (lastRows.isEmpty()) { appList.addView(note(runningMode ? "Tidak ada aplikasi aktif terdeteksi." : "Tidak ada cache terdeteksi."), mt(6)); return; }
+        long now = System.currentTimeMillis();
+        int shown = 0;
+        for (AppRow r : lastRows) {
+            if (shown++ >= 50) break;
+            final AppRow ar = r;
+            LinearLayout item = row();
+            item.setPadding(dp(8), dp(6), dp(5), dp(6));
+            item.setBackground(bg(0xFF1A1A1D, 0xFF0E0E10, 10, 0x22FFFFFF));
+            LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+            TextView nm = txt(ar.label, 10, 0xFFFFFFFF, true); nm.setSingleLine(true); nm.setEllipsize(TextUtils.TruncateAt.END);
+            String sub = "cache " + sizeText(ar.cache);
+            if (runningMode && ar.last > 0) sub += " • " + Math.max(0, (now - ar.last) / 60000) + " mnt lalu";
+            TextView sb = txt(sub, 8, 0xFF9A9AA2, false); sb.setSingleLine(true);
+            col.addView(nm); col.addView(sb);
+            item.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+            if (runningMode) {
+                item.addView(iconBtn(IconView.FLOAT, TXT, () -> launchFloating(ar.pkg, ar.label, 0, true)));
+                item.addView(iconBtn(IconView.STOP, 0xFFFF8080, () -> stopApp(ar.pkg, ar.label)));
+            }
+            item.addView(iconBtn(IconView.CACHE, 0xFFFFFFFF, () -> clearCache(ar.pkg, ar.label), () -> clearCachePerApp(ar.pkg, ar.label)));
+            appList.addView(item, mt(4));
+        }
+    }
+
+    private View iconBtn(int ic, int color, Runnable a) { return iconBtn(ic, color, a, null); }
+
+    private View iconBtn(int ic, int color, Runnable a, Runnable longA) {
+        FrameLayout f = new FrameLayout(this);
+        f.setBackground(bg(0xFF2C2C30, 0xFF18181A, 9, 0x2AFFFFFF));
+        IconView v = new IconView(this).set(ic, color, false);
+        f.addView(v, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        f.setOnClickListener(x -> a.run());
+        if (longA != null) f.setOnLongClickListener(x -> { longA.run(); return true; });
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(32), dp(32));
+        p.leftMargin = dp(4);
+        f.setLayoutParams(p);
+        return f;
+    }
+
+    private void stopApp(String pkg, String label) {
+        try { ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).killBackgroundProcesses(pkg); } catch (Exception ignored) { }
+        if (CleanerService.enabled()) {
+            CleanerService.enqueue(pkg, CleanerService.FORCE_STOP, label);
+            addLog("Antri force stop: " + label);
+            status("STOP " + label + " • diproses…", WARN);
+        } else {
+            status("Permintaan stop dikirim: " + label + " • aktifkan Cleaner untuk Force Stop", WARN);
+        }
+    }
+
+    /** Tahan ikon sapu: bersihkan cache aplikasi ini lewat Info Aplikasi (Cleaner). Membuka halaman Info Aplikasi sebentar. */
+    private void clearCachePerApp(String pkg, String label) {
+        if (CleanerService.enabled()) {
+            CleanerService.enqueue(pkg, CleanerService.CLEAR_CACHE, label);
+            addLog("Antri clear cache (Info Aplikasi): " + label);
+            status("CLEAR cache " + label + " • lewat Info Aplikasi…", WARN);
+        } else {
+            enableCleaner(false);
+        }
+    }
+
+    /** Tap ikon sapu: langsung di floating window, tanpa membuka aplikasi apa pun. */
+    private void clearCache(final String pkg, final String label) {
+        if (reclaiming) { status("Sedang membersihkan…", WARN); return; }
+        reclaiming = true;
+        status("Membersihkan cache " + label + "…", WARN);
+        new Thread(() -> {
+            final long before = CacheEngine.cacheOf(this, pkg);
+            final CacheEngine.Result res = CacheEngine.reclaim(this);
+            final long after = CacheEngine.cacheOf(this, pkg);
+            ui.post(() -> {
+                reclaiming = false;
+                String line;
+                if (!res.ok) line = res.msg + " • coba BERSIHKAN TUNTAS";
+                else if (before >= 0 && after >= 0 && after < before) line = label + ": cache " + sizeText(before) + " menjadi " + sizeText(after);
+                else if (before == 0) line = label + ": tidak ada cache";
+                else if (before > 0 && after >= 0) line = label + ": cache " + sizeText(after) + " ditahan Android • BERSIHKAN TUNTAS, atau tahan ikon sapu";
+                else line = "Cache aplikasi dilepas sistem" + (res.freed > 0 ? " • bebas +" + sizeText(res.freed) : "") + " • aktifkan Usage Access untuk lihat per aplikasi";
+                addLog(line);
+                status(line, OK);
+                if (curTab == TAB_CACHE || curTab == TAB_APPS) reloadApps();
+            });
+        }).start();
+    }
+
+    private void stopAll() {
+        if (lastRows.isEmpty()) { status("Belum ada aplikasi di daftar", WARN); return; }
+        int n = 0;
+        addLog("Mulai force stop " + lastRows.size() + " aplikasi");
+        for (AppRow r : new ArrayList<>(lastRows)) { stopApp(r.pkg, r.label); n++; }
+        status(n + " aplikasi diantrikan untuk STOP", WARN);
+    }
+
+    private String optText() {
+        long t = sp.getLong("last_opt", 0);
+        if (t == 0) return "Belum dioptimalkan • tap OPTIMALKAN PONSEL";
+        long m = Math.max(0, (System.currentTimeMillis() - t) / 60000);
+        String info = sp.getString("last_opt_info", "");
+        return "Dioptimalkan " + (m < 1 ? "baru saja" : m + " mnt lalu") + (info.isEmpty() ? "" : " • " + info);
+    }
+
+    private volatile boolean optimizing;
+
+    /** OPTIMALKAN PONSEL: berjalan penuh di dalam floating window (RAM + cache semua aplikasi), tidak membuka aplikasi lain. */
+    private void optimizePhone() {
+        if (optimizing || reclaiming) { status("Sedang berjalan…", WARN); return; }
+        optimizing = true;
+        status("Mengoptimalkan ponsel…", WARN);
+        addLog("Optimalkan ponsel (langsung, tanpa buka aplikasi lain)");
+        new Thread(() -> {
+            final OptimizeEngine.Report rep = OptimizeEngine.run(this, line -> ui.post(() -> { addLog(line); status(line, WARN); }));
+            ui.post(() -> {
+                optimizing = false;
+                addLog(rep.summary);
+                status(rep.summary, rep.ok ? OK : WARN);
+                if (optLine != null) optLine.setText(optText());
+                refresh();
+                if (curTab == TAB_CACHE || curTab == TAB_APPS) reloadApps();
+            });
+        }).start();
+    }
+
+    private volatile boolean reclaiming;
+
+    private long totalCacheNow() {
+        if (!hasUsageAccess()) return -1;
+        long t = 0;
+        for (AppRow r : scanApps(false)) t += r.cache;
+        return t;
+    }
+
+    /** Satu tap, langsung di floating window: sistem melepas cache semua aplikasi sekaligus, tanpa pindah ke aplikasi lain. */
+    private void clearAllCache() {
+        if (reclaiming) { status("Sedang membersihkan…", WARN); return; }
+        reclaiming = true;
+        status("Membersihkan cache semua aplikasi…", WARN);
+        addLog("Clear cache semua aplikasi (langsung)");
+        new Thread(() -> {
+            final long before = totalCacheNow();
+            final CacheEngine.Result res = CacheEngine.reclaim(this);
+            final long after = totalCacheNow();
+            ui.post(() -> {
+                reclaiming = false;
+                if (!res.ok) { addLog(res.msg); status(res.msg + " • coba BERSIHKAN TUNTAS", WARN); return; }
+                String line;
+                if (before >= 0 && after >= 0) line = "Cache " + sizeText(before) + " menjadi " + sizeText(after) + " • bebas +" + sizeText(res.freed);
+                else line = res.freed > 0 ? "Ruang bebas bertambah " + sizeText(res.freed) : res.msg;
+                addLog(line);
+                status(line, OK);
+                if (after > 20L * 1024 * 1024) addLog("Sisa cache " + sizeText(after) + " • BERSIHKAN TUNTAS untuk lebih tuntas");
+                if (curTab == TAB_CACHE || curTab == TAB_APPS) reloadApps();
+            });
+        }).start();
+    }
+
+    /**
+     * BERSIHKAN TUNTAS: dialog resmi Android "bersihkan cache semua aplikasi", dikonfirmasi otomatis oleh Cleaner.
+     * Satu dialog untuk semua aplikasi, tidak ada halaman Info Aplikasi. Butuh Android 11+ dan Akses semua file (sekali).
+     */
+    private void systemClean() {
+        if (Build.VERSION.SDK_INT < 30) { status("Bersihkan tuntas butuh Android 11+ • pakai CLEAR CACHE SEKARANG", WARN); return; }
+        if (!hasAllFiles()) {
+            if (Perm.first(this, "allfiles")) {
+                open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+                status("Izinkan 'Akses semua file' (sekali), lalu tap lagi", WARN);
+            } else status("Akses semua file belum aktif • aktifkan di TOOLS > IZIN", WARN);
+            return;
+        }
+        if (sysCleaning) { status("Sedang berjalan…", WARN); return; }
+        sysCleaning = true;
+        status(CleanerService.enabled() ? "Membersihkan tuntas… dikonfirmasi otomatis" : "Dialog sistem muncul • tap Hapus/Clear (aktifkan IMZYY Cleaner agar otomatis)", WARN);
+        addLog("Bersihkan tuntas (dialog sistem)");
+        new Thread(() -> {
+            sysBefore = totalCacheNow();
+            ui.post(() -> {
+                Intent i = new Intent(this, CacheClearActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                try { startActivity(i); }
+                catch (Exception e) { sysCleaning = false; status("Gagal membuka dialog pembersihan sistem", BAD); }
+            });
+        }).start();
+    }
+
+    private void onSystemCleanDone(final int code) {
+        new Thread(() -> {
+            final long after = totalCacheNow();
+            ui.post(() -> {
+                sysCleaning = false;
+                String line;
+                if (code == android.app.Activity.RESULT_OK) {
+                    line = sysBefore >= 0 && after >= 0 ? "Cache " + sizeText(sysBefore) + " menjadi " + sizeText(after) : "Cache semua aplikasi dibersihkan sistem";
+                } else if (code == -2) {
+                    line = "Firmware ini tidak punya dialog bersihkan cache sistem • pakai CLEAR CACHE SEKARANG";
+                } else {
+                    line = "Dibatalkan atau ditolak sistem • tap lagi, atau pakai CLEAR CACHE SEKARANG";
+                }
+                addLog(line);
+                status(line, code == android.app.Activity.RESULT_OK ? OK : WARN);
+                if (curTab == TAB_CACHE || curTab == TAB_APPS) reloadApps();
+            });
+        }).start();
+    }
+
+    /** PER APP: bersihkan per aplikasi lewat Cleaner (membuka Info Aplikasi satu per satu, lebih tuntas tapi lebih lama). */
+    private void deepClean() {
+        if (!CleanerService.enabled()) { enableCleaner(false); return; }
+        if (CleanerService.pending() > 0) { status("Pembersihan sedang berjalan…", WARN); return; }
+        status("Memindai cache semua aplikasi…", WARN);
+        new Thread(() -> {
+            final boolean usage = hasUsageAccess();
+            final ArrayList<AppRow> rows = new ArrayList<>();
+            if (usage) {
+                for (AppRow r : scanApps(false)) if (r.cache >= MIN_CACHE_BYTES) rows.add(r);
+            } else {
+                PackageManager pm = getPackageManager();
+                for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
+                    if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 || ai.packageName.equals(getPackageName()) || pm.getLaunchIntentForPackage(ai.packageName) == null) continue;
+                    rows.add(new AppRow(String.valueOf(pm.getApplicationLabel(ai)), ai.packageName, 0, 0));
+                }
+            }
+            ui.post(() -> {
+                if (rows.isEmpty()) { status("Tidak ada cache yang perlu dibersihkan", OK); return; }
+                addLog("Mulai clear cache " + rows.size() + " aplikasi");
+                for (AppRow r : rows) CleanerService.enqueue(r.pkg, CleanerService.CLEAR_CACHE, r.label);
+                status(rows.size() + " aplikasi dibersihkan otomatis…", WARN);
+            });
+        }).start();
+    }
+
+    private void onCleaner(String msg, boolean ok, boolean done) {
+        String prog = CleanerService.total() > 1 ? " (" + CleanerService.done() + "/" + CleanerService.total() + ")" : "";
+        addLog(msg + prog);
+        status(msg + prog + (done ? "" : "…"), ok ? OK : WARN);
+        if (optLine != null) optLine.setText(optText());
+        if (done && (curTab == TAB_APPS || curTab == TAB_CACHE)) reloadApps();
+    }
+
+    private void floatAll() {
+        final ArrayList<String> favs = getFavs();
+        if (favs.isEmpty()) { status("Tambah aplikasi dulu", WARN); return; }
+        closePanel();
+        for (int i = 0; i < favs.size(); i++) {
+            final int at = i; final String pkg = favs.get(i);
+            ui.postDelayed(() -> launchFloating(pkg, labelOf(pkg), at, false), i * 500L);
+        }
+    }
+
+    /** Buka aplikasi di jendela mengambang (freeform). Ukuran dari pilihan KECIL/SEDANG/BESAR, bertumpuk rapi per urutan. */
+    private void launchFloating(String pkg, String label, int idx, boolean closeAfter) {
+        if (pkg == null || pkg.isEmpty()) { status("Pilih game/aplikasi dulu", WARN); return; }
+        Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (li == null) { status("Aplikasi tidak bisa dibuka", WARN); return; }
+        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        boolean land = m.widthPixels > m.heightPixels;
+        int sz = sp.getInt("float_size", 0); // 0 sedang, 1 kecil, 2 besar
+        float[] pw = land ? new float[]{.5f, .38f, .66f} : new float[]{.80f, .62f, .94f};
+        float[] ph = land ? new float[]{.80f, .62f, .92f} : new float[]{.46f, .34f, .62f};
+        int w = (int) (m.widthPixels * pw[sz]), h = (int) (m.heightPixels * ph[sz]);
+        int off = (idx % 4) * dp(26);
+        int l = clamp((m.widthPixels - w) / 2 + off - dp(26), 0, m.widthPixels - w);
+        int t = clamp((int) (m.heightPixels * .08f) + off, 0, m.heightPixels - h);
+        ActivityOptions o = ActivityOptions.makeBasic();
+        o.setLaunchBounds(new Rect(l, t, l + w, t + h));
+        boolean freeform = false;
+        try { ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class).invoke(o, 5); freeform = true; } catch (Throwable ignored) { }
+        try {
+            startActivity(li, o.toBundle());
+            addLog("Jendela: " + label);
+            if (closeAfter) closePanel();
+        } catch (Exception e) {
+            status("Gagal membuka jendela mengambang", BAD);
+            return;
+        }
+        if (!freeform && status != null) status("Dibuka: " + label + " • aktifkan jendela bentuk bebas di Opsi Pengembang", WARN);
+    }
+
+    // ------------------------------------------------------------ live stats
+    private ActivityManager.MemoryInfo mem() {
+        ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
+        ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m);
+        return m;
+    }
+
+    private void refresh() {
+        if (panel == null || curTab != 0 || tRam == null) return;
+        ActivityManager.MemoryInfo mi = mem();
+        int used = (int) (100 - mi.availMem * 100 / Math.max(1, mi.totalMem));
+        tRam.setText(used + "%"); tRam.setTextColor(used > 85 ? BAD : used > 70 ? WARN : OK);
+        if (barFill != null && barRest != null) {
+            ((LinearLayout.LayoutParams) barFill.getLayoutParams()).weight = Math.max(1, used);
+            ((LinearLayout.LayoutParams) barRest.getLayoutParams()).weight = Math.max(1, 100 - used);
+            barFill.requestLayout();
+        }
+        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (b != null) {
+            int lv = b.getIntExtra("level", 0) * 100 / Math.max(1, b.getIntExtra("scale", 100));
+            float t = b.getIntExtra("temperature", 0) / 10f;
+            tBat.setText(lv + "%"); tTemp.setText(t + "°"); tTemp.setTextColor(t >= 42 ? BAD : t >= 38 ? WARN : OK);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            int ts = ((PowerManager) getSystemService(POWER_SERVICE)).getCurrentThermalStatus();
+            tTherm.setText(ts <= 0 ? "COOL" : ts == 1 ? "WARM" : ts == 2 ? "WARM+" : ts == 3 ? "HOT" : "CRIT");
+            tTherm.setTextColor(ts <= 0 ? OK : ts <= 2 ? WARN : BAD);
+        } else tTherm.setText("N/A");
+    }
+
+    // ------------------------------------------------------------ actions
+    private int killBg() {
+        if (Build.VERSION.SDK_INT >= 34) return 0;
+        PackageManager pm = getPackageManager();
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        int n = 0;
+        for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            String p = r.activityInfo.packageName;
+            if (p.equals(getPackageName()) || (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+            am.killBackgroundProcesses(p); n++;
+        }
+        return n;
+    }
+
+    private boolean thermalBlocked() {
+        if (!sp.getBoolean("thermal_guard", false)) return false;
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        float temp = battery == null ? 0 : battery.getIntExtra("temperature", 0) / 10f;
+        if (temp >= 44f) { status("THERMAL GUARD: ditahan • suhu " + temp + "°C", WARN); return true; }
+        if (temp >= 42f) status("THERMAL GUARD: suhu tinggi " + temp + "°C", WARN);
+        return false;
+    }
+
+    private void boost(final int mode) { // 0 = turbo, 1 = RAM only, 2 = cache only
+        if (thermalBlocked()) return;
+        status("Boosting…", WARN);
+        new Thread(() -> {
+            long before = mem().availMem;
+            int n = mode < 2 ? killBg() : 0;
+            long kb = 0;
+            if (mode != 1) { kb = fileSize(getCacheDir()) >> 10; wipe(getCacheDir()); }
+            try { Thread.sleep(900); } catch (Exception ignored) { }
+            final long mb = Math.max(0, (mem().availMem - before) >> 20);
+            final int fn = n; final long fk = kb;
+            ui.post(() -> {
+                if (mode == 0) {
+                    awake(true);
+                    NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                    if (nm.isNotificationPolicyAccessGranted() && !sp.getBoolean("dnd", false)) dnd(true);
+                    if (TouchEngine.canApply(FloatingService.this) && !sp.getBoolean("touch_profile", false)) touchBoost(true, false);
+                    paintAll();
+                }
+                String note = Build.VERSION.SDK_INT >= 34 ? "proses app lain dibatasi Android 14+" : fn + " permintaan proses";
+                String message;
+                if (mode == 1) message = "RAM • " + note + " • ~" + mb + " MB";
+                else if (mode == 2) message = "CACHE IMZYY " + fk + " KB dibersihkan";
+                else message = "TURBO selesai • " + note + " • ~" + mb + " MB • " + fk + " KB";
+                status(message, OK);
+                refresh();
+            });
+        }).start();
+    }
+
+    private void ping() {
+        status("Mengetes latency…", WARN);
+        new Thread(() -> {
+            long best = 9999, tot = 0; int good = 0;
+            for (int i = 0; i < 3; i++) {
+                try {
+                    long t0 = SystemClock.elapsedRealtime();
+                    HttpURLConnection conn = (HttpURLConnection) new URL("https://www.google.com/generate_204").openConnection();
+                    conn.setConnectTimeout(3000); conn.setReadTimeout(3000); conn.getResponseCode(); conn.disconnect();
+                    long d = SystemClock.elapsedRealtime() - t0;
+                    best = Math.min(best, d); tot += d; good++;
+                } catch (Exception ignored) { }
+            }
+            final String m = good == 0 ? "Tidak ada internet" : "Ping rata-rata " + (tot / good) + " ms • terbaik " + best + " ms";
+            final int col = good == 0 ? BAD : OK;
+            ui.post(() -> status(m, col));
+        }).start();
+    }
+
+    private void dnd(boolean on) {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (!nm.isNotificationPolicyAccessGranted()) {
+            sp.edit().putBoolean("dnd", false).apply();
+            if (Perm.first(this, "dnd")) {
+                open(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
+                status("Izinkan akses DND (sekali), lalu tap lagi", WARN);
+            } else status("Akses DND belum aktif • lewati, atau REFRESH IZIN di TOOLS", WARN);
+            return;
+        }
+        if (on) {
+            sp.edit().putInt("prevf", nm.getCurrentInterruptionFilter()).putBoolean("dnd", true).apply();
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS);
+            status("DND aktif (alarm tetap bunyi)", OK);
+        } else {
+            nm.setInterruptionFilter(sp.getInt("prevf", NotificationManager.INTERRUPTION_FILTER_ALL));
+            sp.edit().putBoolean("dnd", false).apply();
+            status("DND dikembalikan", MUTE);
+        }
+    }
+
+    private void bright(boolean on) {
+        if (!Settings.System.canWrite(this)) {
+            sp.edit().putBoolean("bright", false).apply();
+            askWrite();
+            return;
+        }
+        ContentResolver cr = getContentResolver();
+        try {
+            if (on) {
+                sp.edit().putInt("pb", Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128))
+                        .putInt("pm", Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)).putBoolean("bright", true).apply();
+                Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, 0);
+                Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, 255);
+                status("Brightness maksimal", OK);
+            } else {
+                Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, sp.getInt("pb", 128));
+                Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, sp.getInt("pm", 0));
+                sp.edit().putBoolean("bright", false).apply();
+                status("Brightness dikembalikan", MUTE);
+            }
+        } catch (Exception e) { status("Gagal ubah brightness", BAD); }
+    }
+
+    private void paintFps() {
+        int sel = sp.getInt("fps", -1);
+        for (int i = 0; i < fpsBtns.size(); i++) {
+            TextView t = fpsBtns.get(i); boolean on = TARGETS[i] == sel;
+            t.setTextColor(on ? DARK : TXT);
+            t.setBackground(on ? bg(CY, PU, 11, 0) : bg(0xFF262629, 0xFF161618, 11, 0x33FFFFFF));
+        }
+    }
+
+    private void preferOnWindows(int hz) {
+        try {
+            FpsEngine.prefer(bp, this, hz); pushBubble();
+            if (panel != null && pp != null) { FpsEngine.prefer(pp, this, hz); wm.updateViewLayout(panel, pp); }
+        } catch (Exception ignored) { }
+    }
+
+    private void setFps(final int target) {
+        final int hz = FpsEngine.pick(this, target);
+        if (!FpsEngine.apply(this, hz)) {
+            askWrite();
+            return;
+        }
+        sp.edit().putInt("fps", target).apply();
+        preferOnWindows(hz);
+        paintFps(); status("Menerapkan " + hz + " Hz…", WARN);
+        ui.postDelayed(() -> { String m = FpsEngine.verify(this, target, hz); status(m, m.startsWith("Layar berjalan") ? OK : WARN); }, 900);
+    }
+
+    private void applyRenderProfile() {
+        int profile = sp.getInt("render_profile", 0);
+        if (profile == 0) {
+            FpsEngine.reset(this);
+            status("SYSTEM AUTO: refresh rate dikembalikan", OK);
+            return;
+        }
+        List<Integer> rates = FpsEngine.rates(this);
+        if (rates.isEmpty()) { status("Mode refresh rate tidak terbaca", WARN); return; }
+        int target = profile == 1 ? rates.get(0) : profile == 2 ? FpsEngine.pick(this, 60) : rates.get(rates.size() - 1);
+        if (!FpsEngine.apply(this, target)) {
+            askWrite();
+            return;
+        }
+        sp.edit().putInt("fps", target).apply();
+        preferOnWindows(target);
+        paintFps();
+        status("Profil diterapkan • " + target + " Hz", OK);
+    }
+
+    private void startGameSession() {
+        String pkg = sp.getString("saved_game_package", "");
+        if (pkg.isEmpty()) { pageGamePicker(); return; }
+        if (thermalBlocked()) return;
+        status("Menyiapkan sesi game…", WARN);
+        applyRenderProfile();
+        boost(0);
+        netBoost(false);
+        ui.postDelayed(this::launchSavedGame, 1500);
+    }
+
+    private void launchSavedGame() {
+        String pkg = sp.getString("saved_game_package", "");
+        if (pkg.isEmpty()) return;
+        Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launch == null) { status("Game tidak ditemukan. Pilih ulang.", WARN); return; }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(launch);
+    }
+
+    private void awake(boolean on) { sp.edit().putBoolean("awake", on).apply(); applyAwake(); }
+
+    private void applyAwake() {
+        boolean on = sp.getBoolean("awake", false);
+        for (WindowManager.LayoutParams p : new WindowManager.LayoutParams[]{bp, pp}) {
+            if (p == null) continue;
+            if (on) p.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON; else p.flags &= ~WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        }
+        try {
+            pushBubble();
+            if (panel != null && pp != null) wm.updateViewLayout(panel, pp);
+        } catch (Exception ignored) { }
+    }
+
+    /** Rotasi layar: posisi dihitung dari rasio tersimpan, bukan ditarik ke tepi. */
+    private void reflow() {
+        if (wm == null || bp == null) return;
+        if (panel == null) {
+            bp.x = Math.round(sp.getFloat("bxr", 0f) * sw());
+            bp.y = Math.round(sp.getFloat("byr", .3f) * sh());
+        }
+        clampBubble();
+        if (panel != null && pp != null) {
+            int[] sz = panelSize();
+            pp.width = sz[0]; pp.height = sz[1];
+            pp.x = clamp(Math.round(sp.getFloat("bxr", 0f) * sw()), 0, sw() - sz[0]);
+            pp.y = clamp(Math.round(sp.getFloat("byr", .3f) * sh()), 0, sh() - sz[1]);
+            bp.x = pp.x; bp.y = pp.y; clampBubble();
+            try { wm.updateViewLayout(panel, pp); } catch (Exception ignored) { }
+        } else pushBubble();
+    }
+
+    private long fileSize(File f) {
+        if (!f.exists()) return 0;
+        if (f.isFile()) return f.length();
+        long n = 0; File[] a = f.listFiles();
+        if (a != null) for (File x : a) n += fileSize(x);
+        return n;
+    }
+
+    private void wipe(File f) {
+        if (!f.exists()) return;
+        if (f.isDirectory()) { File[] a = f.listFiles(); if (a != null) for (File x : a) wipe(x); }
+        if (!f.equals(getCacheDir())) f.delete();
+    }
+}
