@@ -919,7 +919,7 @@ public class FloatingService extends Service {
         for (int i = 0; i < skins.length; i++) {
             final int skin = i;
             TextView item = txt(skins[i], 9, 0xFFEDEDF0, true); item.setPadding(dp(8), dp(9), dp(8), dp(9));
-            item.setBackground(bg(0xFF29292F, 11, 0x1AFFFFFF));
+            item.setBackground(bg(0xFF29292F, 0xFF29292F, 11, 0x1AFFFFFF));
             item.setOnClickListener(v -> playArcadeFx(skin)); box.addView(item, mt(5));
         }
         TextView hide = txt("HIDE FX BUBBLE", 8, 0xFFFFB8B8, true); hide.setGravity(Gravity.CENTER); hide.setPadding(dp(8), dp(9), dp(8), dp(9));
