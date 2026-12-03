@@ -1,6 +1,7 @@
 package com.imzyyknox.gameturbo;
 
 import android.animation.ValueAnimator;
+import android.view.animation.LinearInterpolator;
 import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.AlarmManager;
@@ -32,8 +33,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioManager;
-import android.media.ToneGenerator;
+
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -50,6 +50,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -70,7 +71,7 @@ import java.util.Map;
 import rikka.shizuku.Shizuku;
 
 /**
- * IMZYY KNOX Game Turbo v8.4 - floating performance hub hitam dengan aksen merah. Semua fitur jalan langsung dari sini.
+ * IMZYY KNOX Game Turbo v8.5 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
  * Posisi bubble dan panel selalu sinkron dan tersimpan (tidak balik ke posisi lama),
  * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
  */
@@ -80,8 +81,8 @@ public class FloatingService extends Service {
     private static final ArrayList<String> LOG = new ArrayList<>();
 
     // Palet monokrom: hitam, putih, abu-abu.
-    private static final int CY = 0xFFF4F4F6, BL = 0xFFC8C8CE, PU = 0xFF86868E, OK = 0xFFFFFFFF, WARN = 0xFFBDBDC4, BAD = 0xFFFF6464, MUTE = 0xFF8B8B93;
-    private static final int TXT = 0xFFEDEDF0, DARK = 0xFF050505, ACC = 0xFFFF594D;
+    private static final int CY = 0xFFF4F4F6, BL = 0xFFC8C8CE, PU = 0xFF86868E, OK = 0xFFFFFFFF, WARN = 0xFFBDBDC4, BAD = 0xFFE5E5E8, MUTE = 0xFF8B8B93;
+    private static final int TXT = 0xFFF4F4F6, DARK = 0xFF050505, ACC = 0xFFFFFFFF;
     private static final int[] TARGETS = {10, 30, 60, 90, 0};
     private static final int[] TAB_ICON = {IconView.BOLT, IconView.FPS, IconView.STYLE, IconView.TOOLS, IconView.FLOAT, IconView.CACHE, IconView.MIC, IconView.GPU, IconView.PING, IconView.SHIELD, IconView.INFO};
     private static final String[] TAB_NAME = {"HOME", "FPS", "PIXEL", "TOOLS", "JENDELA", "CACHE", "VOICE", "GPU", "NET", "SYSTEM"};
@@ -99,7 +100,7 @@ public class FloatingService extends Service {
     private View activationBanner;
     private View arcadeFxBubble, arcadeFxMenu, arcadeFxBurst;
     private WindowManager.LayoutParams fxParams;
-    private ToneGenerator arcadeTone;
+    private ArcadeSoundEngine arcadeSounds;
     private String lastDetectedGamePackage = "";
     private TextView status;
     private LinearLayout panel;
@@ -140,6 +141,7 @@ public class FloatingService extends Service {
         @Override public void run() {
             tickCount++;
             refresh();
+            refreshWritePermissionBanner();
             if ((curTab == TAB_APPS || curTab == TAB_CACHE) && tickCount % 10 == 0 && CleanerService.pending() == 0) reloadApps();
             ui.postDelayed(this, 2000);
         }
@@ -188,6 +190,7 @@ public class FloatingService extends Service {
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
         Shizuku.addBinderReceivedListener(shizukuBinderReceived);
         Shizuku.addBinderDeadListener(shizukuBinderDead);
+        try { arcadeSounds = new ArcadeSoundEngine(this); } catch (Throwable ignored) { arcadeSounds = null; }
         IntentFilter cfg = new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(orientationReceiver, cfg, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(orientationReceiver, cfg);
@@ -196,7 +199,8 @@ public class FloatingService extends Service {
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
         if (sp.getBoolean("pixel_overlay", false)) showPixelOverlay();
         showBubble();
-        if (sp.getBoolean("fx_enabled", false) && !sp.getBoolean("fx_hidden", false)) showArcadeFxBubble();
+        if (!sp.contains("fx_enabled")) sp.edit().putBoolean("fx_enabled", true).apply();
+        if (sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)) showArcadeFxBubble();
         ui.postDelayed(overlayWatchdog, 4500);
         ui.postDelayed(foregroundGameMonitor, 2800);
         if (sp.getBoolean("panel_open", false) && Settings.canDrawOverlays(this)) ui.postDelayed(this::openPanel, 300);
@@ -326,7 +330,7 @@ public class FloatingService extends Service {
     private TextView txt(String s, int sz, int c, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s); t.setTextSize(sz); t.setTextColor(c);
-        t.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+        t.setTypeface(Typeface.create(bold ? "sans-serif-black" : "sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
         return t;
     }
 
@@ -370,8 +374,20 @@ public class FloatingService extends Service {
 
     /** Permintaan otomatis izin "Ubah setelan sistem": hanya SEKALI. Setelah itu cukup pemberitahuan. */
     private void askWrite() {
-        if (Perm.first(this, "write")) openWriteSettings();
-        else status("Izin 'Ubah setelan sistem' belum aktif • aktifkan di TOOLS > IZIN", WARN);
+        // Re-check the live special AppOp every time. If it is still off, reopen the exact
+        // per-app access screen instead of leaving the user stuck behind a one-shot prompt flag.
+        if (Settings.System.canWrite(this)) {
+            if (status != null) status("SIAP", OK);
+            return;
+        }
+        status("IZIN SISTEM", WARN);
+        openWriteSettings();
+    }
+
+    private void refreshWritePermissionBanner() {
+        if (status == null || !Settings.System.canWrite(this)) return;
+        CharSequence current = status.getText();
+        if (current != null && current.toString().toLowerCase(Locale.ROOT).contains("izin")) status("SIAP", OK);
     }
 
     private boolean hasAllFiles() { return Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager(); }
@@ -397,13 +413,14 @@ public class FloatingService extends Service {
 
     private TextView note(String s) {
         TextView t = txt(s, 8, MUTE, false);
-        t.setLineSpacing(0, 1.12f);
+        t.setVisibility(View.GONE);
+        t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return t;
     }
 
     private View sheen() {
         View v = new View(this);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0x00FF594D, 0xAAFF776C, 0x00FF594D});
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0x00FF594D, 0xAAFFFFFF, 0x00FF594D});
         v.setBackground(g);
         v.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
         return v;
@@ -449,7 +466,7 @@ public class FloatingService extends Service {
     private void bigButton(LinearLayout parent, int ic, String s, Runnable a, boolean primary) {
         LinearLayout b = row(); b.setGravity(Gravity.CENTER); b.setPadding(0, dp(12), 0, dp(12));
         int fg = primary ? 0xFFFFFFFF : TXT;
-        b.setBackground(primary ? bg(ACC, 0xFFB52C2A, 14, 0) : bg(0xFF232326, 0xFF121214, 14, 0x44FFFFFF));
+        b.setBackground(primary ? bg(ACC, 0xFF5C5C63, 14, 0) : bg(0xFF232326, 0xFF121214, 14, 0x44FFFFFF));
         b.addView(icon(ic, 15, fg));
         TextView t = txt(s, 11, fg, true); t.setLetterSpacing(.1f); t.setPadding(dp(7), 0, 0, 0);
         b.addView(t);
@@ -461,7 +478,7 @@ public class FloatingService extends Service {
         for (int i = 0; i < chips.size(); i++) {
             TextView t = chips.get(i); boolean on = i == sel;
             t.setTextColor(on ? 0xFFFFFFFF : TXT);
-            t.setBackground(on ? bg(ACC, 0xFFB52C2A, 10, 0) : bg(0xFF262629, 0xFF161618, 10, 0x2AFFFFFF));
+            t.setBackground(on ? bg(ACC, 0xFF5C5C63, 10, 0) : bg(0xFF262629, 0xFF161618, 10, 0x2AFFFFFF));
         }
     }
 
@@ -483,7 +500,7 @@ public class FloatingService extends Service {
     }
 
     private void toggle(LinearLayout r, final String key, final String label, boolean first) {
-        TextView t = txt(label, 9, 0xFF9C9CA4, true);
+        TextView t = txt(label, 9, 0xFFBFC0C7, true);
         t.setGravity(Gravity.CENTER); t.setPadding(dp(3), dp(10), dp(3), dp(10)); t.setMaxLines(1);
         t.setTag(new String[]{key, label});
         t.setOnClickListener(v -> {
@@ -499,8 +516,8 @@ public class FloatingService extends Service {
         String[] k = (String[]) t.getTag();
         boolean on = sp.getBoolean(k[0], false);
         t.setText(k[1]);
-        t.setTextColor(on ? 0xFFFFFFFF : 0xFF9C9CA4);
-        t.setBackground(on ? bg(ACC, 0xFFB52C2A, 11, 0) : bg(0xFF161618, 0xFF0C0C0D, 11, 0x2AFFFFFF));
+        t.setTextColor(on ? 0xFFFFFFFF : 0xFFBFC0C7);
+        t.setBackground(on ? bg(ACC, 0xFF5C5C63, 11, 0) : bg(0xFF161618, 0xFF0C0C0D, 11, 0x2AFFFFFF));
     }
 
     private void paintAll() { for (TextView t : toggles) paintToggle(t); }
@@ -508,7 +525,7 @@ public class FloatingService extends Service {
     private void tintSwitch(Switch sw) {
         int[][] st = {{android.R.attr.state_checked}, {}};
         sw.setThumbTintList(new ColorStateList(st, new int[]{0xFFFFFFFF, 0xFF9A9AA2}));
-        sw.setTrackTintList(new ColorStateList(st, new int[]{0xFFFF594D, 0xFF2C2C30}));
+        sw.setTrackTintList(new ColorStateList(st, new int[]{0xFFFFFFFF, 0xFF2C2C30}));
     }
 
     private void smartSwitch(LinearLayout parent, final String key, int ic, String name, String detail) {
@@ -519,8 +536,7 @@ public class FloatingService extends Service {
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(15), dp(15)); ilp.rightMargin = dp(8);
         item.addView(iv, ilp);
         LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(txt(name, 9, 0xFFF5F5F7, true));
-        col.addView(txt(detail, 7, MUTE, false));
+        col.addView(txt(name, 10, 0xFFF5F5F7, true));
         final Switch sw = new Switch(this);
         tintSwitch(sw);
         sw.setChecked(sp.getBoolean(key, false));
@@ -579,7 +595,7 @@ public class FloatingService extends Service {
         if (bubble != null && bubble.isAttachedToWindow()) return;
         int s = bsz();
         FrameLayout b = new FrameLayout(this);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFFFF685C, 0xFF171113, 0xFF050505});
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF45454B, 0xFF17171B, 0xFF050505});
         g.setShape(GradientDrawable.OVAL); g.setStroke(dp(1), 0xCCFF8A80);
         b.setBackground(g);
         b.setElevation(dp(7));
@@ -643,8 +659,8 @@ public class FloatingService extends Service {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(11), dp(9), dp(11), dp(8));
-        GradientDrawable shell = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF51A1A1D, 0xF5060607, 0xF5000000});
-        shell.setCornerRadius(dp(22)); shell.setStroke(dp(1), 0x66FF756B);
+        GradientDrawable shell = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF51A1A1D, 0xF509090B, 0xF5000000});
+        shell.setCornerRadius(dp(22)); shell.setStroke(dp(1), 0x66FFFFFF);
         box.setBackground(shell);
         box.setElevation(dp(14));
 
@@ -655,13 +671,13 @@ public class FloatingService extends Service {
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(26), dp(26)); llp.rightMargin = dp(9);
         LinearLayout titles = new LinearLayout(this); titles.setOrientation(LinearLayout.VERTICAL);
         TextView t1 = txt("GAME TURBO", 13, 0xFFFFFFFF, true); t1.setLetterSpacing(.14f);
-        TextView t2 = txt("IMZYY KNOX  •  TAHAN & GESER", 7, MUTE, false); t2.setLetterSpacing(.1f);
+        TextView t2 = txt("IMZYY KNOX  •  GALAXY EDITION", 7, MUTE, true); t2.setLetterSpacing(.1f);
         titles.addView(t1); titles.addView(t2);
         logo.setOnClickListener(v -> showTab(TAB_INFO));
         head.addView(logo, llp); head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         IconView min = new IconView(this).set(IconView.MIN, TXT, false);
         min.setPadding(dp(5), dp(5), dp(5), dp(5)); min.setOnClickListener(v -> closePanel());
-        IconView close = new IconView(this).set(IconView.CLOSE, 0xFFFF8080, false);
+        IconView close = new IconView(this).set(IconView.CLOSE, 0xFFFFFFFF, false);
         close.setPadding(dp(5), dp(5), dp(5), dp(5));
         close.setOnClickListener(v -> closePanel());
         head.addView(min, new LinearLayout.LayoutParams(dp(30), dp(30)));
@@ -697,33 +713,45 @@ public class FloatingService extends Service {
         status.setBackground(bg(0xFF1D1D20, 0xFF111113, 10, 0x22FFFFFF));
         box.addView(status, mt(6));
 
-        content = new FrameLayout(this);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, 0, 1);
-        clp.topMargin = dp(4);
-        box.addView(content, clp);
-
-        box.addView(sheen());
-        // bottom icon navigation (ikon buatan sendiri, tanpa emoji)
-        LinearLayout nav = row();
-        nav.setPadding(0, dp(6), 0, 0);
+        // Left-side vertical rail, Redmi-style. The actual page stays on the right.
+        LinearLayout body = row();
+        body.setGravity(Gravity.FILL);
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.VERTICAL);
+        nav.setGravity(Gravity.CENTER);
+        nav.setPadding(dp(2), dp(3), dp(2), dp(3));
+        nav.setBackground(bg(0xFF0B0B0D, 0xFF050506, 12, 0x22FFFFFF));
         navItems.clear();
+        String[] shortNames = {"HOME", "FPS", "PIX", "TOOL", "WIN", "CACH", "VOICE", "GPU", "NET", "SYS"};
         for (int i = 0; i < TAB_NAME.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL); item.setGravity(Gravity.CENTER);
-            item.setPadding(0, dp(6), 0, dp(5));
+            item.setPadding(dp(1), dp(2), dp(1), dp(2));
             IconView ic = new IconView(this).set(TAB_ICON[i], MUTE, false);
-            item.addView(ic, new LinearLayout.LayoutParams(dp(18), dp(18)));
-            TextView lb = txt(TAB_NAME[i], 6, MUTE, true);
-            lb.setLetterSpacing(.04f); lb.setSingleLine(true);
+            item.addView(ic, new LinearLayout.LayoutParams(dp(17), dp(17)));
+            TextView lb = txt(shortNames[i], 6, MUTE, true);
+            lb.setGravity(Gravity.CENTER); lb.setSingleLine(true); lb.setLetterSpacing(-.02f);
             item.addView(lb);
+            item.setContentDescription(TAB_NAME[i]);
             item.setOnClickListener(v -> showTab(idx));
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i > 0) nlp.leftMargin = dp(2);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, 0, 1f);
+            nlp.topMargin = dp(1); nlp.bottomMargin = dp(1);
             nav.addView(item, nlp);
             navItems.add(item);
         }
-        box.addView(nav);
+        LinearLayout.LayoutParams nvp = new LinearLayout.LayoutParams(dp(44), -1);
+        nvp.rightMargin = dp(7);
+        body.addView(nav, nvp);
+
+        content = new FrameLayout(this);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -1, 1f);
+        clp.topMargin = dp(2); clp.bottomMargin = dp(2);
+        body.addView(content, clp);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        bodyLp.topMargin = dp(5);
+        bodyLp.bottomMargin = dp(4);
+        box.addView(body, bodyLp);
 
         panel = box;
         pp = lp(sz[0], sz[1]);
@@ -778,7 +806,7 @@ public class FloatingService extends Service {
         for (int i = 0; i < navItems.size(); i++) {
             boolean on = i == curTab;
             LinearLayout it = navItems.get(i);
-            it.setBackground(on ? bg(0xFF7B2928, 0xFF351516, 11, 0x99FF756B) : bg(0xFF121214, 0xFF0A0A0B, 11, 0x14FFFFFF));
+            it.setBackground(on ? bg(0xFF35353A, 0xFF18181C, 11, 0x99FFFFFF) : bg(0xFF17171A, 0xFF0A0A0B, 11, 0x22FFFFFF));
             ((IconView) it.getChildAt(0)).setColor(on ? 0xFFFFFFFF : MUTE, on);
             ((TextView) it.getChildAt(1)).setTextColor(on ? 0xFFFFFFFF : MUTE);
         }
@@ -809,6 +837,28 @@ public class FloatingService extends Service {
     // ------------------------------------------------------------ pages
     private void pageHome() {
         LinearLayout c = newPage();
+        FrameLayout galaxyHero = new FrameLayout(this);
+        galaxyHero.setBackground(bg(0xFF111116, 0xFF050506, 16, 0x44FFFFFF));
+        TextView galaxyTitle = txt("IMZYY KNOX", 14, 0xFFFFFFFF, true);
+        galaxyTitle.setLetterSpacing(.07f);
+        TextView galaxySub = txt("GALAXY BOOST", 8, 0xFFC9C9D0, true);
+        LinearLayout galaxyCopy = new LinearLayout(this);
+        galaxyCopy.setOrientation(LinearLayout.VERTICAL);
+        galaxyCopy.setGravity(Gravity.CENTER_VERTICAL);
+        galaxyCopy.setPadding(dp(12), 0, 0, 0);
+        galaxyCopy.addView(galaxyTitle);
+        galaxyCopy.addView(galaxySub);
+        FrameLayout.LayoutParams copyLp = new FrameLayout.LayoutParams(-1, -1, Gravity.START | Gravity.CENTER_VERTICAL);
+        galaxyHero.addView(galaxyCopy, copyLp);
+        ImageView galaxy = new ImageView(this);
+        galaxy.setImageResource(R.drawable.knox_galaxy);
+        galaxy.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        galaxy.setAlpha(.88f);
+        FrameLayout.LayoutParams galaxyLp = new FrameLayout.LayoutParams(dp(112), dp(104), Gravity.END | Gravity.CENTER_VERTICAL);
+        galaxyLp.rightMargin = dp(4);
+        galaxyHero.addView(galaxy, galaxyLp);
+        galaxy.post(() -> spinGalaxy(galaxy));
+        c.addView(galaxyHero, new LinearLayout.LayoutParams(-1, dp(108)));
         LinearLayout oc = row();
         oc.setPadding(dp(10), dp(8), dp(10), dp(8));
         oc.setBackground(bg(0xFF1D1D20, 0xFF0C0C0D, 12, 0x33FFFFFF));
@@ -833,6 +883,13 @@ public class FloatingService extends Service {
         c.addView(tg, mt(8));
         c.addView(note("Turbo: bersihkan RAM, layar tetap menyala, DND dan Touch boost bila diizinkan. Optimalkan Ponsel: RAM + cache semua aplikasi dibersihkan langsung dari sini, tanpa membuka aplikasi lain. TOUCH: Touch sensitivity boost."), mt(6));
         refresh();
+    }
+
+    private void spinGalaxy(ImageView view) {
+        view.animate().cancel();
+        view.setRotation(0f);
+        view.animate().rotationBy(360f).setDuration(72000L).setInterpolator(new LinearInterpolator())
+                .withEndAction(() -> { if (view.isAttachedToWindow()) spinGalaxy(view); }).start();
     }
 
     private void pageFps() {
@@ -881,8 +938,9 @@ public class FloatingService extends Service {
         if (wm == null || !Settings.canDrawOverlays(this)) { status("Izinkan overlay untuk Neon Spark", WARN); return; }
         sp.edit().putBoolean("fx_enabled", true).putBoolean("fx_hidden", false).apply();
         if (arcadeFxBubble != null && arcadeFxBubble.isAttachedToWindow()) { arcadeFxBubble.setVisibility(View.VISIBLE); return; }
-        TextView fx = txt("FX", 11, 0xFFFFFFFF, true);
-        fx.setGravity(Gravity.CENTER); fx.setBackground(bg(0xFF3B283F, 0xFF151219, 16, 0xAAE8B9FF)); fx.setElevation(dp(8));
+        View fx = new ArcadeFxBubbleView(this);
+        fx.setElevation(dp(9));
+        fx.setContentDescription("Energy lash effects");
         arcadeFxBubble = fx;
         fxParams = lp(dp(48), dp(48));
         fxParams.x = sp.getInt("fx_x", Math.max(dp(8), sw() - dp(66)));
@@ -906,7 +964,7 @@ public class FloatingService extends Service {
                 }
             }
         });
-        try { wm.addView(fx, fxParams); status("Neon Spark FX siap • geser bubble FX", OK); }
+        try { wm.addView(fx, fxParams); status("ENERGY FX READY", OK); }
         catch (Throwable e) { arcadeFxBubble = null; status("FX overlay gagal dipasang", WARN); }
     }
 
@@ -914,7 +972,7 @@ public class FloatingService extends Service {
         if (wm == null || arcadeFxMenu != null && arcadeFxMenu.isAttachedToWindow()) return;
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(10), dp(9), dp(10), dp(9));
         box.setBackground(bg(0xF21B1B20, 0xFF0A0A0C, 16, 0x66D4B2FF)); box.setElevation(dp(12));
-        TextView head = txt("NEON SPARK  /  SKIN", 9, 0xFFFFFFFF, true); box.addView(head);
+        TextView head = txt("ENERGY LASH  /  SKIN", 9, 0xFFFFFFFF, true); box.addView(head);
         String[] skins = {"CHROME • AMAZING", "PLASMA • PERFECT", "AURORA • WOW", "PIXEL • NICE"};
         for (int i = 0; i < skins.length; i++) {
             final int skin = i;
@@ -922,7 +980,7 @@ public class FloatingService extends Service {
             item.setBackground(bg(0xFF29292F, 0xFF29292F, 11, 0x1AFFFFFF));
             item.setOnClickListener(v -> playArcadeFx(skin)); box.addView(item, mt(5));
         }
-        TextView hide = txt("HIDE FX BUBBLE", 8, 0xFFFFB8B8, true); hide.setGravity(Gravity.CENTER); hide.setPadding(dp(8), dp(9), dp(8), dp(9));
+        TextView hide = txt("HIDER  •  SEMBUNYIKAN", 8, 0xFFE5E5E8, true); hide.setGravity(Gravity.CENTER); hide.setPadding(dp(8), dp(9), dp(8), dp(9));
         hide.setOnClickListener(v -> { removeArcadeFxMenu(); hideArcadeFxBubble(); }); box.addView(hide, mt(5));
         arcadeFxMenu = box;
         WindowManager.LayoutParams p = lp(dp(190), -2); p.x = clamp(fxParams == null ? dp(8) : fxParams.x - dp(142), 0, sw() - dp(190));
@@ -939,8 +997,10 @@ public class FloatingService extends Service {
         p.gravity = Gravity.TOP | Gravity.START;
         try {
             wm.addView(burst, p); arcadeFxBurst = burst;
-            int[] tones = {ToneGenerator.TONE_PROP_BEEP, ToneGenerator.TONE_PROP_ACK, ToneGenerator.TONE_PROP_PROMPT, ToneGenerator.TONE_PROP_BEEP2};
-            try { if (arcadeTone == null) arcadeTone = new ToneGenerator(AudioManager.STREAM_MUSIC, 25); arcadeTone.startTone(tones[skin], 130); } catch (Throwable ignored) { }
+            try {
+                if (arcadeSounds == null) arcadeSounds = new ArcadeSoundEngine(this);
+                arcadeSounds.play(skin);
+            } catch (Throwable ignored) { }
             ui.postDelayed(() -> {
                 if (arcadeFxBurst == burst) {
                     try { if (burst.isAttachedToWindow()) wm.removeView(burst); } catch (Throwable ignored) { }
@@ -959,15 +1019,15 @@ public class FloatingService extends Service {
         sp.edit().putBoolean("fx_hidden", true).apply(); removeArcadeFxMenu();
         View old = arcadeFxBubble; arcadeFxBubble = null; fxParams = null;
         if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
-        status("Neon Spark disembunyikan • posisi terakhir tersimpan", MUTE);
+        status("FX HIDDEN", MUTE);
     }
 
     private void removeArcadeFxViews() {
         removeArcadeFxMenu();
         View[] views = {arcadeFxBubble, arcadeFxBurst}; arcadeFxBubble = null; arcadeFxBurst = null; fxParams = null;
         for (View v : views) if (v != null) try { if (v.isAttachedToWindow()) wm.removeView(v); } catch (Throwable ignored) { }
-        try { if (arcadeTone != null) arcadeTone.release(); } catch (Throwable ignored) { }
-        arcadeTone = null;
+        try { if (arcadeSounds != null) arcadeSounds.release(); } catch (Throwable ignored) { }
+        arcadeSounds = null;
     }
 
     private void pageStyle() {
@@ -1072,7 +1132,7 @@ public class FloatingService extends Service {
         card.setPadding(dp(18), dp(11), dp(18), dp(11));
         GradientDrawable shell = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xF12B2B30, 0xF20A0A0C});
-        shell.setCornerRadius(dp(18)); shell.setStroke(dp(1), 0x66FF756B); card.setBackground(shell);
+        shell.setCornerRadius(dp(18)); shell.setStroke(dp(1), 0x66FFFFFF); card.setBackground(shell);
         TextView main = txt("IMZYY BOOSTER KNOX DIAKTIFKAN", 10, 0xFFFFFFFF, true);
         main.setGravity(Gravity.CENTER); main.setLetterSpacing(.08f);
         TextView sub = txt(gameLabel == null ? "GAME SESSION" : gameLabel.toUpperCase(Locale.ROOT), 8, 0xFFC8C8CE, true);
@@ -1174,7 +1234,7 @@ public class FloatingService extends Service {
         ibtn(b1, IconView.CACHE, "CACHE APP", false, () -> boost(2));
         ibtn(b1, IconView.PING, "PING", false, this::ping);
         c.addView(b1, mt(2));
-        c.addView(title("ARCADE FX OVERLAY"), mt(4));
+        c.addView(title("ENERGY LASH OVERLAY"), mt(4));
         LinearLayout fxRow = row();
         ibtn(fxRow, IconView.STYLE, "TAMPILKAN FX", true, this::showArcadeFxBubble);
         ibtn(fxRow, IconView.CLOSE, "HIDE FX", false, this::hideArcadeFxBubble);
@@ -1585,7 +1645,7 @@ public class FloatingService extends Service {
             value = "SHIZUKU SIAP • " + (uid == 0 ? "ROOT" : uid == 2000 ? "ADB / SHELL" : "UID " + uid);
         }
         shizukuState.setText(value);
-        shizukuState.setTextColor(granted ? 0xFF9BE7B0 : runningNow ? 0xFFFFD48A : 0xFFFF8888);
+        shizukuState.setTextColor(granted ? 0xFF9BE7B0 : runningNow ? 0xFFDADAE0 : 0xFFE5E5E8);
     }
 
     private void openShizuku() {
@@ -1736,7 +1796,7 @@ public class FloatingService extends Service {
                 TextView nm = txt(label, 10, 0xFFFFFFFF, true); nm.setSingleLine(true); nm.setEllipsize(TextUtils.TruncateAt.END);
                 item.addView(nm, new LinearLayout.LayoutParams(0, -2, 1));
                 item.addView(iconBtn(IconView.FLOAT, 0xFFFFFFFF, () -> launchFloating(pkg, label, at, true)));
-                item.addView(iconBtn(IconView.CLOSE, 0xFFFF8080, () -> {
+                item.addView(iconBtn(IconView.CLOSE, 0xFFFFFFFF, () -> {
                     ArrayList<String> l = getFavs(); l.remove(pkg); setFavs(l); showTab(TAB_APPS); addLog("Dihapus dari jendela: " + label);
                 }));
                 c.addView(item, mt(4));
@@ -2074,7 +2134,7 @@ public class FloatingService extends Service {
             item.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             if (runningMode) {
                 item.addView(iconBtn(IconView.FLOAT, TXT, () -> launchFloating(ar.pkg, ar.label, 0, true)));
-                item.addView(iconBtn(IconView.STOP, 0xFFFF8080, () -> stopApp(ar.pkg, ar.label)));
+                item.addView(iconBtn(IconView.STOP, 0xFFFFFFFF, () -> stopApp(ar.pkg, ar.label)));
             }
             item.addView(iconBtn(IconView.CACHE, 0xFFFFFFFF, () -> clearCache(ar.pkg, ar.label), () -> clearCachePerApp(ar.pkg, ar.label)));
             appList.addView(item, mt(4));

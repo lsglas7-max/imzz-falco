@@ -42,8 +42,8 @@ import java.util.Locale;
  * latar hitam AMOLED, kartu abu gelap membulat besar, aksen biru One UI, daftar game dengan ikon asli.
  */
 public class MainActivity extends Activity {
-    private static final int BG = 0xFF000000, CARD = 0xFF1C1C1F, CARD2 = 0xFF28282C, BLUE = 0xFFFF594D, TXT = 0xFFFFFFFF,
-            SUB = 0xFFA6A6AD, OK = 0xFF3DDC84, WARN = 0xFFFFB84D, BAD = 0xFFFF5C5C;
+    private static final int BG = 0xFF000000, CARD = 0xFF1C1C1F, CARD2 = 0xFF28282C, BLUE = 0xFFFFFFFF, TXT = 0xFFFFFFFF,
+            SUB = 0xFFA6A6AD, OK = 0xFFEAEAF0, WARN = 0xFFBFC0C7, BAD = 0xFFDADAE0;
     private static final int[] TARGETS = {30, 60, 90, 0, -1};
     private static final String[] TARGET_NAMES = {"30", "60", "90", "MAX", "AUTO"};
 
@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
     private TextView txt(String s, int sz, int c, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s); t.setTextSize(sz); t.setTextColor(c);
-        t.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        t.setTypeface(Typeface.create(bold ? "sans-serif-black" : "sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
         return t;
     }
 
@@ -97,12 +97,11 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    /** Izin "Ubah setelan sistem" diminta otomatis hanya sekali; sesudahnya pakai baris izin atau REFRESH. */
+    /** Re-check the system special-access grant and open its exact per-app page when missing. */
     private void askWrite() {
-        if (Perm.first(this, "write")) {
-            Toast.makeText(this, "Izinkan 'Ubah setelan sistem' (sekali saja), lalu coba lagi", Toast.LENGTH_LONG).show();
-            go(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName())));
-        } else Toast.makeText(this, "Izin 'Ubah setelan sistem' belum aktif • aktifkan di daftar izin", Toast.LENGTH_LONG).show();
+        if (Settings.System.canWrite(this)) return;
+        Toast.makeText(this, "IZIN SISTEM", Toast.LENGTH_SHORT).show();
+        go(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
 
     private void go(Intent i) {

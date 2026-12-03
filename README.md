@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v8.4 — IMZYY Auto Game Profiles
+# IMZYY KNOX GAME TURBO v8.5 — Monochrome Galaxy Hub
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -214,3 +214,14 @@ Android tidak mengizinkan aplikasi biasa menghapus cache aplikasi lain secara di
 - MojoLauncher also appears as MJLauncher on devices; its official FAQ lists `git.artdeell.mjlaunch`.
 - Zalith Launcher 2 is a separate Android Minecraft: Java Edition launcher project; the source checks its release package ID.
 - Label-based recognition for unofficial / repacked Minecraft APKs depends on Android package visibility and the visible app label. If a repack uses an unrelated label, add it manually through the Game picker.
+
+
+## Upgrade v8.5 — Vertical Hub, Galaxy UI, Permission Fix, Energy FX
+
+- **Permission fix:** added `android.permission.WRITE_SETTINGS` to the manifest, required by Android's per-app Modify system settings screen and `Settings.System.canWrite()`. The floating hub now rechecks the live special access and reopens the per-app page when it is missing; a stale permission warning clears after the grant is detected.
+- **Floating UI refresh:** monochrome black / white surface, heavier sans-serif-black typography, and a compact vertical navigation rail on the left for Home, FPS, Pixel, Tools, Windows, Cache, Voice, GPU, Network, and System. Static explanatory copy is hidden in the floating panel; functional labels and short status feedback remain.
+- **Galaxy visual:** added an original transparent PNG spiral-galaxy asset to the Home hero area. It rotates slowly and does not cover controls.
+- **Energy Lash arcade overlay:** the old `FX` text bubble is now a drawn energy-ribbon launcher. Four decorative skins animate a curved luminous ribbon with reflection rings, particle sparks, and AMAZING / PERFECT / WOW / NICE scoring. The bubble remains draggable, can be hidden from its HIDER menu, and can be restored from the hub at its saved position.
+- **Original sound effects:** bundled four locally generated WAV effects (Chrome, Plasma, Aurora, Pixel) and use SoundPool for one distinct short sound per skin. No external audio service or network is used.
+- **Theme consistency:** the main app and floating hub now use a high-contrast black / white palette and heavier type.
+- **Build validation:** source and resources were statically checked. A full Android build could not be executed in this environment because no Android SDK or cached Gradle distribution was available and `services.gradle.org` could not be resolved. GitHub Actions remains the required APK build check.
