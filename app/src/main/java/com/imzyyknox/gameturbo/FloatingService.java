@@ -72,7 +72,7 @@ import java.util.Map;
 import rikka.shizuku.Shizuku;
 
 /**
- * IMZYY KNOX Game Turbo v8.6 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
+ * IMZYY KNOX Game Turbo v8.8 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
  * Posisi bubble dan panel selalu sinkron dan tersimpan (tidak balik ke posisi lama),
  * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
  */
@@ -120,7 +120,7 @@ public class FloatingService extends Service {
     private TextView netLine, netSub;
     private volatile boolean netBusy, sysCleaning;
     private volatile long sysBefore = -1;
-    private TextView appSummary, shizukuState, gameModeResult;
+    private TextView appSummary, shizukuState, gameModeResult, localModeResult, renderModeResult;
     private int curTab = 0, tickCount = 0, scanGen = 0;
     private boolean loadingApps = false;
     private boolean foregroundReady;
@@ -186,11 +186,13 @@ public class FloatingService extends Service {
         super.onCreate();
         running = true; inst = this;
         sp = getSharedPreferences("turbo", MODE_PRIVATE);
+        ServiceRecovery.cancel(this);
         curTab = sp.getInt("tab", 0);
         // Service overlay tidak meminta tipe microphone sampai pengguna menekan LIVE/REC.
         // Ini membuat pemulihan setelah boot tidak melanggar aturan microphone foreground-service.
         if (!foreground(false)) {
             Log.e("KnoxTurbo", "Unable to enter foreground state; overlay startup aborted");
+            ServiceRecovery.scheduleRetryAfterFailure(this);
             stopSelf();
             return;
         }
@@ -223,10 +225,17 @@ public class FloatingService extends Service {
         }
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY; }
         sp.edit().putBoolean("service_enabled", true).apply();
-        if (!foregroundReady && !foreground(false)) return START_NOT_STICKY;
+        if (!foregroundReady && !foreground(false)) {
+            ServiceRecovery.scheduleRetryAfterFailure(this);
+            return START_NOT_STICKY;
+        }
+        // Reset a prior recovery failure only after the service has stayed healthy for a while.
+        ui.removeCallbacks(recoveryHealthy);
+        ui.postDelayed(recoveryHealthy, 60000L);
         if (bubble == null || !bubble.isAttachedToWindow()) ui.post(this::showBubble);
-        // Apply the selected game's screen-awake profile even when this service already existed.
+        // Apply the selected game's local profile even when this service already existed.
         ui.post(this::applyAwake);
+        if (sp.getBoolean("net_boost", false)) NetEngine.lockOn(this); else NetEngine.lockOff();
         if (i != null) {
             String activatedFor = i.getStringExtra("activation_label");
             if (activatedFor != null && !activatedFor.trim().isEmpty()) ui.postDelayed(() -> showBottomBanner(activatedFor), 350);
@@ -237,6 +246,8 @@ public class FloatingService extends Service {
         }
         return START_STICKY;
     }
+
+    private final Runnable recoveryHealthy = () -> ServiceRecovery.resetFailures(FloatingService.this);
 
     @Override public void onTaskRemoved(Intent rootIntent) {
         // A foreground service should outlive the launcher task. This alarm is a fallback
@@ -256,8 +267,9 @@ public class FloatingService extends Service {
     }
 
     @Override public void onDestroy() {
-        if (foregroundReady && ServiceRecovery.shouldRun(this)) ServiceRecovery.schedule(this, 5000L);
+        if (foregroundReady && ServiceRecovery.shouldRun(this)) ServiceRecovery.scheduleRetryAfterFailure(this);
         running = false; inst = null;
+        ui.removeCallbacks(recoveryHealthy);
         ui.removeCallbacks(foregroundGameMonitor);
         removePixelOverlay();
         removeActivationBanner();
@@ -835,6 +847,7 @@ public class FloatingService extends Service {
         barFill = barRest = null;
         appList = null; logBox = null; gpuName = null; gpuSub = null; optLine = null; appSummary = null; loadingApps = false;
         netLine = null; netSub = null;
+        localModeResult = null; renderModeResult = null;
         fpsBtns.clear(); toggles.clear(); fxChips.clear();
         scanGen++;
     }
@@ -1258,6 +1271,9 @@ public class FloatingService extends Service {
                     showBottomBanner(GameDetector.labelFor(this, foreground));
                     sp.edit().putString("saved_game_package", foreground)
                             .putString("saved_game_name", GameDetector.labelFor(this, foreground)).apply();
+                    final String activePackage = foreground;
+                    new Thread(() -> GameProfileActivity.applyForLaunch(getApplicationContext(), activePackage),
+                            "knox-auto-game-profile").start();
                 }
             }
         } catch (Throwable ignored) { }
@@ -1652,9 +1668,8 @@ public class FloatingService extends Service {
     private void pageShizuku() {
         LinearLayout c = newPage();
         c.addView(title("ADVANCED SYSTEM ACCESS"), mt(0));
-        TextView intro = note("Shizuku memberi izin ADB/shell yang disetujui pengguna. Non-root: buka Shizuku, pilih Pairing lewat Wireless Debugging, lalu Start. Panel dan boost dasar tetap berjalan tanpa Shizuku; mode sistem lanjutan saja yang memerlukannya.");
-        c.addView(intro, mt(2));
-        shizukuState = txt("Memeriksa Shizuku…", 10, CY, true);
+        c.addView(note("Shizuku dipakai hanya untuk perintah sistem yang memang didukung firmware. Profil KNOX lokal tetap bisa digunakan tanpa Shizuku."), mt(2));
+        shizukuState = txt("Memeriksa Shizuku…", 9, CY, true);
         shizukuState.setPadding(dp(10), dp(10), dp(10), dp(10));
         shizukuState.setBackground(bg(0xFF161618, 0xFF0B0B0C, 12, 0x33FFFFFF));
         c.addView(shizukuState, mt(8));
@@ -1662,30 +1677,84 @@ public class FloatingService extends Service {
         btn1(c, "MINTA IZIN SHIZUKU", this::requestShizukuPermission);
         c.addView(title("IZIN SISTEM TAMBAHAN"), mt(8));
         btn1(c, "AKTIFKAN WRITE_SECURE_SETTINGS", this::grantSecureSettings);
-        c.addView(note("Izin ini dipakai oleh fitur animasi sistem, sentuh-tahan, dan DNS yang menggunakan Settings Secure/Global. Perintah hanya memberi izin kepada aplikasi IMZYY ini dan hanya dijalankan setelah kamu menyetujui Shizuku."), mt(3));
 
-        c.addView(title("ANDROID GAME MODE"), mt(10));
+        c.addView(title("ANDROID GAME MODE • OPSIONAL"), mt(10));
         String pkg = selectedGamePackage();
-        TextView selected = note(pkg.isEmpty() ? "Belum ada game dipilih. Tambahkan game di tab JENDELA / daftar game di aplikasi utama." : "Game target: " + gameLabel(pkg) + "\n" + pkg);
-        c.addView(selected, mt(2));
-        gameModeResult = note("Performa, Hemat baterai, dan Standar hanya bekerja bila firmware menyediakan GameManager dan game tersebut mendukung modenya.");
-        c.addView(gameModeResult, mt(4));
-        btn1(c, "CEK MODE YANG DIDUKUNG", () -> runGameMode("check"));
+        TextView selected = txt(pkg.isEmpty() ? "Pilih game dari TOOLS > PILIH GAME" : "TARGET  •  " + gameLabel(pkg) + "\n" + pkg, 8, MUTE, false);
+        c.addView(selected, mt(3));
+        gameModeResult = txt("API Android opsional. Tidak semua game mendeklarasikan mode Performance/Battery; preset KNOX di bawah tetap bekerja tanpa Shizuku.", 8, MUTE, false);
+        gameModeResult.setPadding(dp(8), dp(7), dp(8), dp(7));
+        gameModeResult.setBackground(bg(0xFF17171A, 0xFF101012, 10, 0x22FFFFFF));
+        c.addView(gameModeResult, mt(5));
+        btn1(c, "CEK MODE SISTEM", () -> runGameMode("check"));
         LinearLayout modes1 = row();
         btn(modes1, "PERFORMANCE", true, () -> runGameMode("performance"));
         c.addView(modes1, mt(5));
         LinearLayout modes2 = row();
-        btn(modes2, "BATTERY", false, () -> runGameMode("battery"));
+        btn(modes2, "BATTERY", true, () -> runGameMode("battery"));
         btn(modes2, "STANDARD / RESET", false, () -> runGameMode("standard"));
         c.addView(modes2, mt(5));
 
-        c.addView(title("RECOVERY"), mt(10));
+        c.addView(title("KNOX GAME MODES • TANPA SHIZUKU"), mt(12));
+        localModeResult = txt("Profil lokal untuk aplikasi yang dipilih. Perubahan hanya memakai fungsi yang didukung Android/perangkat.", 8, MUTE, false);
+        localModeResult.setPadding(dp(8), dp(7), dp(8), dp(7));
+        localModeResult.setBackground(bg(0xFF17171A, 0xFF101012, 10, 0x22FFFFFF));
+        c.addView(localModeResult, mt(4));
+        LinearLayout local1 = row();
+        btn(local1, "PERFORMANCE", true, () -> applyLocalGameMode(GameModeEngine.PERFORMANCE));
+        btn(local1, "LOW LATENCY", false, () -> applyLocalGameMode(GameModeEngine.LOW_LATENCY));
+        c.addView(local1, mt(5));
+        LinearLayout local2 = row();
+        btn(local2, "BALANCED", true, () -> applyLocalGameMode(GameModeEngine.BALANCED));
+        btn(local2, "BATTERY", false, () -> applyLocalGameMode(GameModeEngine.BATTERY));
+        c.addView(local2, mt(5));
+        LinearLayout local3 = row();
+        btn(local3, "TOUCH PRECISION", true, () -> applyLocalGameMode(GameModeEngine.TOUCH));
+        btn(local3, "COOL SESSION", false, () -> applyLocalGameMode(GameModeEngine.COOL));
+        c.addView(local3, mt(5));
+
+        c.addView(title("RENDERING OVERRIDE • SHIZUKU"), mt(12));
+        renderModeResult = txt("Downscale dan batas FPS per aplikasi melalui Android GameManager. Ini bukan pengganti renderer atau shader; perlu Shizuku dan dukungan firmware.", 8, MUTE, false);
+        renderModeResult.setPadding(dp(8), dp(7), dp(8), dp(7));
+        renderModeResult.setBackground(bg(0xFF17171A, 0xFF101012, 10, 0x22FFFFFF));
+        c.addView(renderModeResult, mt(4));
+        LinearLayout render1 = row();
+        btn(render1, "100%", true, () -> applyGameRender("disable", 60));
+        btn(render1, "90%", false, () -> applyGameRender("0.9", 60));
+        btn(render1, "80%", false, () -> applyGameRender("0.8", 60));
+        btn(render1, "70%", false, () -> applyGameRender("0.7", 60));
+        c.addView(render1, mt(5));
+        c.addView(title("FPS OVERRIDE"), mt(5));
+        LinearLayout render2 = row();
+        final int savedRenderFps = pkg.isEmpty() ? 60
+                : sp.getInt(renderFpsKey(pkg), sp.getInt("game_render_fps", 60));
+        int[] fpsValues = {0, 30, 45, 60, 90, 120};
+        for (int i = 0; i < fpsValues.length; i++) {
+            final int fps = fpsValues[i];
+            btn(render2, fps == 0 ? "AUTO" : String.valueOf(fps), fps == savedRenderFps,
+                    () -> applyGameRender(selectedRenderScale(), fps));
+        }
+        c.addView(render2, mt(4));
+        btn1(c, "RESET RENDER OVERRIDE", this::resetGameRender);
+
+        c.addView(title("VISION • KACA PEMBESAR"), mt(12));
+        c.addView(txt("Gunakan magnifier sistem Android. Aktifkan layanan IMZYY Cleaner di Aksesibilitas satu kali; mode jendela dipakai bila perangkat mendukung, selain itu memakai pembesaran layar penuh.", 8, MUTE, false), mt(2));
+        LinearLayout mag = row();
+        btn(mag, "ZOOM 2X", true, () -> setGameMagnifier(2.0f));
+        btn(mag, "ZOOM 3X", false, () -> setGameMagnifier(3.0f));
+        c.addView(mag, mt(5));
+        LinearLayout mag2 = row();
+        btn(mag2, "ZOOM 4X", true, () -> setGameMagnifier(4.0f));
+        btn(mag2, "HIDE / NORMAL", false, this::hideGameMagnifier);
+        c.addView(mag2, mt(5));
+
+        c.addView(title("RECOVERY"), mt(12));
         LinearLayout auto = row();
         auto.setPadding(dp(10), dp(10), dp(8), dp(10));
         auto.setBackground(bg(0xFF161618, 0xFF0B0B0C, 12, 0x22FFFFFF));
         LinearLayout autoText = new LinearLayout(this); autoText.setOrientation(LinearLayout.VERTICAL);
         autoText.addView(txt("Pulihkan floating panel setelah reboot", 9, TXT, true));
-        autoText.addView(note("Game Turbo hidup lagi tanpa menunggu Shizuku. Permission overlay harus tetap aktif."));
+        autoText.addView(txt("START STICKY + recovery alarm saat sistem menghentikan service.", 8, MUTE, false));
         auto.addView(autoText, new LinearLayout.LayoutParams(0, -2, 1));
         Switch autoSwitch = new Switch(this); tintSwitch(autoSwitch);
         autoSwitch.setChecked(sp.getBoolean("auto_start", true));
@@ -1695,13 +1764,94 @@ public class FloatingService extends Service {
         });
         auto.addView(autoSwitch);
         c.addView(auto, mt(4));
-        c.addView(note("Catatan: Shizuku mode Wireless Debugging/ADB perlu dinyalakan lagi setelah reboot. Memulai ulang Shizuku tidak diperlukan untuk bubble, FPS display profile, sensor, atau fungsi lokal Game Turbo."), mt(7));
         refreshShizukuState();
+    }
+
+    private void applyLocalGameMode(String mode) {
+        final String pkg = selectedGamePackage();
+        if (pkg.isEmpty()) { status("Pilih aplikasi/game terlebih dahulu", WARN); pageGamePicker(); return; }
+        if (localModeResult != null) localModeResult.setText("Menerapkan profil KNOX…");
+        new Thread(() -> {
+            final String message = GameModeEngine.applyLocal(this, pkg, mode);
+            final boolean applied = !message.startsWith("Pilih aplikasi") && !message.startsWith("Aplikasi tidak ditemukan");
+            ui.post(() -> {
+                if (localModeResult != null) localModeResult.setText(message);
+                status(applied ? "KNOX game profile diterapkan" : "Game profile gagal diterapkan", applied ? OK : WARN);
+                addLog("KNOX local game mode " + mode + " • " + pkg + ": " + message);
+            });
+        }, "knox-local-game-mode").start();
+    }
+
+    private void applyGameRender(String scale, int fps) {
+        final String pkg = selectedGamePackage();
+        if (pkg.isEmpty()) { status("Pilih aplikasi/game terlebih dahulu", WARN); pageGamePicker(); return; }
+        if (!ShizukuEngine.isRunning() || !ShizukuEngine.hasPermission()) {
+            if (renderModeResult != null) renderModeResult.setText("Render override Android perlu Shizuku aktif dan izin disetujui. KNOX Local Game Modes tetap bisa dipakai tanpa Shizuku.");
+            status("Render override perlu izin Shizuku", WARN);
+            return;
+        }
+        if (renderModeResult != null) renderModeResult.setText("Menerapkan render " + scale + " • " + fps + " FPS…");
+        new Thread(() -> {
+            boolean ok = false; String message;
+            try {
+                ShizukuEngine.Result result = ShizukuEngine.setGameRendering(pkg, scale, fps);
+                ok = result.isSuccess(); message = result.message();
+            } catch (Throwable e) { message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
+            final boolean success = ok; final String detail = message;
+            ui.post(() -> {
+                if (success) sp.edit().putString(renderScaleKey(pkg), scale).putInt(renderFpsKey(pkg), fps)
+                        .putString("game_render_scale", scale).putInt("game_render_fps", fps).apply();
+                String label = success ? "Render override diterapkan" : "Firmware/GameManager menolak render override";
+                if (renderModeResult != null) renderModeResult.setText(label + "\n" + detail);
+                status(label, success ? OK : WARN);
+                addLog("Game render " + pkg + " scale=" + scale + " fps=" + fps + ": " + detail);
+            });
+        }, "knox-game-render").start();
+    }
+
+    private void resetGameRender() {
+        final String pkg = selectedGamePackage();
+        if (pkg.isEmpty()) { status("Pilih aplikasi/game terlebih dahulu", WARN); pageGamePicker(); return; }
+        if (!ShizukuEngine.isRunning() || !ShizukuEngine.hasPermission()) { status("Reset render perlu izin Shizuku", WARN); return; }
+        new Thread(() -> {
+            boolean ok = false; String detail;
+            try { ShizukuEngine.Result r = ShizukuEngine.resetGameRendering(pkg); ok = r.isSuccess(); detail = r.message(); }
+            catch (Throwable e) { detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
+            final boolean success = ok; final String msg = detail;
+            ui.post(() -> {
+                if (success) sp.edit().putString(renderScaleKey(pkg), "disable").putInt(renderFpsKey(pkg), 0)
+                        .putString("game_render_scale", "disable").putInt("game_render_fps", 0).apply();
+                if (renderModeResult != null) renderModeResult.setText((success ? "Render override direset" : "Reset render gagal") + "\n" + msg);
+                status(success ? "Render kembali ke konfigurasi sistem" : "Reset render ditolak", success ? OK : WARN);
+            });
+        }, "knox-game-render-reset").start();
+    }
+
+    private void setGameMagnifier(float scale) {
+        if (!CleanerService.enabled()) {
+            status("Aktifkan IMZYY Cleaner di Aksesibilitas untuk memakai magnifier", WARN);
+            open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return;
+        }
+        boolean ok = CleanerService.magnify(scale);
+        status(ok ? "Magnifier " + scale + "x aktif" : "Magnifier gagal dibuka • pastikan IMZYY Cleaner sudah aktif dan tersambung", ok ? OK : WARN);
+    }
+
+    private void hideGameMagnifier() {
+        boolean ok = CleanerService.hideMagnifier();
+        status(ok ? "Magnifier disembunyikan" : "Tidak ada magnifier aktif atau layanan Aksesibilitas terputus", ok ? OK : WARN);
     }
 
     private String selectedGamePackage() {
         String pkg = sp.getString("saved_game_package", "");
         return pkg == null ? "" : pkg.trim();
+    }
+
+    private String renderScaleKey(String pkg) { return "game_profile." + pkg + ".render_scale"; }
+    private String renderFpsKey(String pkg) { return "game_profile." + pkg + ".render_fps"; }
+    private String selectedRenderScale() {
+        String pkg = selectedGamePackage();
+        return pkg.isEmpty() ? "disable" : sp.getString(renderScaleKey(pkg), sp.getString("game_render_scale", "disable"));
     }
 
     private String gameLabel(String pkg) {
@@ -1769,29 +1919,51 @@ public class FloatingService extends Service {
     }
 
     private void runGameMode(String mode) {
-        if (!ShizukuEngine.isRunning()) { status("Shizuku belum berjalan", WARN); return; }
-        if (!ShizukuEngine.hasPermission()) { requestShizukuPermission(); return; }
         final String pkg = selectedGamePackage();
-        if (pkg.isEmpty()) { status("Pilih game di aplikasi utama dahulu", WARN); return; }
-        if (gameModeResult != null) gameModeResult.setText("Menjalankan pemeriksaan Android Game Mode…");
+        if (pkg.isEmpty()) { status("Pilih game di aplikasi utama dahulu", WARN); pageGamePicker(); return; }
+        if ("check".equals(mode)) {
+            if (!ShizukuEngine.isRunning() || !ShizukuEngine.hasPermission()) {
+                if (gameModeResult != null) gameModeResult.setText("Android GameManager membutuhkan Shizuku. Profil KNOX lokal tersedia di bawah dan tidak membutuhkan Shizuku.");
+                status("KNOX Local Game Modes siap tanpa Shizuku", OK);
+                return;
+            }
+        } else if (!ShizukuEngine.isRunning() || !ShizukuEngine.hasPermission()) {
+            String local = "performance".equals(mode) ? GameModeEngine.PERFORMANCE
+                    : "battery".equals(mode) ? GameModeEngine.BATTERY : GameModeEngine.BALANCED;
+            applyLocalGameMode(local);
+            if (gameModeResult != null) gameModeResult.setText("Android Game Mode dilewati. Profil lokal KNOX diterapkan tanpa Shizuku.");
+            return;
+        }
+        if (gameModeResult != null) gameModeResult.setText("Memeriksa Android GameManager…");
         new Thread(() -> {
-            String message;
-            boolean okay = false;
+            String message; boolean okay = false; boolean localFallback = false;
             try {
                 ShizukuEngine.Result result = "check".equals(mode)
                         ? ShizukuEngine.checkGameModes(pkg)
                         : ShizukuEngine.runGameMode(mode, pkg);
-                okay = result.isSuccess();
-                message = result.message();
-                if ("check".equals(mode) && !okay && message.isEmpty()) message = "GameManager tidak tersedia di firmware ini.";
-            } catch (Throwable e) { message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
-            final String finalMessage = message;
-            final boolean success = okay;
+                okay = result.isSuccess(); message = result.message();
+                if (!okay && !"check".equals(mode)) {
+                    String local = "performance".equals(mode) ? GameModeEngine.PERFORMANCE
+                            : "battery".equals(mode) ? GameModeEngine.BATTERY : GameModeEngine.BALANCED;
+                    String localMessage = GameModeEngine.applyLocal(this, pkg, local);
+                    message = "Android GameManager tidak menerima mode ini. " + message + "\nKNOX local fallback: " + localMessage;
+                    localFallback = true;
+                }
+            } catch (Throwable e) {
+                message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                if (!"check".equals(mode)) {
+                    String local = "performance".equals(mode) ? GameModeEngine.PERFORMANCE
+                            : "battery".equals(mode) ? GameModeEngine.BATTERY : GameModeEngine.BALANCED;
+                    message = "Android GameManager gagal: " + message + "\nKNOX local fallback: " + GameModeEngine.applyLocal(this, pkg, local);
+                    localFallback = true;
+                }
+            }
+            final String finalMessage = message; final boolean success = okay; final boolean fallback = localFallback;
             ui.post(() -> {
                 refreshShizukuState();
                 if (gameModeResult != null) gameModeResult.setText(finalMessage);
-                status(success ? "Android Game Mode: perintah diterima" : "Android Game Mode tidak tersedia / gagal", success ? OK : WARN);
-                addLog("Shizuku Game Mode " + mode + ": " + finalMessage);
+                status(success ? "Android Game Mode diterapkan" : fallback ? "KNOX local game mode aktif" : "Mode ini tidak didukung aplikasi/firmware", success || fallback ? OK : WARN);
+                addLog("Game Mode " + mode + " • " + pkg + ": " + finalMessage);
             });
         }, "imzyy-game-mode").start();
     }
@@ -1805,12 +1977,12 @@ public class FloatingService extends Service {
         c.addView(n, mt(6));
         TextView by = txt("BY IMZYYKNOX", 11, CY, true); by.setGravity(Gravity.CENTER); by.setLetterSpacing(.22f);
         c.addView(by, mt(2));
-        TextView ver = txt("Redmi-inspired Performance Suite • v8.3", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
+        TextView ver = txt("Redmi-inspired Performance Suite • v8.8", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
         c.addView(ver, mt(4));
         c.addView(title("CREDIT"), mt(10));
         c.addView(txt("Game Turbo by ImzyyKnox\nDesain, kode & konsep: ImzyyKnox", 10, 0xFFC9C9CF, false), mt(0));
         c.addView(title("CATATAN"), mt(6));
-        c.addView(note("• Bubble dan panel memiliki posisi tersimpan serta dipulihkan setelah reboot jika Auto Recovery aktif.\n• Shizuku diperlukan hanya untuk Android Game Mode. Saat Shizuku mati, overlay dan fitur lokal tetap berjalan.\n• Refresh rate layar: nyata, via izin Ubah setelan sistem.\n• Optimalkan Ponsel, Touch boost, FPS, GPU, Voice: jalan langsung dari floating window.\n• Touch boost mencari key Touch sensitivity Samsung sendiri, tanpa buka Setelan.\n• Clear cache & Force Stop per aplikasi: lewat IMZYY Cleaner (Aksesibilitas), progres tampil di LOG.\n• Jendela mengambang antar aplikasi: perlu opsi jendela bentuk bebas di Opsi Pengembang (sekali saja).\n• Daftar app aktif memakai Usage Access (aplikasi yang dipakai ≤ 2 jam terakhir).\n• Graphic Pixel adalah lapisan tampilan transparan untuk semua aplikasi, bukan shader atau pengganti tekstur internal game."), mt(0));
+        c.addView(note("• Bubble dan panel memiliki posisi tersimpan serta dipulihkan setelah reboot jika Auto Recovery aktif.\n• Shizuku hanya diperlukan untuk fitur GameManager/render override sistem; KNOX local game modes tetap berjalan tanpanya.\n• Refresh rate layar: nyata, via izin Ubah setelan sistem.\n• Optimalkan Ponsel, Touch boost, FPS, GPU, Voice: jalan langsung dari floating window.\n• Touch boost mencari key Touch sensitivity Samsung sendiri, tanpa buka Setelan.\n• Clear cache & Force Stop per aplikasi: lewat IMZYY Cleaner (Aksesibilitas), progres tampil di LOG.\n• Jendela mengambang antar aplikasi: perlu opsi jendela bentuk bebas di Opsi Pengembang (sekali saja).\n• Daftar app aktif memakai Usage Access (aplikasi yang dipakai ≤ 2 jam terakhir).\n• Graphic Pixel adalah lapisan tampilan transparan untuk semua aplikasi, bukan shader atau pengganti tekstur internal game."), mt(0));
     }
 
     // ------------------------------------------------------------ apps / cache pages
@@ -2685,6 +2857,16 @@ public class FloatingService extends Service {
     }
 
     private void awake(boolean on) { sp.edit().putBoolean("awake", on).apply(); applyAwake(); }
+
+    static void applySessionSettings(Context context) {
+        FloatingService service = inst;
+        if (service == null) return;
+        service.ui.post(() -> {
+            service.applyAwake();
+            if (service.sp.getBoolean("net_boost", false)) NetEngine.lockOn(service);
+            else NetEngine.lockOff();
+        });
+    }
 
     private void applyAwake() {
         boolean on = sp.getBoolean("awake", false);

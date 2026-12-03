@@ -17,9 +17,9 @@ public class ServiceRecoveryReceiver extends BroadcastReceiver {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service);
             else context.startService(service);
         } catch (RuntimeException e) {
-            // Background FGS starts may be blocked by the OS. Do not spin an alarm loop;
-            // Android's START_STICKY path or the next user interaction can recover it.
+            // A short, bounded retry handles transient OEM/background-start restrictions.
             Log.w("KnoxTurbo", "Service recovery was blocked by Android background-start policy", e);
+            ServiceRecovery.scheduleRetryAfterFailure(context);
         }
     }
 }

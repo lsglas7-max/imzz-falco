@@ -29,6 +29,10 @@ public class GameProfileActivity extends Activity {
     static String key(String pkg, String item) { return "game_profile." + pkg + "." + item; }
 
     static void applyForLaunch(Context context, String pkg) {
+        if (GameModeEngine.hasSavedMode(context, pkg)) {
+            GameModeEngine.applySaved(context, pkg);
+            return;
+        }
         android.content.SharedPreferences p = context.getSharedPreferences("turbo", Context.MODE_PRIVATE);
         boolean thermal = p.getBoolean(key(pkg, "thermal"), p.getBoolean("thermal_guard", false));
         boolean awake = p.getBoolean(key(pkg, "awake"), p.getBoolean("awake", false));
@@ -58,9 +62,15 @@ public class GameProfileActivity extends Activity {
         TextView brand = text("IMZYY KNOX  /  GAME PROFILE", 10, ACCENT, true); brand.setLetterSpacing(.13f); root.addView(brand);
         TextView title = text(appLabel, 27, TEXT, true); root.addView(title, top(5));
         TextView pkg = text(packageName, 10, SUB, false); root.addView(pkg, top(3));
-        TextView desc = text("10 menu optimasi per aplikasi. Setiap aksi mengikuti izin dan batas Android yang tersedia.", 12, SUB, false); root.addView(desc, top(12));
+        TextView desc = text("Profil dan tindakan optimasi khusus untuk aplikasi ini.", 12, SUB, false); root.addView(desc, top(12));
 
-        addAction(root, "01  PERFORMANCE MODE", "Android Game Mode melalui Shizuku. Butuh Shizuku aktif dan izin disetujui.", "AKTIFKAN", this::performanceMode);
+        TextView localTitle = text("KNOX GAME MODES • TANPA SHIZUKU", 12, ACCENT, true); root.addView(localTitle, top(14));
+        TextView localDesc = text("Preset lokal KNOX. Efek yang bergantung pada fitur perangkat akan menampilkan hasil aktualnya.", 10, SUB, false); root.addView(localDesc, top(4));
+        addModeRow(root, "PERFORMANCE", GameModeEngine.PERFORMANCE, "LOW LATENCY", GameModeEngine.LOW_LATENCY);
+        addModeRow(root, "BALANCED", GameModeEngine.BALANCED, "BATTERY", GameModeEngine.BATTERY);
+        addModeRow(root, "TOUCH PRECISION", GameModeEngine.TOUCH, "COOL SESSION", GameModeEngine.COOL);
+
+        addAction(root, "01  PERFORMANCE MODE", "Preset Performance lokal KNOX. Tidak membutuhkan Shizuku.", "AKTIFKAN", this::performanceMode);
         addAction(root, "02  DISPLAY REFRESH", "Memilih refresh rate layar tertinggi yang benar-benar didukung perangkat.", "TERAPKAN MAX", this::maxRefresh);
         addAction(root, "03  TOUCH RESPONSE", "Mencoba Touch Sensitivity Samsung dan sentuh-tahan. Beberapa firmware perlu izin Secure Settings.", "AKTIFKAN TOUCH", this::touchBoost);
         addAction(root, "04  WI-FI LOW LATENCY", "Menahan Wi-Fi dari mode hemat daya selama layanan KNOX berjalan. Tidak menambah kualitas sinyal.", "AKTIFKAN", this::wifiBoost);
@@ -70,6 +80,7 @@ public class GameProfileActivity extends Activity {
         addAction(root, "08  SYSTEM CACHE RECLAIM", "Meminta Android melepas cache yang memang boleh dibersihkan. Tidak menghapus data atau world game.", "BERSIHKAN", this::cleanCache);
         addAction(root, "09  QUICK RAM BOOST", "Permintaan pembersihan RAM yang diizinkan Android; aplikasi sistem dapat tetap berjalan.", "BOOST RAM", this::ramBoost);
         addAction(root, "10  FLOATING GAME HUB", "Menyalakan panel mengambang KNOX dan intro banner saat sesi dimulai.", "BUKA BOOSTER", this::openBooster);
+        addAction(root, "ANDROID GAME MODE • OPSIONAL", "GameManager Android melalui Shizuku. Hanya bekerja bila game dan firmware mendukung mode tersebut.", "CEK / TERAPKAN", this::androidGameMode);
 
         TextView forceStop = text("STOP APLIKASI GAME (SHIZUKU)", 12, TEXT, true); forceStop.setGravity(Gravity.CENTER); forceStop.setPadding(dp(14), dp(13), dp(14), dp(13)); forceStop.setBackground(shape(0xFF332020, 16));
         forceStop.setOnClickListener(v -> confirmForceStop()); root.addView(forceStop, top(12));
@@ -104,14 +115,61 @@ public class GameProfileActivity extends Activity {
     }
 
     private void performanceMode() {
+        applyLocalMode(GameModeEngine.PERFORMANCE);
+    }
+
+    private void applyLocalMode(String mode) {
+        runWorker("Menerapkan preset KNOX…", () -> GameModeEngine.applyLocal(this, packageName, mode));
+    }
+
+    private void androidGameMode() {
         if (!ShizukuEngine.hasPermission()) {
-            Toast.makeText(this, ShizukuEngine.isRunning() ? "Berikan izin Shizuku ke IMZYY KNOX dahulu" : "Jalankan Shizuku dahulu", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, ShizukuEngine.isRunning()
+                    ? "Shizuku belum memberi izin. Preset lokal KNOX tetap tersedia di atas."
+                    : "Shizuku sedang mati. Preset lokal KNOX tetap tersedia di atas.", Toast.LENGTH_LONG).show();
             return;
         }
-        runWorker("Menerapkan Android Game Mode…", () -> {
-            try { return ShizukuEngine.runGameMode("performance", packageName).message(); }
-            catch (Throwable e) { return "Gagal: " + e.getMessage(); }
+        runWorker("Memeriksa dukungan Android GameManager…", () -> {
+            try {
+                ShizukuEngine.Result check = ShizukuEngine.checkGameModes(packageName);
+                if (!check.isSuccess()) {
+                    String local = GameModeEngine.applyLocal(this, packageName, GameModeEngine.PERFORMANCE);
+                    return "GameManager tidak menyediakan mode untuk paket ini: " + check.message()
+                            + "\nPreset Performance KNOX diterapkan: " + local;
+                }
+                ShizukuEngine.Result applied = ShizukuEngine.runGameMode("performance", packageName);
+                if (applied.isSuccess()) return "Android Game Mode diterapkan: " + applied.message();
+                String local = GameModeEngine.applyLocal(this, packageName, GameModeEngine.PERFORMANCE);
+                return "Paket/firmware menolak mode Performance: " + applied.message()
+                        + "\nPreset Performance KNOX diterapkan: " + local;
+            } catch (Throwable e) {
+                String local = GameModeEngine.applyLocal(this, packageName, GameModeEngine.PERFORMANCE);
+                return "Android GameManager gagal: " + e.getMessage()
+                        + "\nPreset Performance KNOX diterapkan: " + local;
+            }
         });
+    }
+
+    private void addModeRow(LinearLayout root, String leftLabel, String leftMode, String rightLabel, String rightMode) {
+        LinearLayout r = row();
+        TextView left = modeChip(leftLabel, leftMode);
+        TextView right = modeChip(rightLabel, rightMode);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        lp.rightMargin = dp(5);
+        r.addView(left, lp);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        rp.leftMargin = dp(5);
+        r.addView(right, rp);
+        root.addView(r, top(6));
+    }
+
+    private TextView modeChip(String label, String mode) {
+        TextView v = text(label, 10, TEXT, true);
+        v.setGravity(Gravity.CENTER);
+        v.setPadding(dp(7), dp(7), dp(7), dp(7));
+        v.setBackground(shape(0xFF29292E, 13));
+        v.setOnClickListener(view -> applyLocalMode(mode));
+        return v;
     }
 
     private void maxRefresh() {

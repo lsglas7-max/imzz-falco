@@ -19,8 +19,9 @@ public class BootReceiver extends BroadcastReceiver {
         try {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service);
             else context.startService(service);
-        } catch (RuntimeException ignored) {
-            // Android/OEM background-start policy may defer this. The launcher remains available.
+        } catch (RuntimeException e) {
+            // A bounded alarm retry may recover from a temporary OEM boot/background restriction.
+            ServiceRecovery.scheduleRetryAfterFailure(context);
         }
     }
 }

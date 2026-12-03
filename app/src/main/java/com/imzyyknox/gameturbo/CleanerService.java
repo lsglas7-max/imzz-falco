@@ -47,6 +47,51 @@ public class CleanerService extends AccessibilityService {
 
     static boolean enabled() { return inst != null; }
 
+    /** Uses Android's built-in magnifier through the user-enabled accessibility service. */
+    static boolean magnify(float scale) {
+        CleanerService service = inst;
+        return service != null && service.setGameMagnification(scale);
+    }
+
+    static boolean hideMagnifier() {
+        CleanerService service = inst;
+        return service != null && service.resetGameMagnification();
+    }
+
+    private boolean setGameMagnification(float scale) {
+        if (scale < 1.5f || scale > 5.0f) return false;
+        try {
+            android.accessibilityservice.AccessibilityService.MagnificationController controller = getMagnificationController();
+            if (controller == null) return false;
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                boolean windowMode = getPackageManager().hasSystemFeature("android.software.window_magnification");
+                int mode = windowMode
+                        ? android.accessibilityservice.MagnificationConfig.MAGNIFICATION_MODE_WINDOW
+                        : android.accessibilityservice.MagnificationConfig.MAGNIFICATION_MODE_FULLSCREEN;
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                android.accessibilityservice.MagnificationConfig config = new android.accessibilityservice.MagnificationConfig.Builder()
+                        .setMode(mode).setScale(scale)
+                        .setCenterX(dm.widthPixels / 2f).setCenterY(dm.heightPixels / 2f).build();
+                boolean ok = controller.setMagnificationConfig(config, true);
+                if (!ok && windowMode) {
+                    android.accessibilityservice.MagnificationConfig fallback = new android.accessibilityservice.MagnificationConfig.Builder()
+                            .setMode(android.accessibilityservice.MagnificationConfig.MAGNIFICATION_MODE_FULLSCREEN)
+                            .setScale(scale).setCenterX(dm.widthPixels / 2f).setCenterY(dm.heightPixels / 2f).build();
+                    ok = controller.setMagnificationConfig(fallback, true);
+                }
+                return ok;
+            }
+            return controller.setScale(scale, true);
+        } catch (Throwable ignored) { return false; }
+    }
+
+    private boolean resetGameMagnification() {
+        try {
+            android.accessibilityservice.AccessibilityService.MagnificationController controller = getMagnificationController();
+            return controller != null && controller.reset(true);
+        } catch (Throwable ignored) { return false; }
+    }
+
     /**
      * Aktifkan IMZYY Cleaner langsung dari floating window, tanpa membuka layar Aksesibilitas.
      * Hanya bisa kalau izin WRITE_SECURE_SETTINGS sudah diberikan sekali lewat adb; kalau belum, return false.

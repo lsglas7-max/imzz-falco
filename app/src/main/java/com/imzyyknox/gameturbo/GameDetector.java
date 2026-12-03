@@ -58,8 +58,16 @@ final class GameDetector {
         try {
             ApplicationInfo info = context.getPackageManager().getApplicationInfo(packageName, 0);
             String label = String.valueOf(context.getPackageManager().getApplicationLabel(info));
-            return classify(packageName, label) != null;
-        } catch (Throwable ignored) { return isKnownPackage(packageName); }
+            if (classify(packageName, label) != null) return true;
+        } catch (Throwable ignored) {
+            if (isKnownPackage(packageName)) return true;
+        }
+        // Any package explicitly added by the user to the Game list is a tracked game app.
+        String raw = context.getSharedPreferences("turbo", Context.MODE_PRIVATE).getString("game_pkgs", "");
+        if (raw != null) {
+            for (String item : raw.split(",")) if (packageName.equals(item.trim())) return true;
+        }
+        return false;
     }
 
     static String labelFor(Context context, String packageName) {

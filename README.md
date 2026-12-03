@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v8.6 — Monochrome Galaxy Hub
+# IMZYY KNOX GAME TURBO v8.8 — Monochrome Galaxy Hub
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -216,7 +216,7 @@ Android tidak mengizinkan aplikasi biasa menghapus cache aplikasi lain secara di
 - Label-based recognition for unofficial / repacked Minecraft APKs depends on Android package visibility and the visible app label. If a repack uses an unrelated label, add it manually through the Game picker.
 
 
-## Upgrade v8.6 — Galaxy Home and Floating Stability
+## Upgrade v8.7 — Galaxy Home and Floating Stability
 
 - Fixed the primary white action button so its label and icon use readable dark contrast.
 - Changed the main dashboard to a full-screen rotating galaxy background with the **IMZYY KNOX / GALAXY BOOSTED** identity. The floating HOME tab uses the same galaxy as a full-page backdrop.
@@ -224,6 +224,26 @@ Android tidak mengizinkan aplikasi biasa menghapus cache aplikasi lain secara di
 - Changed the main optimize card to the black / charcoal / white palette and removed its redundant explanatory line.
 - Added best-effort foreground-service recovery after OEM task cleanup. The service persists its enabled state, uses START_STICKY, and can be restored by an internal AlarmManager receiver. User STOP and revoked overlay permission prevent recovery. Boot recovery additionally respects the auto-start setting.
 - Kept the existing four Energy Lash skins and their bundled SoundPool effects.
-- App version: **8.6** (versionCode 24).
+- App version: **8.7** (versionCode 25).
 
 **Android limitation:** no ordinary app can guarantee an overlay survives Force Stop, revoked permissions, aggressive OEM battery management, or every OS-level termination. For best stability on Samsung, set IMZYY KNOX battery use to **Unrestricted**, allow background activity, keep the foreground-service notification enabled, and remove the app from Sleeping / Deep sleeping apps.
+
+
+## v8.7 Game Modes
+- KNOX Local Game Modes: Performance, Low Latency, Balanced, Battery Saver, Touch Precision, Cool Session. These do not require Shizuku.
+- Android GameManager modes remain optional and are attempted only when Shizuku is running and permission is granted. If a package does not support the requested Android mode, KNOX applies the local fallback instead.
+- GameManager custom render overrides allow downscale and FPS values when supported by the installed Android firmware.
+- Built-in Android magnifier can be controlled through the IMZYY Cleaner accessibility service. Window magnifier is selected only if supported by the device; otherwise fullscreen magnification is used.
+- Any app manually added to the Game list is now included in foreground game detection and its saved profile is auto-applied.
+
+
+## v8.8 — Game Mode & Magnifier Fix
+
+- KNOX-local per-game presets now work without Shizuku: Performance, Low Latency, Balanced, Battery, Touch Precision, and Cool Session.
+- The Android GameManager mode is explicitly optional; unsupported game packages no longer block local presets. AOSP only applies declared game modes when the package supports them.
+- Corrected current GameManager custom intervention syntax to `cmd game set --downscale <ratio> --fps <value> <package>` and only saves an override after the system command succeeds.
+- Per-game profile pages now show six KNOX local presets.
+- Added a stable-service window before clearing recovery failure counters; failed starts now use bounded retries instead of resetting the counter immediately.
+- Accessibility magnifier controls remain available through the enabled IMZYY Cleaner service, using window mode only when the platform supports it and fullscreen magnification otherwise.
+
+Build note: Android SDK/Gradle build must still be run in GitHub Actions; source checks do not substitute for a successful APK build or device testing.

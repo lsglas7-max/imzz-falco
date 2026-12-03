@@ -51,6 +51,28 @@ final class ShizukuEngine {
         return execute(new String[]{"cmd", "game", "list-modes", pkg}, 9000);
     }
 
+    /** Set GameManager custom rendering intervention. Values are constrained to AOSP-supported options. */
+    static Result setGameRendering(String packageName, String downscale, int fps) throws Exception {
+        String pkg = validatePackage(packageName);
+        if (!("disable".equals(downscale) || "0.9".equals(downscale) || "0.85".equals(downscale)
+                || "0.8".equals(downscale) || "0.75".equals(downscale) || "0.7".equals(downscale)
+                || "0.65".equals(downscale) || "0.6".equals(downscale) || "0.5".equals(downscale))) {
+            throw new IllegalArgumentException("Resolusi render tidak valid");
+        }
+        if (!(fps == 0 || fps == 30 || fps == 45 || fps == 60 || fps == 90 || fps == 120)) {
+            throw new IllegalArgumentException("FPS override tidak valid");
+        }
+        // Current GameManagerShellCommand accepts `set [intervention configs] PACKAGE`.
+        // `--mode 4` is not part of the current custom-intervention syntax.
+        return execute(new String[]{"cmd", "game", "set", "--downscale", downscale,
+                "--fps", String.valueOf(fps), pkg}, 10000);
+    }
+
+    static Result resetGameRendering(String packageName) throws Exception {
+        String pkg = validatePackage(packageName);
+        return execute(new String[]{"cmd", "game", "reset", pkg}, 10000);
+    }
+
     static Result forceStopPackage(String packageName) throws Exception {
         String pkg = validatePackage(packageName);
         return execute(new String[]{"am", "force-stop", pkg}, 9000);

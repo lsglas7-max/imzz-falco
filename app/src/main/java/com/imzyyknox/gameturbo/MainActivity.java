@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
         permBox.setPadding(dp(6), dp(6), dp(6), dp(6));
         root.addView(permBox);
 
-        TextView foot = txt("IMZYY KNOX  •  v8.6  •  GALAXY EDITION", 11, 0xFF6E6E75, false);
+        TextView foot = txt("IMZYY KNOX  •  v8.8  •  GALAXY EDITION", 11, 0xFF6E6E75, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(26), 0, 0);
         root.addView(foot);
@@ -381,7 +381,6 @@ public class MainActivity extends Activity {
 
     /** Tap game: boost RAM, kunci refresh rate sesuai pilihan, nyalakan panel mengambang, lalu buka game. */
     private void playGame(final String pkg, final String label) {
-        GameProfileActivity.applyForLaunch(this, pkg);
         if (sp.getBoolean("thermal_guard", false)) {
             Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             float temp = battery == null ? 0 : battery.getIntExtra("temperature", 0) / 10f;
@@ -397,6 +396,7 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(hub); else startService(hub);
         }
         new Thread(() -> {
+            GameProfileActivity.applyForLaunch(getApplicationContext(), pkg);
             Boost.run(this, 0);
             ui.postDelayed(() -> {
                 Intent li = getPackageManager().getLaunchIntentForPackage(pkg);

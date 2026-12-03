@@ -34,6 +34,18 @@ final class ServiceRecovery {
         }
     }
 
+    static void resetFailures(Context context) {
+        context.getSharedPreferences("turbo", Context.MODE_PRIVATE).edit().putInt("recovery_fail_count", 0).apply();
+    }
+
+    static void scheduleRetryAfterFailure(Context context) {
+        if (!shouldRun(context)) return;
+        android.content.SharedPreferences prefs = context.getSharedPreferences("turbo", Context.MODE_PRIVATE);
+        int attempts = prefs.getInt("recovery_fail_count", 0) + 1;
+        prefs.edit().putInt("recovery_fail_count", attempts).apply();
+        if (attempts <= 3) schedule(context, 12000L * attempts);
+    }
+
     static void cancel(Context context) {
         AlarmManager alarm = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         Intent intent = new Intent(context, ServiceRecoveryReceiver.class).setAction(ACTION_RESTORE);
