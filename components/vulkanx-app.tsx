@@ -103,6 +103,10 @@ const textExtensions = [".txt", ".md", ".mdx", ".json", ".jsonc", ".json5", ".xm
 const skippedFolders = ["node_modules/", ".git/", ".next/", "dist/", "build/", "coverage/", "vendor/", ".vercel/"];
 
 function makeId() { return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`; }
+async function readJson(response: Response) {
+  try { return await response.json(); }
+  catch { return { error: response.status === 504 || response.status === 502 ? "Server AI sedang lambat atau gateway tidak merespons. Coba lagi sebentar lagi." : `Server mengembalikan respons tidak valid (HTTP ${response.status}).` }; }
+}
 function ext(path: string) { const pos = path.lastIndexOf("."); return pos >= 0 ? path.slice(pos).toLowerCase() : ""; }
 function formatTime(timestamp: number) { return new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }).format(timestamp); }
 function shortDate(timestamp: number) { return new Intl.DateTimeFormat("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(timestamp); }
@@ -813,9 +817,10 @@ export default function VulkanxApp() {
     try {
       const history = messages.slice(-8).map((item) => ({ role: item.role, content: item.content.slice(0, 3_500) }));
       const response = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, message: userMessage.content, context, history }) });
-      const data = await response.json();
+      const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "Permintaan AI gagal.");
       const answer = String(data.text || "Tidak ada jawaban yang diterima.");
+      if (data.fallbackFrom) notify("Jalur utama lambat, jawaban ini datang dari jalur cadangan.");
       const assistantMessage: ChatMessage = { id: makeId(), role: "assistant", content: answer, model: activeModel.name, createdAt: Date.now() };
       setMessages((current) => [...current, assistantMessage]);
       setTypingMessageId(assistantMessage.id);
@@ -907,7 +912,7 @@ export default function VulkanxApp() {
     setImageBusy(true);
     try {
       const response = await fetch("/api/image", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: imagePrompt.trim(), aspectRatio: imageRatio }) });
-      const data = await response.json();
+      const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "Image generation gagal.");
       const generated = (data.images as string[]).map((url) => ({ url, prompt: imagePrompt.trim(), createdAt: Date.now() }));
       setImages((current) => [...generated, ...current].slice(0, 24));
@@ -1026,7 +1031,7 @@ export default function VulkanxApp() {
         audioFile ? `AUDIO TRACK PROVIDED: ${audioFile.name}. ${beatAnalysis?.bpm ? `Local signal analysis estimates ${beatAnalysis.bpm} BPM (${beatAnalysis.confidence} confidence), duration ${beatAnalysis.durationSeconds.toFixed(1)} seconds, and beat grid timestamps ${beatAnalysis.beatTimes.slice(0, 32).join(", ")} seconds.` : `Track duration ${beatAnalysis?.durationSeconds.toFixed(1) || "unknown"} seconds; tempo was not confidently identified.`} Align scene pacing and cut points to the supplied beat grid when available. Do not claim to understand lyrics or music semantics from metadata alone.` : "NO AUDIO FILE. Buat motion video dengan timing visual mandiri; jangan menambahkan lagu yang tidak tersedia."
       ].join("\n\n");
       const response = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, message: storyboardPrompt }) });
-      const data = await response.json();
+      const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "Storyboard AI gagal dibuat.");
       const raw = extractJsonObject(String(data.text || ""));
       const sourceScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
@@ -1058,14 +1063,15 @@ export default function VulkanxApp() {
       notify(`Storyboard siap: ${finalScenes.length} scene. Sekarang render MP4 atau ekspor source Remotion.`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Storyboard gagal dibuat.";
-      notify(message);
       addLog("error", `Storyboard failed: ${message}`);
+      createQuickStoryboardCore(true);
+      notify(`AI storyboard belum berhasil (${message}) Saya pakai Quick template dulu supaya kamu tetap bisa render video atau export Remotion.`);
     } finally { setMediaBusy(false); }
   };
 
-  const createQuickStoryboard = () => {
+  const createQuickStoryboardCore = (force: boolean) => {
     const brief = mediaPrompt.trim().replace(/\s+/g, " ");
-    if (brief.length < 8 || mediaBusy || mediaRenderBusy) return;
+    if (brief.length < 8 || (mediaBusy && !force) || mediaRenderBusy) return;
     const subject = brief.length > 72 ? `${brief.slice(0, 69).trimEnd()}...` : brief;
     const template: MediaScene[] = [
       { headline: "The opening frame", subline: subject, durationSeconds: 4, background: "#080b0e", accent: "#f1f4f6", visual: "Slow reveal · title enters from darkness" },
@@ -1081,6 +1087,7 @@ export default function VulkanxApp() {
     notify("Storyboard template siap tanpa memanggil AI. Lu bisa langsung render MP4 atau ekspor source Remotion.");
     addLog("success", `Local motion template created · ${scenes.length} scenes`);
   };
+  const createQuickStoryboard = () => createQuickStoryboardCore(false);
 
   const exportRemotionProject = async () => {
     if (mediaScenes.length < 4 || remotionExportBusy) return;
@@ -1123,14 +1130,14 @@ export default function VulkanxApp() {
     setStickerBusy(true);
     try {
       const response = await fetch("/api/image", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: `Create one clean WhatsApp sticker subject: ${stickerPrompt.trim()}. Centered isolated subject, simple bold silhouette, transparent background if supported, no watermark, square composition.`, aspectRatio: "1:1" }) });
-      const data = await response.json();
+      const data = await readJson(response);
       if (!response.ok || !Array.isArray(data.images) || !data.images[0]) throw new Error(data.error || "Sticker image generation gagal.");
       setStickerImageUrl(String(data.images[0])); setStickerSourceFile(null); setStickerOutputUrl("");
       setApiCalls((current) => current + 1); addLog("success", "Sticker Studio · source image created");
       notify("Gambar sticker dibuat. Sekarang konversi ke WebP 512×512.");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Sticker generation gagal.";
-      notify(message); addLog("error", `Sticker generation failed: ${message}`);
+      notify(`${message} Kamu tetap bisa pakai tombol Upload image, karena export sticker tidak butuh AI.`); addLog("error", `Sticker generation failed: ${message}`);
     } finally { setStickerBusy(false); }
   };
 
@@ -1780,7 +1787,7 @@ ${result.content}`); notify("Informasi website dan isi halaman disalin."); }}><C
                       <input ref={audioFileInput} type="file" accept="audio/mpeg,audio/mp4,audio/wav,audio/aac,audio/ogg,.mp3,.m4a,.wav,.aac,.ogg" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file && file.size <= 24 * 1024 * 1024) void analyzeAudioTrack(file); else if (file) notify("File audio maksimal 24 MB."); event.currentTarget.value = ""; }} />
                     </div>
                     <div className="media-audio-note">{beatAnalysisStatus === "analyzing" ? "Menganalisis waveform dan mencari pola ketukan..." : beatAnalysisStatus === "ready" && beatAnalysis?.bpm ? `Beat analysis selesai: sekitar ${beatAnalysis.bpm} BPM · ${beatAnalysis.confidence} confidence · ${beatAnalysis.beatTimes.length} beat-grid points. Durasi scene dan transisi akan mengikuti ketukan.` : beatAnalysisStatus === "ready" ? `Audio terbaca (${beatAnalysis?.durationSeconds.toFixed(1)} detik), tetapi tempo tidak cukup konsisten untuk sinkronisasi otomatis. Render tetap dapat dilakukan.` : beatAnalysisStatus === "error" ? `Analisis beat tidak tersedia: ${beatAnalysisError} Audio tetap dapat dipakai sebagai soundtrack.` : "Audio akan dianalisis otomatis saat diunggah. Beat grid digunakan untuk menyelaraskan pacing scene dan transisi MP4."}</div>
-                    <div className="media-brief-actions"><button className="primary-btn media-generate" disabled={mediaBusy || mediaPrompt.trim().length < 8} onClick={() => void generateStoryboard()}>{mediaBusy ? <RefreshCw size={14} className="spin" /> : <Clapperboard size={14} />}{mediaBusy ? "Creating storyboard..." : "Create AI storyboard"}<ArrowUpRight size={13} /></button><button className="secondary-btn" disabled={mediaBusy || mediaRenderBusy || mediaPrompt.trim().length < 8} onClick={createQuickStoryboard}><Layers3 size={13} /> Quick template</button></div>
+                    <div className="media-brief-actions"><button className="primary-btn media-generate" disabled={mediaBusy || mediaPrompt.trim().length < 8} onClick={() => void generateStoryboard()}>{mediaBusy ? <RefreshCw size={14} className="spin" /> : <Clapperboard size={14} />}{mediaBusy ? "Creating storyboard..." : "Create AI storyboard"}<ArrowUpRight size={13} /></button><button className="secondary-btn" disabled={mediaBusy || mediaRenderBusy || mediaPrompt.trim().length < 8} onClick={() => createQuickStoryboard()}><Layers3 size={13} /> Quick template</button></div>
                     {audioFile && <button className="text-action" onClick={removeAudioTrack}>Remove audio track</button>}
                   </section>
                   <section className="media-preview-panel"><div className="research-results-head"><div><div className="mini-label">02 / STORYBOARD</div><div className="card-title" style={{ marginTop: 5 }}>Motion sequence</div></div><span className="chip">{mediaScenes.length ? `${mediaScenes.length} SCENES` : "WAITING FOR BRIEF"}</span></div>
