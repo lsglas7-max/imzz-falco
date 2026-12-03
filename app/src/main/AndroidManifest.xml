@@ -24,7 +24,7 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v8.5" android:usesCleartextTraffic="false">
+    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v8.6" android:usesCleartextTraffic="false">
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -36,6 +36,11 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".ServiceRecoveryReceiver" android:enabled="true" android:exported="false">
+            <intent-filter>
+                <action android:name="com.imzyyknox.gameturbo.RESTORE_FLOATING_SERVICE" />
             </intent-filter>
         </receiver>
         <activity android:name=".VoiceStudioActivity" android:exported="false"/>

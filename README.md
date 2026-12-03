@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v8.5 — Monochrome Galaxy Hub
+# IMZYY KNOX GAME TURBO v8.6 — Monochrome Galaxy Hub
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -216,12 +216,14 @@ Android tidak mengizinkan aplikasi biasa menghapus cache aplikasi lain secara di
 - Label-based recognition for unofficial / repacked Minecraft APKs depends on Android package visibility and the visible app label. If a repack uses an unrelated label, add it manually through the Game picker.
 
 
-## Upgrade v8.5 — Vertical Hub, Galaxy UI, Permission Fix, Energy FX
+## Upgrade v8.6 — Galaxy Home and Floating Stability
 
-- **Permission fix:** added `android.permission.WRITE_SETTINGS` to the manifest, required by Android's per-app Modify system settings screen and `Settings.System.canWrite()`. The floating hub now rechecks the live special access and reopens the per-app page when it is missing; a stale permission warning clears after the grant is detected.
-- **Floating UI refresh:** monochrome black / white surface, heavier sans-serif-black typography, and a compact vertical navigation rail on the left for Home, FPS, Pixel, Tools, Windows, Cache, Voice, GPU, Network, and System. Static explanatory copy is hidden in the floating panel; functional labels and short status feedback remain.
-- **Galaxy visual:** added an original transparent PNG spiral-galaxy asset to the Home hero area. It rotates slowly and does not cover controls.
-- **Energy Lash arcade overlay:** the old `FX` text bubble is now a drawn energy-ribbon launcher. Four decorative skins animate a curved luminous ribbon with reflection rings, particle sparks, and AMAZING / PERFECT / WOW / NICE scoring. The bubble remains draggable, can be hidden from its HIDER menu, and can be restored from the hub at its saved position.
-- **Original sound effects:** bundled four locally generated WAV effects (Chrome, Plasma, Aurora, Pixel) and use SoundPool for one distinct short sound per skin. No external audio service or network is used.
-- **Theme consistency:** the main app and floating hub now use a high-contrast black / white palette and heavier type.
-- **Build validation:** source and resources were statically checked. A full Android build could not be executed in this environment because no Android SDK or cached Gradle distribution was available and `services.gradle.org` could not be resolved. GitHub Actions remains the required APK build check.
+- Fixed the primary white action button so its label and icon use readable dark contrast.
+- Changed the main dashboard to a full-screen rotating galaxy background with the **IMZYY KNOX / GALAXY BOOSTED** identity. The floating HOME tab uses the same galaxy as a full-page backdrop.
+- Rebuilt the left navigation as a structured, scrollable vertical rail with larger icons, legible labels, fixed-height rows, and a clear selected state.
+- Changed the main optimize card to the black / charcoal / white palette and removed its redundant explanatory line.
+- Added best-effort foreground-service recovery after OEM task cleanup. The service persists its enabled state, uses START_STICKY, and can be restored by an internal AlarmManager receiver. User STOP and revoked overlay permission prevent recovery. Boot recovery additionally respects the auto-start setting.
+- Kept the existing four Energy Lash skins and their bundled SoundPool effects.
+- App version: **8.6** (versionCode 24).
+
+**Android limitation:** no ordinary app can guarantee an overlay survives Force Stop, revoked permissions, aggressive OEM battery management, or every OS-level termination. For best stability on Samsung, set IMZYY KNOX battery use to **Unrestricted**, allow background activity, keep the foreground-service notification enabled, and remove the app from Sleeping / Deep sleeping apps.

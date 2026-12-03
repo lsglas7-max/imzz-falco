@@ -120,8 +120,22 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         }
 
+        android.widget.FrameLayout screen = new android.widget.FrameLayout(this);
+        screen.setBackgroundColor(BG);
+        ImageView galaxyBackground = new ImageView(this);
+        galaxyBackground.setImageResource(R.drawable.knox_galaxy);
+        galaxyBackground.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        galaxyBackground.setAlpha(0.43f);
+        galaxyBackground.setScaleX(1.32f);
+        galaxyBackground.setScaleY(1.32f);
+        screen.addView(galaxyBackground, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        View galaxyShade = new View(this);
+        galaxyShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xA9000000, 0x55000000, 0xD9000000}));
+        screen.addView(galaxyShade, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(BG); sv.setFillViewport(true); sv.setVerticalScrollBarEnabled(false);
+        sv.setBackgroundColor(0x00000000); sv.setFillViewport(true); sv.setVerticalScrollBarEnabled(false);
         sv.setOnApplyWindowInsetsListener((v, ins) -> { v.setPadding(0, ins.getSystemWindowInsetTop(), 0, ins.getSystemWindowInsetBottom()); return ins; });
         LinearLayout root = col();
         root.setPadding(dp(16), dp(8), dp(16), dp(28));
@@ -130,8 +144,8 @@ public class MainActivity extends Activity {
         LinearLayout head = row();
         head.setPadding(dp(8), dp(34), dp(8), dp(6));
         LinearLayout titles = col();
-        TextView h1 = txt("Game Turbo", 30, TXT, true);
-        TextView h2 = txt("RED PERFORMANCE  •  GAMING HUB", 13, SUB, false);
+        TextView h1 = txt("IMZYY KNOX", 30, TXT, true);
+        TextView h2 = txt("GALAXY BOOSTED  •  GAME TURBO", 13, SUB, true);
         titles.addView(h1); titles.addView(h2);
         head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         IconView logo = new IconView(this).set(IconView.LOGO, 0xFFFFFFFF, true);
@@ -158,13 +172,15 @@ public class MainActivity extends Activity {
         permBox.setPadding(dp(6), dp(6), dp(6), dp(6));
         root.addView(permBox);
 
-        TextView foot = txt("IMZYY KNOX  •  v8.4  •  PERFORMANCE EDITION", 11, 0xFF6E6E75, false);
+        TextView foot = txt("IMZYY KNOX  •  v8.6  •  GALAXY EDITION", 11, 0xFF6E6E75, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(26), 0, 0);
         root.addView(foot);
 
         sv.addView(root, new ScrollView.LayoutParams(-1, -2));
-        setContentView(sv);
+        screen.addView(sv, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        setContentView(screen);
+        galaxyBackground.post(() -> spinGalaxy(galaxyBackground));
         ArrayList<GameDetector.Game> detected = GameDetector.detect(this);
         GameDetector.mergeIntoGameList(this, detected);
         renderGames(); renderDetectedGames(); renderPerms();
@@ -215,32 +231,36 @@ public class MainActivity extends Activity {
         startActivity(i);
     }
 
+    private void spinGalaxy(ImageView view) {
+        view.animate().cancel();
+        view.animate().rotationBy(360f).setDuration(90000L)
+                .setInterpolator(new android.view.animation.LinearInterpolator())
+                .withEndAction(() -> { if (view.isAttachedToWindow()) spinGalaxy(view); }).start();
+    }
+
     private void buildOptimizeCard(LinearLayout root) {
         LinearLayout c = card();
         c.setGravity(Gravity.CENTER_HORIZONTAL);
         c.setPadding(dp(18), dp(24), dp(18), dp(20));
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF3A1718, 0xFF1C1112});
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF242428, 0xFF101013});
         g.setCornerRadius(dp(30));
         c.setBackground(g);
         android.widget.FrameLayout ring = new android.widget.FrameLayout(this);
-        GradientDrawable rg = new GradientDrawable(); rg.setShape(GradientDrawable.OVAL); rg.setColor(0xFF281112); rg.setStroke(dp(4), BLUE);
+        GradientDrawable rg = new GradientDrawable(); rg.setShape(GradientDrawable.OVAL); rg.setColor(0xFF151518); rg.setStroke(dp(4), BLUE);
         ring.setBackground(rg);
         optIcon = new IconView(this).set(IconView.CHECK, BLUE, false);
         ring.addView(optIcon, new android.widget.FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER));
         c.addView(ring, new LinearLayout.LayoutParams(dp(112), dp(112)));
         optTitle = txt("", 20, TXT, true); optTitle.setGravity(Gravity.CENTER);
         c.addView(optTitle, mt(16));
-        optSub = txt("", 13, SUB, false); optSub.setGravity(Gravity.CENTER);
+        optSub = txt("", 12, SUB, true); optSub.setGravity(Gravity.CENTER);
         c.addView(optSub, mt(4));
-        TextView btn = txt("Optimalkan sekarang", 15, TXT, true);
+        TextView btn = txt("OPTIMALKAN SEKARANG", 15, 0xFF09090B, true);
         btn.setGravity(Gravity.CENTER); btn.setPadding(dp(30), dp(14), dp(30), dp(14));
         btn.setBackground(bg(BLUE, 28, 0));
         btn.setOnClickListener(v -> optimize());
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2); bp.topMargin = dp(18);
         c.addView(btn, bp);
-        TextView hint = txt("RAM dan cache dibersihkan langsung, tanpa membuka Perawatan perangkat", 11, 0xFF7C7C84, false);
-        hint.setGravity(Gravity.CENTER);
-        c.addView(hint, mt(10));
         root.addView(c, mt(8));
     }
 
@@ -372,6 +392,7 @@ public class MainActivity extends Activity {
         int t = sp.getInt("fps", -1);
         if (t >= 0) FpsEngine.apply(this, FpsEngine.pick(this, t));
         if (Settings.canDrawOverlays(this)) {
+            sp.edit().putBoolean("service_enabled", true).apply();
             Intent hub = new Intent(this, FloatingService.class).putExtra("activation_label", label);
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(hub); else startService(hub);
         }
@@ -437,8 +458,8 @@ public class MainActivity extends Activity {
 
     private void tint(Switch s) {
         int[][] st = {{android.R.attr.state_checked}, {}};
-        s.setThumbTintList(new ColorStateList(st, new int[]{0xFFFFFFFF, 0xFFB5B5BC}));
-        s.setTrackTintList(new ColorStateList(st, new int[]{BLUE, 0xFF3A3A40}));
+        s.setThumbTintList(new ColorStateList(st, new int[]{0xFF08080A, 0xFFB5B5BC}));
+        s.setTrackTintList(new ColorStateList(st, new int[]{0xFFECECF0, 0xFF3A3A40}));
     }
 
     /** Touch Sensitivity Boost: ditulis langsung (tanpa buka Setelan Samsung). */
@@ -488,7 +509,11 @@ public class MainActivity extends Activity {
         Switch s = new Switch(this); tint(s);
         s.setChecked(FloatingService.running);
         s.setOnCheckedChangeListener((v, on) -> {
-            if (on) startHub(false); else stopService(new Intent(this, FloatingService.class));
+            if (on) startHub(false); else {
+                sp.edit().putBoolean("service_enabled", false).apply();
+                ServiceRecovery.cancel(this);
+                stopService(new Intent(this, FloatingService.class));
+            }
         });
         r.addView(s);
         hubSwitchHolder.addView(r);
@@ -501,7 +526,13 @@ public class MainActivity extends Activity {
             renderHubSwitch();
             return;
         }
-        startForegroundService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
+        sp.edit().putBoolean("service_enabled", true).apply();
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
+            else startService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "Game Booster tidak dapat dimulai. Periksa izin notifikasi dan baterai.", Toast.LENGTH_LONG).show();
+        }
         Toast.makeText(this, openPanel ? "Membuka panel…" : "Panel aktif. Tap bubble logo", Toast.LENGTH_LONG).show();
         moveTaskToBack(true);
     }
@@ -512,7 +543,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < fpsChips.size(); i++) {
             boolean on = TARGETS[i] == sel || (TARGETS[i] == -1 && sel < 0);
             TextView t = fpsChips.get(i);
-            t.setTextColor(on ? TXT : SUB);
+            t.setTextColor(on ? 0xFF08080A : SUB);
             t.setBackground(bg(on ? BLUE : CARD2, 16, 0));
         }
     }
@@ -684,11 +715,11 @@ public class MainActivity extends Activity {
         long last = sp.getLong("last_opt", 0);
         if (CleanerService.pending() > 0 || optimizing) return;
         if (last == 0) {
-            optTitle.setText("Ponsel belum dioptimalkan"); optSub.setText("Tap untuk membersihkan RAM, cache, dan proses latar");
+            optTitle.setText("Ponsel belum di-boost"); optSub.setText("KNOX SIAP DIAKTIFKAN");
             optIcon.setColor(WARN, false);
         } else {
             long m = Math.max(0, (System.currentTimeMillis() - last) / 60000);
-            optTitle.setText("Ponsel sudah dioptimalkan");
+            optTitle.setText("KNOX BOOSTED");
             String info = sp.getString("last_opt_info", "");
             optSub.setText((m < 1 ? "Baru saja" : m + " menit yang lalu") + (info.isEmpty() ? "" : " • " + info));
             optIcon.setColor(BLUE, false);

@@ -45,6 +45,7 @@ import android.os.storage.StorageManager;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -71,7 +72,7 @@ import java.util.Map;
 import rikka.shizuku.Shizuku;
 
 /**
- * IMZYY KNOX Game Turbo v8.5 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
+ * IMZYY KNOX Game Turbo v8.6 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
  * Posisi bubble dan panel selalu sinkron dan tersimpan (tidak balik ke posisi lama),
  * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
  */
@@ -122,6 +123,7 @@ public class FloatingService extends Service {
     private TextView appSummary, shizukuState, gameModeResult;
     private int curTab = 0, tickCount = 0, scanGen = 0;
     private boolean loadingApps = false;
+    private boolean foregroundReady;
     private final ArrayList<AppRow> lastRows = new ArrayList<>();
     private final Shizuku.OnBinderReceivedListener shizukuBinderReceived = () -> ui.post(this::refreshShizukuState);
     private final Shizuku.OnBinderDeadListener shizukuBinderDead = () -> ui.post(this::refreshShizukuState);
@@ -154,6 +156,8 @@ public class FloatingService extends Service {
                 return;
             }
             if (sp.getBoolean("pixel_overlay", false) && (pixelOverlay == null || !pixelOverlay.isAttachedToWindow())) showPixelOverlay();
+            if (sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)
+                    && (arcadeFxBubble == null || !arcadeFxBubble.isAttachedToWindow())) showArcadeFxBubble();
             if (panel != null && !panel.isAttachedToWindow()) {
                 panel = null; pp = null; content = null; status = null;
                 navItems.clear();
@@ -185,7 +189,11 @@ public class FloatingService extends Service {
         curTab = sp.getInt("tab", 0);
         // Service overlay tidak meminta tipe microphone sampai pengguna menekan LIVE/REC.
         // Ini membuat pemulihan setelah boot tidak melanggar aturan microphone foreground-service.
-        foreground(false);
+        if (!foreground(false)) {
+            Log.e("KnoxTurbo", "Unable to enter foreground state; overlay startup aborted");
+            stopSelf();
+            return;
+        }
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
         Shizuku.addBinderReceivedListener(shizukuBinderReceived);
@@ -208,11 +216,14 @@ public class FloatingService extends Service {
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         if (i != null && "STOP".equals(i.getAction())) {
-            sp.edit().putBoolean("panel_open", false).apply();
+            sp.edit().putBoolean("panel_open", false).putBoolean("service_enabled", false).apply();
+            ServiceRecovery.cancel(this);
             stopSelf();
             return START_NOT_STICKY;
         }
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY; }
+        sp.edit().putBoolean("service_enabled", true).apply();
+        if (!foregroundReady && !foreground(false)) return START_NOT_STICKY;
         if (bubble == null || !bubble.isAttachedToWindow()) ui.post(this::showBubble);
         // Apply the selected game's screen-awake profile even when this service already existed.
         ui.post(this::applyAwake);
@@ -228,7 +239,9 @@ public class FloatingService extends Service {
     }
 
     @Override public void onTaskRemoved(Intent rootIntent) {
-        // START_STICKY lets Android recreate the foreground service; boot recovery is handled separately.
+        // A foreground service should outlive the launcher task. This alarm is a fallback
+        // for OEMs that tear the service down when the task is swiped away.
+        ServiceRecovery.schedule(this, 6000L);
         super.onTaskRemoved(rootIntent);
     }
 
@@ -243,6 +256,7 @@ public class FloatingService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (foregroundReady && ServiceRecovery.shouldRun(this)) ServiceRecovery.schedule(this, 5000L);
         running = false; inst = null;
         ui.removeCallbacks(foregroundGameMonitor);
         removePixelOverlay();
@@ -267,22 +281,35 @@ public class FloatingService extends Service {
     private boolean hasMic() { return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }
 
     /** Tipe foreground menyesuaikan izin mikrofon supaya rekaman jalan walau game di depan. */
-    private void foreground(boolean mic) {
+    private boolean foreground(boolean mic) {
         try {
             if (Build.VERSION.SDK_INT >= 34) {
-                int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE | (mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
+                int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        | (mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
                 startForeground(7, notification(), t);
             } else if (Build.VERSION.SDK_INT >= 30) {
                 startForeground(7, notification(), mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
-            } else startForeground(7, notification());
-        } catch (Throwable e) {
-            // API 34+: jangan fallback ke overload tanpa tipe, karena itu bisa mengaktifkan
-            // semua tipe manifest termasuk microphone saat service dipulihkan dari boot.
-            if (Build.VERSION.SDK_INT >= 34) {
-                stopSelf();
             } else {
-                try { startForeground(7, notification()); } catch (Throwable ignored) { stopSelf(); }
+                startForeground(7, notification());
             }
+            foregroundReady = true;
+            return true;
+        } catch (Throwable e) {
+            Log.e("KnoxTurbo", "Foreground service start/update failed (mic=" + mic + ")", e);
+            // If enabling microphone capture is rejected by Android's background rules,
+            // keep the normal overlay service alive without microphone access.
+            if (mic && Build.VERSION.SDK_INT >= 34) {
+                try {
+                    startForeground(7, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                    foregroundReady = true;
+                    return false;
+                } catch (Throwable fallback) {
+                    Log.e("KnoxTurbo", "Special-use foreground fallback failed", fallback);
+                }
+            }
+            foregroundReady = false;
+            stopSelf();
+            return false;
         }
     }
 
@@ -465,8 +492,8 @@ public class FloatingService extends Service {
 
     private void bigButton(LinearLayout parent, int ic, String s, Runnable a, boolean primary) {
         LinearLayout b = row(); b.setGravity(Gravity.CENTER); b.setPadding(0, dp(12), 0, dp(12));
-        int fg = primary ? 0xFFFFFFFF : TXT;
-        b.setBackground(primary ? bg(ACC, 0xFF5C5C63, 14, 0) : bg(0xFF232326, 0xFF121214, 14, 0x44FFFFFF));
+        int fg = primary ? 0xFF08080A : TXT;
+        b.setBackground(primary ? bg(ACC, 0xFFE1E1E6, 14, 0) : bg(0xFF232326, 0xFF121214, 14, 0x44FFFFFF));
         b.addView(icon(ic, 15, fg));
         TextView t = txt(s, 11, fg, true); t.setLetterSpacing(.1f); t.setPadding(dp(7), 0, 0, 0);
         b.addView(t);
@@ -477,8 +504,8 @@ public class FloatingService extends Service {
     private void paintChips(List<TextView> chips, int sel) {
         for (int i = 0; i < chips.size(); i++) {
             TextView t = chips.get(i); boolean on = i == sel;
-            t.setTextColor(on ? 0xFFFFFFFF : TXT);
-            t.setBackground(on ? bg(ACC, 0xFF5C5C63, 10, 0) : bg(0xFF262629, 0xFF161618, 10, 0x2AFFFFFF));
+            t.setTextColor(on ? 0xFF08080A : TXT);
+            t.setBackground(on ? bg(ACC, 0xFFE1E1E6, 10, 0) : bg(0xFF262629, 0xFF161618, 10, 0x2AFFFFFF));
         }
     }
 
@@ -516,16 +543,16 @@ public class FloatingService extends Service {
         String[] k = (String[]) t.getTag();
         boolean on = sp.getBoolean(k[0], false);
         t.setText(k[1]);
-        t.setTextColor(on ? 0xFFFFFFFF : 0xFFBFC0C7);
-        t.setBackground(on ? bg(ACC, 0xFF5C5C63, 11, 0) : bg(0xFF161618, 0xFF0C0C0D, 11, 0x2AFFFFFF));
+        t.setTextColor(on ? 0xFF08080A : 0xFFBFC0C7);
+        t.setBackground(on ? bg(ACC, 0xFFE1E1E6, 11, 0) : bg(0xFF161618, 0xFF0C0C0D, 11, 0x2AFFFFFF));
     }
 
     private void paintAll() { for (TextView t : toggles) paintToggle(t); }
 
     private void tintSwitch(Switch sw) {
         int[][] st = {{android.R.attr.state_checked}, {}};
-        sw.setThumbTintList(new ColorStateList(st, new int[]{0xFFFFFFFF, 0xFF9A9AA2}));
-        sw.setTrackTintList(new ColorStateList(st, new int[]{0xFFFFFFFF, 0xFF2C2C30}));
+        sw.setThumbTintList(new ColorStateList(st, new int[]{0xFF08080A, 0xFFBFC0C7}));
+        sw.setTrackTintList(new ColorStateList(st, new int[]{0xFFECECF0, 0xFF2C2C30}));
     }
 
     private void smartSwitch(LinearLayout parent, final String key, int ic, String name, String detail) {
@@ -718,31 +745,41 @@ public class FloatingService extends Service {
         body.setGravity(Gravity.FILL);
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.VERTICAL);
-        nav.setGravity(Gravity.CENTER);
-        nav.setPadding(dp(2), dp(3), dp(2), dp(3));
-        nav.setBackground(bg(0xFF0B0B0D, 0xFF050506, 12, 0x22FFFFFF));
+        nav.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        nav.setPadding(dp(3), dp(5), dp(3), dp(5));
+        nav.setBackground(bg(0xFF101013, 0xFF070708, 14, 0x30FFFFFF));
         navItems.clear();
-        String[] shortNames = {"HOME", "FPS", "PIX", "TOOL", "WIN", "CACH", "VOICE", "GPU", "NET", "SYS"};
+        String[] shortNames = {"HOME", "FPS", "PIXEL", "TOOLS", "WINDOW", "CACHE", "VOICE", "GPU", "NETWORK", "SYSTEM"};
         for (int i = 0; i < TAB_NAME.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL); item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(1), dp(2), dp(1), dp(2));
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(2), dp(4), dp(2), dp(4));
+            item.setMinimumHeight(dp(35));
             IconView ic = new IconView(this).set(TAB_ICON[i], MUTE, false);
-            item.addView(ic, new LinearLayout.LayoutParams(dp(17), dp(17)));
-            TextView lb = txt(shortNames[i], 6, MUTE, true);
-            lb.setGravity(Gravity.CENTER); lb.setSingleLine(true); lb.setLetterSpacing(-.02f);
-            item.addView(lb);
+            item.addView(ic, new LinearLayout.LayoutParams(dp(19), dp(19)));
+            TextView lb = txt(shortNames[i], 7, MUTE, true);
+            lb.setGravity(Gravity.CENTER);
+            lb.setSingleLine(true);
+            lb.setLetterSpacing(-0.025f);
+            item.addView(lb, new LinearLayout.LayoutParams(-1, -2));
             item.setContentDescription(TAB_NAME[i]);
             item.setOnClickListener(v -> showTab(idx));
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, 0, 1f);
-            nlp.topMargin = dp(1); nlp.bottomMargin = dp(1);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, dp(37));
+            nlp.topMargin = dp(2);
+            nlp.bottomMargin = dp(2);
             nav.addView(item, nlp);
             navItems.add(item);
         }
-        LinearLayout.LayoutParams nvp = new LinearLayout.LayoutParams(dp(44), -1);
-        nvp.rightMargin = dp(7);
-        body.addView(nav, nvp);
+        ScrollView navScroll = new ScrollView(this);
+        navScroll.setFillViewport(false);
+        navScroll.setVerticalScrollBarEnabled(false);
+        navScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        navScroll.addView(nav, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams nvp = new LinearLayout.LayoutParams(dp(52), -1);
+        nvp.rightMargin = dp(8);
+        body.addView(navScroll, nvp);
 
         content = new FrameLayout(this);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -1, 1f);
@@ -806,9 +843,9 @@ public class FloatingService extends Service {
         for (int i = 0; i < navItems.size(); i++) {
             boolean on = i == curTab;
             LinearLayout it = navItems.get(i);
-            it.setBackground(on ? bg(0xFF35353A, 0xFF18181C, 11, 0x99FFFFFF) : bg(0xFF17171A, 0xFF0A0A0B, 11, 0x22FFFFFF));
-            ((IconView) it.getChildAt(0)).setColor(on ? 0xFFFFFFFF : MUTE, on);
-            ((TextView) it.getChildAt(1)).setTextColor(on ? 0xFFFFFFFF : MUTE);
+            it.setBackground(on ? bg(0xFFECECF0, 0xFFCFCFD5, 10, 0xFFFFFFFF) : bg(0xFF19191D, 0xFF0B0B0D, 10, 0x22FFFFFF));
+            ((IconView) it.getChildAt(0)).setColor(on ? 0xFF09090B : MUTE, on);
+            ((TextView) it.getChildAt(1)).setTextColor(on ? 0xFF09090B : MUTE);
         }
     }
 
@@ -835,60 +872,99 @@ public class FloatingService extends Service {
     }
 
     // ------------------------------------------------------------ pages
-    private void pageHome() {
-        LinearLayout c = newPage();
-        FrameLayout galaxyHero = new FrameLayout(this);
-        galaxyHero.setBackground(bg(0xFF111116, 0xFF050506, 16, 0x44FFFFFF));
-        TextView galaxyTitle = txt("IMZYY KNOX", 14, 0xFFFFFFFF, true);
-        galaxyTitle.setLetterSpacing(.07f);
-        TextView galaxySub = txt("GALAXY BOOST", 8, 0xFFC9C9D0, true);
-        LinearLayout galaxyCopy = new LinearLayout(this);
-        galaxyCopy.setOrientation(LinearLayout.VERTICAL);
-        galaxyCopy.setGravity(Gravity.CENTER_VERTICAL);
-        galaxyCopy.setPadding(dp(12), 0, 0, 0);
-        galaxyCopy.addView(galaxyTitle);
-        galaxyCopy.addView(galaxySub);
-        FrameLayout.LayoutParams copyLp = new FrameLayout.LayoutParams(-1, -1, Gravity.START | Gravity.CENTER_VERTICAL);
-        galaxyHero.addView(galaxyCopy, copyLp);
+    private LinearLayout newGalaxyPage() {
+        FrameLayout host = new FrameLayout(this);
+        host.setBackgroundColor(0xFF050507);
+
         ImageView galaxy = new ImageView(this);
         galaxy.setImageResource(R.drawable.knox_galaxy);
-        galaxy.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        galaxy.setAlpha(.88f);
-        FrameLayout.LayoutParams galaxyLp = new FrameLayout.LayoutParams(dp(112), dp(104), Gravity.END | Gravity.CENTER_VERTICAL);
-        galaxyLp.rightMargin = dp(4);
-        galaxyHero.addView(galaxy, galaxyLp);
+        galaxy.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        galaxy.setAlpha(0.50f);
+        galaxy.setScaleX(1.28f);
+        galaxy.setScaleY(1.28f);
+        host.addView(galaxy, new FrameLayout.LayoutParams(-1, -1));
+
+        View shade = new View(this);
+        GradientDrawable overlay = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x99000000, 0x22000000, 0xBB000000});
+        shade.setBackground(overlay);
+        host.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setBackgroundColor(0x00000000);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(4), 0, dp(8));
+        col.setBackgroundColor(0x00000000);
+        scroll.addView(col, new ScrollView.LayoutParams(-1, -2));
+        host.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        content.addView(host, new FrameLayout.LayoutParams(-1, -1));
         galaxy.post(() -> spinGalaxy(galaxy));
-        c.addView(galaxyHero, new LinearLayout.LayoutParams(-1, dp(108)));
+        return col;
+    }
+
+    private void pageHome() {
+        LinearLayout c = newGalaxyPage();
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.VERTICAL);
+        brand.setPadding(dp(12), dp(10), dp(12), dp(16));
+        TextView eyebrow = txt("HOME  /  IMZYY KNOX", 9, 0xFFDADAE0, true);
+        eyebrow.setLetterSpacing(0.14f);
+        TextView heroTitle = txt("GALAXY BOOSTED", 22, 0xFFFFFFFF, true);
+        heroTitle.setLetterSpacing(0.015f);
+        TextView heroSub = txt("PERFORMANCE  •  GAMING HUB", 8, 0xFFE1E1E6, true);
+        heroSub.setLetterSpacing(0.12f);
+        brand.addView(eyebrow);
+        brand.addView(heroTitle, mt(3));
+        brand.addView(heroSub, mt(3));
+        c.addView(brand);
+
         LinearLayout oc = row();
         oc.setPadding(dp(10), dp(8), dp(10), dp(8));
-        oc.setBackground(bg(0xFF1D1D20, 0xFF0C0C0D, 12, 0x33FFFFFF));
+        oc.setBackground(bg(0xDD111115, 0xCC080809, 12, 0x55FFFFFF));
         oc.addView(icon(IconView.CHECK, 14, 0xFFFFFFFF));
-        optLine = txt(optText(), 9, 0xFFFFFFFF, true); optLine.setPadding(dp(8), 0, 0, 0);
+        optLine = txt(optText(), 9, 0xFFFFFFFF, true);
+        optLine.setPadding(dp(8), 0, 0, 0);
         oc.addView(optLine);
         c.addView(oc, mt(2));
-        LinearLayout r1 = row(); tRam = tile(r1, IconView.RAM, "RAM", true); tBat = tile(r1, IconView.BATTERY, "BATERAI", false); c.addView(r1, mt(2));
-        LinearLayout r2 = row(); tTemp = tile(r2, IconView.THERMO, "SUHU", true); tTherm = tile(r2, IconView.FPS, "THERMAL", false); c.addView(r2, mt(5));
+
+        LinearLayout r1 = row();
+        tRam = tile(r1, IconView.RAM, "RAM", true);
+        tBat = tile(r1, IconView.BATTERY, "BATERAI", false);
+        c.addView(r1, mt(7));
+        LinearLayout r2 = row();
+        tTemp = tile(r2, IconView.THERMO, "SUHU", true);
+        tTherm = tile(r2, IconView.FPS, "THERMAL", false);
+        c.addView(r2, mt(6));
+
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackground(bg(0xFF202024, 0xFF202024, 3, 0));
-        barFill = new View(this); barFill.setBackground(bg(CY, PU, 3, 0));
+        bar.setBackground(bg(0xCC202024, 0xCC202024, 3, 0));
+        barFill = new View(this);
+        barFill.setBackground(bg(CY, PU, 3, 0));
         barRest = new View(this);
-        bar.addView(barFill, new LinearLayout.LayoutParams(0, dp(6), 50));
-        bar.addView(barRest, new LinearLayout.LayoutParams(0, dp(6), 50));
-        c.addView(bar, mt(8));
+        bar.addView(barFill, new LinearLayout.LayoutParams(0, dp(5), 50));
+        bar.addView(barRest, new LinearLayout.LayoutParams(0, dp(5), 50));
+        c.addView(bar, mt(9));
+
         bigButton(c, IconView.CACHE, "OPTIMALKAN PONSEL", this::optimizePhone, true);
         bigButton(c, IconView.BOLT, "TURBO BOOST", () -> boost(0), false);
         LinearLayout tg = row();
-        toggle(tg, "dnd", "DND", true); toggle(tg, "awake", "AWAKE", false); toggle(tg, "bright", "BRIGHT", false); toggle(tg, "touch_profile", "TOUCH", false);
+        toggle(tg, "dnd", "DND", true);
+        toggle(tg, "awake", "AWAKE", false);
+        toggle(tg, "bright", "BRIGHT", false);
+        toggle(tg, "touch_profile", "TOUCH", false);
         c.addView(tg, mt(8));
-        c.addView(note("Turbo: bersihkan RAM, layar tetap menyala, DND dan Touch boost bila diizinkan. Optimalkan Ponsel: RAM + cache semua aplikasi dibersihkan langsung dari sini, tanpa membuka aplikasi lain. TOUCH: Touch sensitivity boost."), mt(6));
         refresh();
     }
 
     private void spinGalaxy(ImageView view) {
         view.animate().cancel();
         view.setRotation(0f);
-        view.animate().rotationBy(360f).setDuration(72000L).setInterpolator(new LinearInterpolator())
+        view.animate().rotationBy(360f).setDuration(90000L).setInterpolator(new LinearInterpolator())
                 .withEndAction(() -> { if (view.isAttachedToWindow()) spinGalaxy(view); }).start();
     }
 
@@ -1997,7 +2073,7 @@ public class FloatingService extends Service {
     }
 
     private void startLive() {
-        foreground(true);
+        if (!foreground(true)) { status("Mikrofon ditolak sistem", WARN); return; }
         String err = voice.startLive(voiceFx(), customPitch);
         if (err != null) { foreground(false); status(err, BAD); return; }
         boolean hs = VoiceEngine.hasHeadset(this);
@@ -2023,7 +2099,7 @@ public class FloatingService extends Service {
     }
 
     private void startRec() {
-        foreground(true);
+        if (!foreground(true)) { status("Mikrofon ditolak sistem", WARN); return; }
         String err = voice.start();
         if (err != null) { foreground(false); status(err, BAD); return; }
         ui.removeCallbacks(recTick);

@@ -13,6 +13,7 @@ public class BootReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         if (!Intent.ACTION_BOOT_COMPLETED.equals(action) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) return;
         if (!context.getSharedPreferences("turbo", Context.MODE_PRIVATE).getBoolean("auto_start", true)) return;
+        if (!context.getSharedPreferences("turbo", Context.MODE_PRIVATE).getBoolean("service_enabled", false)) return;
         if (!Settings.canDrawOverlays(context)) return;
         Intent service = new Intent(context, FloatingService.class).setAction("RESTORE_AFTER_BOOT");
         try {
