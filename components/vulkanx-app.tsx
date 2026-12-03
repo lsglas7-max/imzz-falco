@@ -444,7 +444,7 @@ async function readAttachment(file: File): Promise<Attachment> {
   if (suffix === ".pdf") {
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
     pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.mjs";
-    const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, useSystemFonts: true }).promise;
+    const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, useSystemFonts: true } as Parameters<typeof pdfjs.getDocument>[0]).promise;
     const pages: string[] = [];
     for (let pageNo = 1; pageNo <= Math.min(pdf.numPages, 22); pageNo++) {
       const page = await pdf.getPage(pageNo);
@@ -822,7 +822,7 @@ export default function VulkanxApp() {
       setApiCalls((current) => current + (model === "triple" ? 4 : 1));
       addLog("success", `${activeModel.name} · respons diterima`);
       if (autoMemory && (userMessage.content.toLowerCase().includes("proyek") || userMessage.content.toLowerCase().includes("project"))) {
-        setMemoryEntries((current) => [{ id: makeId(), title: "Konteks percakapan terbaru", content: `${userMessage.content.slice(0, 420)}\nJawaban: ${answer.slice(0, 500)}`, type: "Project", createdAt: Date.now() }, ...current].slice(0, 30));
+        setMemoryEntries((current) => [{ id: makeId(), title: "Konteks percakapan terbaru", content: `${userMessage.content.slice(0, 420)}\nJawaban: ${answer.slice(0, 500)}`, type: "Project" as const, createdAt: Date.now() }, ...current].slice(0, 30));
       }
       if (imageCount) notify("Lampiran gambar tersimpan untuk preview, tetapi gateway saat ini belum mendukung analisis visual langsung.");
     } catch (error) {
@@ -929,7 +929,7 @@ export default function VulkanxApp() {
       if (!response.ok) throw new Error(data.error || "DEEP SCAN gagal.");
       setProjectReport(data.report || "Laporan kosong.");
       setProjectStatus(`Static scan selesai · ${data.filesAnalyzed} file dianalisis · source tidak dieksekusi.`);
-      setMemoryEntries((current) => [{ id: makeId(), title: `Project: ${projectName || "Uploaded ZIP"}`, content: `File: ${projectFiles.length}. Ringkasan scan: ${String(data.report).slice(0, 1100)}`, type: "Project", createdAt: Date.now() }, ...current].slice(0, 30));
+      setMemoryEntries((current) => [{ id: makeId(), title: `Project: ${projectName || "Uploaded ZIP"}`, content: `File: ${projectFiles.length}. Ringkasan scan: ${String(data.report).slice(0, 1100)}`, type: "Project" as const, createdAt: Date.now() }, ...current].slice(0, 30));
       setApiCalls((current) => current + 1); addLog("success", `DEEP SCAN · ${projectName || "project ZIP"}`);
     } catch (error) {
       const text = error instanceof Error ? error.message : "Scan gagal.";
