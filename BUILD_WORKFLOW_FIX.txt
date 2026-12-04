@@ -1,0 +1,16 @@
+IMZYY KNOX v9.1.2 - GitHub Actions build workflow fix
+
+Root cause from supplied build-log.zip:
+The old workflow extracted every ZIP found in the repository into _unzipped/
+then selected the first settings.gradle found. An older archive could therefore
+be selected instead of the checked-out v9.1.2 source. That stale project still
+contained res/xml/accessibility_config.xml referencing the removed
+@string/cleaner_desc resource.
+
+Changes:
+- Workflow no longer extracts ZIP archives from the repository.
+- It prefers the actual repository root project, then the named project folder.
+- It excludes _unzipped, build, .gradle, node_modules and backup folders during fallback search.
+- It removes stale app/build outputs and any legacy accessibility_config.xml
+  from the selected app source tree before resource processing.
+- No application Java, UI, GPU monitor or floating-service implementation is changed.
