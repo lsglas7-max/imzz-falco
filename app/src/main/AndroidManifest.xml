@@ -23,7 +23,7 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.2.1" android:usesCleartextTraffic="false">
+    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.2.2" android:usesCleartextTraffic="false">
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

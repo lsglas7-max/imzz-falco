@@ -55,6 +55,24 @@ jobs:
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
           if [ -f "$DIR/gradlew" ]; then echo "wrapper=true" >> "$GITHUB_OUTPUT"; else echo "wrapper=false" >> "$GITHUB_OUTPUT"; fi
 
+      # Hapus resource Accessibility peninggalan versi lama.
+      # cp -a saat update Termux menimpa/menambah file, tetapi tidak menghapus file
+      # yang sudah tidak ada di ZIP baru. Tanpa langkah ini AAPT2 bisa gagal pada
+      # accessibility_config.xml lama yang masih merujuk @string/cleaner_desc.
+      - name: Remove obsolete Accessibility resource
+        shell: bash
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: |
+          set -eu
+          rm -f app/src/main/res/xml/accessibility_config.xml
+          if [ -d app/src/main/res/xml ] && [ -z "$(find app/src/main/res/xml -maxdepth 1 -type f -print -quit)" ]; then
+            rmdir app/src/main/res/xml 2>/dev/null || true
+          fi
+          if grep -RIn --include='AndroidManifest.xml' 'AccessibilityService\|accessibility-service' app/src/main 2>/dev/null; then
+            echo "::error::AccessibilityService reference still exists in manifest source."
+            exit 1
+          fi
+
       # Runner ubuntu-latest sudah bawa Android SDK. AGP akan mengunduh komponen yang kurang,
       # asal lisensi sudah di-accept. Langkah ini sengaja tidak fatal.
       - name: Accept Android SDK licenses

@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v9.2.1 — No Accessibility + GPU Monitor + Floating Recovery
+# IMZYY KNOX GAME TURBO v9.2.2 — Legacy Accessibility Build Fix
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -310,3 +310,11 @@ Build and device testing are still required. Game FPS can be unavailable for Vul
 - Recovery retries remain armed until the service has entered foreground successfully; a recovery receiver no longer writes a false healthy heartbeat before service creation. Watchdog interval is 60 seconds and heartbeat staleness threshold is 35 seconds, subject to Android alarm/Doze scheduling limits.
 - Explicit STOP remains respected. `START_STICKY`, foreground notification, boot restore, and best-effort recovery are retained. Android Force Stop, OEM battery restrictions, or severe system limits can still prevent restart.
 - Source update. APK compilation and device-specific GPU utilization have not been verified in this environment.
+
+
+## v9.2.2 — Legacy Accessibility resource cleanup
+- Fixed upgrades from older repository copies that retained `app/src/main/res/xml/accessibility_config.xml` after the AccessibilityService was removed.
+- GitHub Actions now removes that obsolete XML before resource processing, preventing AAPT2 from failing on the deleted `@string/cleaner_desc` reference.
+- Added `scripts/cleanup_legacy_accessibility.sh` for local/Termux upgrades; run it after copying the new project over an existing checkout.
+- Confirmed the current manifest has no AccessibilityService declaration or metadata reference. Accessibility remains removed.
+- Version bumped to 9.2.2 (versionCode 35). This is a targeted build-migration fix; other v9.2.1 features are preserved.
