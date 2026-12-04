@@ -82,7 +82,21 @@ jobs:
             echo "::error::Legacy accessibility_config.xml masih ada di source."
             exit 1
           fi
-          echo "Legacy resource dibersihkan; project source dipastikan tanpa accessibility_config.xml."
+
+          # Remove an obsolete class left behind by older v9.1.4/v9.1.5 copies.
+          # The current v9.1.6 source does not contain PixelRenderEngine; that
+          # old class referenced display-size methods no longer present in
+          # ShizukuEngine and reintroduced the unwanted wm-size path.
+          LEGACY_PIXEL_ENGINE="app/src/main/java/com/imzyyknox/gameturbo/PixelRenderEngine.java"
+          if [ -f "$LEGACY_PIXEL_ENGINE" ]; then
+            echo "Removing obsolete source: $LEGACY_PIXEL_ENGINE"
+            rm -f "$LEGACY_PIXEL_ENGINE"
+          fi
+          if find app/src/main/java -type f -name 'PixelRenderEngine.java' -print -quit | grep -q .; then
+            echo "::error::Obsolete PixelRenderEngine.java remains in source tree."
+            exit 1
+          fi
+          echo "Legacy resources and obsolete PixelRenderEngine removed."
 
       - name: Accept Android SDK licenses
         shell: bash
