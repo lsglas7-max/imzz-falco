@@ -8,8 +8,8 @@ android {
         applicationId = 'com.imzyyknox.gameturbo'
         minSdk = 26
         targetSdk = 37
-        versionCode = 35
-        versionName = '9.1.6'
+        versionCode = 36
+        versionName = '9.1.7'
     }
 
     compileOptions {

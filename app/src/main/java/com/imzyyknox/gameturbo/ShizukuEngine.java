@@ -79,7 +79,7 @@ final class ShizukuEngine {
      */
     static int queryGameFps(String packageName) throws Exception {
         String pkg = validatePackage(packageName);
-        Result result = execute(new String[]{"dumpsys", "gfxinfo", pkg, "framestats"}, 7000);
+        Result result = execute(new String[]{"dumpsys", "gfxinfo", pkg, "framestats"}, 2600);
         int fps = parseGfxInfoFps(result);
         if (fps > 0) return fps;
         return querySurfaceFlingerFps(pkg);
@@ -110,7 +110,7 @@ final class ShizukuEngine {
     }
 
     private static int querySurfaceFlingerFps(String packageName) throws Exception {
-        Result listed = execute(new String[]{"dumpsys", "SurfaceFlinger", "--list"}, 8000);
+        Result listed = execute(new String[]{"dumpsys", "SurfaceFlinger", "--list"}, 2600);
         if (!listed.isSuccess() || listed.stdout.isEmpty()) return -1;
         String chosen = null;
         String[] layers = listed.stdout.split("\\r?\\n");
@@ -120,7 +120,7 @@ final class ShizukuEngine {
             if (chosen != null && (chosen.contains("SurfaceView") || chosen.contains("BLAST"))) break;
         }
         if (chosen == null || chosen.isEmpty()) return -1;
-        Result latency = execute(new String[]{"dumpsys", "SurfaceFlinger", "--latency", chosen}, 8000);
+        Result latency = execute(new String[]{"dumpsys", "SurfaceFlinger", "--latency", chosen}, 2600);
         if (!latency.isSuccess() || latency.stdout.isEmpty()) return -1;
         java.util.ArrayList<Long> timestamps = new java.util.ArrayList<>();
         String[] rows = latency.stdout.split("\\r?\\n");
@@ -155,7 +155,7 @@ final class ShizukuEngine {
 
     /** Aggregate CPU usage fallback for builds that restrict app reads of /proc/stat. */
     static int querySystemCpuPercent() throws Exception {
-        Result result = execute(new String[]{"dumpsys", "cpuinfo"}, 7000);
+        Result result = execute(new String[]{"dumpsys", "cpuinfo"}, 2800);
         if (!result.isSuccess() || result.stdout.isEmpty()) return -1;
         java.util.regex.Matcher total = java.util.regex.Pattern.compile(
                 "(?im)^\\s*TOTAL:\\s*([0-9]+(?:\\.[0-9]+)?)%\\s*user\\s*\\+\\s*([0-9]+(?:\\.[0-9]+)?)%\\s*kernel").matcher(result.stdout);
@@ -198,7 +198,7 @@ final class ShizukuEngine {
 
     /** Satu proses shell untuk CPU dan GPU sekaligus (lebih hemat daripada dua perintah terpisah). */
     static Stats queryStats() throws Exception {
-        Result result = execute(new String[]{"sh", "-c", STATS_SCRIPT}, 6000);
+        Result result = execute(new String[]{"sh", "-c", STATS_SCRIPT}, 3200);
         return parseStats(result.stdout);
     }
 

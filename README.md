@@ -1,3 +1,14 @@
+# IMZYY KNOX GAME TURBO v9.1.7 — MONITOR UI + FAST ASYNC SAMPLING + RECOVERY
+
+## Upgrade v9.1.7
+- **System Monitor layout rebuilt:** dedicated title/subtitle header, no overlapping baselines, stable four-column metric tiles, adaptive reflow, and separate CPU/GPU spark bars.
+- Floating Live Monitor now uses a 320dp × 142dp card and clamps dragging to screen bounds. The Graphic Pixel preview retains its previous 128dp height.
+- **Fast monitor sampling:** local CPU/GPU, battery, thermal, and display values are sampled without waiting for Shizuku shell commands. Remote CPU/GPU reads run asynchronously and publish cached data when available.
+- FPS queries run on a separate background worker, with bounded command timeouts, so slow `dumpsys` calls do not block CPU/GPU refresh.
+- GPU-unavailable states are labelled `NO COUNTER` / `NO DATA`, not as an instruction to request Accessibility. A detected GPU model remains visible when a utilization counter is not exposed by the firmware.
+- Floating recovery alarm interval is shortened from 10 minutes to 3 minutes. The in-process overlay watchdog remains active; Android can still defer alarms or block restarts after Force Stop/OEM restrictions.
+- Existing Game Mode, ANGLE integration, Pixel Texture Studio, Shizuku, Voice Studio, FX, and application menus are retained.
+
 # IMZYY KNOX GAME TURBO v9.1.6 — AUTO ANGLE GAME INTEGRATION
 
 ## Graphic Pixel by Imzyy

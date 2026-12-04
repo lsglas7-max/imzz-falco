@@ -23,7 +23,7 @@ final class SystemMonitorEngine {
         int gpuPercent = -1;
         int batteryPercent = -1;
         String cpuSource = "KNOX";
-        String gpuStatus = "SHIZUKU";
+        String gpuStatus = "NO DATA";
         boolean gpuClockBased;
         String gpuName = "";
         String gameFpsStatus = "PILIH GAME";
@@ -38,13 +38,16 @@ final class SystemMonitorEngine {
     private long previousIdle = -1L;
     private long previousAppCpuMs = -1L;
     private long previousAppWallMs = -1L;
-    private long lastRemoteAt;
+    private volatile long lastRemoteAt;
+    private volatile long lastRemoteSuccessAt;
     private long lastDumpsysCpuAt;
-    private long remotePrevTotal = -1L;
-    private long remotePrevIdle = -1L;
-    private int cachedRemoteCpu = -1;
-    private int cachedRemoteGpuLoad = -1;
-    private int cachedRemoteGpuClock = -1;
+    // These counters are touched only by the single remote-stats worker.
+    private volatile long remotePrevTotal = -1L;
+    private volatile long remotePrevIdle = -1L;
+    private volatile int cachedRemoteCpu = -1;
+    private volatile int cachedRemoteGpuLoad = -1;
+    private volatile int cachedRemoteGpuClock = -1;
+    private volatile boolean remoteStatsInFlight;
     private String gpuNameCache;
 
     synchronized Sample read(Context context) {
@@ -55,27 +58,15 @@ final class SystemMonitorEngine {
         int gpuLoad = readGpuPercent();
         int gpuClock = -1;
 
-        // Android 10+ menutup /proc/stat dan sysfs GPU untuk aplikasi biasa, tapi shell (Shizuku) boleh membacanya.
-        // Satu proses shell membaca CPU dan GPU sekaligus, paling cepat tiap 2,5 detik.
+        // Remote shell reads never block the monitor sampler. The previous sample is used
+        // immediately while one bounded Shizuku query refreshes CPU/GPU in the background.
         if (shizuku && (sample.cpuPercent < 0 || gpuLoad < 0)) {
+            requestRemoteStatsAsync();
             long now = SystemClock.elapsedRealtime();
-            if (lastRemoteAt == 0L || now - lastRemoteAt >= 2500L) {
-                lastRemoteAt = now;
-                try {
-                    ShizukuEngine.Stats stats = ShizukuEngine.queryStats();
-                    int cpu = remoteCpuPercent(stats);
-                    if (cpu >= 0) cachedRemoteCpu = cpu;
-                    else if (stats.cpuTotal < 0 && now - lastDumpsysCpuAt >= 5000L) {
-                        lastDumpsysCpuAt = now;
-                        try { cachedRemoteCpu = ShizukuEngine.querySystemCpuPercent(); }
-                        catch (Throwable ignored) { cachedRemoteCpu = -1; }
-                    }
-                    cachedRemoteGpuLoad = stats.gpuLoad;
-                    cachedRemoteGpuClock = stats.gpuClockPct;
-                } catch (Throwable ignored) {
-                    cachedRemoteGpuLoad = -1;
-                    cachedRemoteGpuClock = -1;
-                }
+            if (now - lastRemoteSuccessAt > 15000L) {
+                cachedRemoteCpu = -1;
+                cachedRemoteGpuLoad = -1;
+                cachedRemoteGpuClock = -1;
             }
             if (sample.cpuPercent < 0) sample.cpuPercent = cachedRemoteCpu;
             if (gpuLoad < 0) gpuLoad = cachedRemoteGpuLoad;
@@ -86,6 +77,7 @@ final class SystemMonitorEngine {
             cachedRemoteCpu = -1;
             cachedRemoteGpuLoad = -1;
             cachedRemoteGpuClock = -1;
+            lastRemoteSuccessAt = 0L;
         }
         if (sample.cpuPercent < 0) {
             sample.cpuPercent = readAppCpuPercent();
@@ -102,7 +94,7 @@ final class SystemMonitorEngine {
             sample.gpuClockBased = true;
             sample.gpuStatus = "CLOCK";
         } else {
-            sample.gpuStatus = shizuku ? "TERKUNCI" : "SHIZUKU";
+            sample.gpuStatus = shizuku ? "NO COUNTER" : "NO DATA";
         }
         sample.gpuName = gpuName();
         sample.socTempC = readSocTemperature();
@@ -124,6 +116,41 @@ final class SystemMonitorEngine {
             if (pm != null && android.os.Build.VERSION.SDK_INT >= 29) sample.thermalStatus = pm.getCurrentThermalStatus();
         } catch (Throwable ignored) { }
         return sample;
+    }
+
+    private void requestRemoteStatsAsync() {
+        long now = SystemClock.elapsedRealtime();
+        synchronized (this) {
+            if (remoteStatsInFlight || (lastRemoteAt != 0L && now - lastRemoteAt < 2200L)) return;
+            remoteStatsInFlight = true;
+            lastRemoteAt = now;
+        }
+        Thread worker = new Thread(() -> {
+            try {
+                if (!ShizukuEngine.hasPermission()) return;
+                ShizukuEngine.Stats stats = ShizukuEngine.queryStats();
+                long completedAt = SystemClock.elapsedRealtime();
+                lastRemoteSuccessAt = completedAt;
+                // Publish GPU first; CPU's dumpsys fallback may take another bounded round trip.
+                if (stats.gpuLoad >= 0) cachedRemoteGpuLoad = stats.gpuLoad;
+                if (stats.gpuClockPct >= 0) cachedRemoteGpuClock = stats.gpuClockPct;
+                int cpu = remoteCpuPercent(stats);
+                if (cpu >= 0) cachedRemoteCpu = cpu;
+                else if (stats.cpuTotal < 0L && completedAt - lastDumpsysCpuAt >= 8000L) {
+                    lastDumpsysCpuAt = completedAt;
+                    try {
+                        int fallback = ShizukuEngine.querySystemCpuPercent();
+                        if (fallback >= 0) cachedRemoteCpu = fallback;
+                    } catch (Throwable ignored) { }
+                }
+            } catch (Throwable ignored) {
+                // Keep the last recent successful sample; never block the UI while a shell query fails.
+            } finally {
+                remoteStatsInFlight = false;
+            }
+        }, "knox-remote-stats");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private int remoteCpuPercent(ShizukuEngine.Stats stats) {

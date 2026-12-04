@@ -12,7 +12,7 @@ final class ServiceRecovery {
     static final String ACTION_RESTORE = "com.imzyyknox.gameturbo.RESTORE_FLOATING_SERVICE";
     private static final int RETRY_REQUEST = 8612;
     private static final int WATCHDOG_REQUEST = 8613;
-    private static final long WATCHDOG_INTERVAL_MS = 10L * 60L * 1000L;
+    private static final long WATCHDOG_INTERVAL_MS = 3L * 60L * 1000L;
 
     private ServiceRecovery() { }
 
@@ -25,7 +25,9 @@ final class ServiceRecovery {
         scheduleAlarm(context, RETRY_REQUEST, delayMs);
     }
 
-    /** A rolling alarm can recover a process death even when onDestroy was not delivered. */
+    /** A rolling alarm can recover a process death even when onDestroy was not delivered.
+     * Android may defer idle alarms; this remains a best-effort fallback, not an anti-Force-Stop bypass.
+     */
     static void scheduleWatchdog(Context context) {
         scheduleAlarm(context, WATCHDOG_REQUEST, WATCHDOG_INTERVAL_MS);
     }

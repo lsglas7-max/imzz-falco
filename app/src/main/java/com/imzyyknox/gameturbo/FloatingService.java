@@ -133,6 +133,7 @@ public class FloatingService extends Service {
     private volatile int lastGameFps = -1;
     private volatile boolean lowMemoryMode;
     private volatile long lastGameFpsQueryAt;
+    private volatile boolean gameFpsQueryBusy;
     private SystemMonitorEngine.Sample lastMonitorSample;
     private View barFill, barRest;
     private LinearLayout appList, logBox;
@@ -263,12 +264,8 @@ public class FloatingService extends Service {
                         } else if (lowMemoryMode) {
                             sample.gameFpsStatus = "RAM GUARD";
                         } else {
-                            if (now - lastGameFpsQueryAt >= 5000L) {
-                                lastGameFpsQueryAt = now;
-                                try { lastGameFps = ShizukuEngine.queryGameFps(pkg); }
-                                catch (Throwable ignored) { lastGameFps = -1; }
-                            }
-                            sample.gameFpsStatus = lastGameFps >= 0 ? "LIVE" : "RENDERER";
+                            if (now - lastGameFpsQueryAt >= 6500L) requestGameFpsAsync(pkg, now);
+                            sample.gameFpsStatus = lastGameFps >= 0 ? "LIVE" : (gameFpsQueryBusy ? "MEASURING" : "RENDERER");
                         }
                         sample.gameFps = lastGameFps;
                     } catch (Throwable error) {
@@ -279,6 +276,7 @@ public class FloatingService extends Service {
                     final SystemMonitorEngine.Sample result = sample;
                     ui.post(() -> {
                         monitorSampleBusy = false;
+                        if (!running || inst != FloatingService.this) return;
                         if (arcadeFxWhip instanceof EnergyRibbonView) {
                             ((EnergyRibbonView) arcadeFxWhip).setLowMemoryMode(lowMemoryMode);
                         }
@@ -289,6 +287,32 @@ public class FloatingService extends Service {
             ui.postDelayed(this, !wanted ? 4000L : lowMemoryMode ? 2800L : 1100L);
         }
     };
+
+    /** FPS shell commands are isolated from CPU/GPU sampling so slow dumpsys calls cannot stall the HUD. */
+    private void requestGameFpsAsync(String packageName, long requestAt) {
+        if (packageName == null || packageName.isEmpty() || gameFpsQueryBusy || !ShizukuEngine.hasPermission()) return;
+        gameFpsQueryBusy = true;
+        lastGameFpsQueryAt = requestAt;
+        Thread worker = new Thread(() -> {
+            int value = -1;
+            try { value = ShizukuEngine.queryGameFps(packageName); }
+            catch (Throwable ignored) { }
+            final int result = value;
+            ui.post(() -> {
+                gameFpsQueryBusy = false;
+                if (!running || inst != FloatingService.this || !packageName.equals(lastDetectedGamePackage)) return;
+                lastGameFps = result;
+                SystemMonitorEngine.Sample current = lastMonitorSample;
+                if (current != null) {
+                    current.gameFps = result;
+                    current.gameFpsStatus = result >= 0 ? "LIVE" : "RENDERER";
+                    applyPerformanceSample(current);
+                }
+            });
+        }, "knox-fps-query");
+        worker.setDaemon(true);
+        worker.start();
+    }
 
     private final BroadcastReceiver orientationReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { ui.postDelayed(FloatingService.this::reflow, 150); }
@@ -1545,7 +1569,7 @@ public class FloatingService extends Service {
         c.addView(title("GRAPHIC PIXEL BY IMZYY • TEXTURE PACK STUDIO"), mt(12));
         c.addView(note("Buat tekstur potato / block-pixel dari resource pack milikmu. Pilih pack Minecraft Java (.zip) atau Bedrock (.mcpack), lalu KNOX memproses PNG di folder textures/ tanpa mengubah resolusi atau rasio layar HP."), mt(3));
         GraphicPixelPreviewView preview = new GraphicPixelPreviewView(this);
-        LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(-1, dp(142)); pv.topMargin = dp(10);
+        LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(-1, dp(128)); pv.topMargin = dp(10);
         c.addView(preview, pv);
         LinearLayout labels = row();
         TextView normal = txt("SOURCE TEXTURE", 8, MUTE, true); normal.setGravity(Gravity.CENTER);
@@ -3186,9 +3210,9 @@ public class FloatingService extends Service {
         PerformanceMonitorView monitor = new PerformanceMonitorView(this);
         monitor.setVisibleMetrics(readMonitorVisibility());
         performanceMonitor = monitor;
-        performanceMonitorParams = lp(dp(292), dp(128));
-        performanceMonitorParams.x = clamp(sp.getInt("monitor_x", dp(8)), 0, Math.max(0, sw() - dp(292)));
-        performanceMonitorParams.y = clamp(sp.getInt("monitor_y", Math.max(dp(80), sh() / 3)), 0, Math.max(0, sh() - dp(128)));
+        performanceMonitorParams = lp(dp(320), dp(142));
+        performanceMonitorParams.x = clamp(sp.getInt("monitor_x", dp(8)), 0, Math.max(0, sw() - dp(320)));
+        performanceMonitorParams.y = clamp(sp.getInt("monitor_y", Math.max(dp(80), sh() / 3)), 0, Math.max(0, sh() - dp(142)));
         monitor.setOnTouchListener(new View.OnTouchListener() {
             int startX, startY; float downX, downY; boolean moved;
             @Override public boolean onTouch(View v, MotionEvent event) {
@@ -3200,8 +3224,8 @@ public class FloatingService extends Service {
                         float dx = event.getRawX() - downX, dy = event.getRawY() - downY;
                         if (Math.abs(dx) + Math.abs(dy) > dp(5)) moved = true;
                         if (moved) {
-                            performanceMonitorParams.x = clamp(startX + (int) dx, 0, Math.max(0, sw() - dp(292)));
-                            performanceMonitorParams.y = clamp(startY + (int) dy, 0, Math.max(0, sh() - dp(128)));
+                            performanceMonitorParams.x = clamp(startX + (int) dx, 0, Math.max(0, sw() - dp(320)));
+                            performanceMonitorParams.y = clamp(startY + (int) dy, 0, Math.max(0, sh() - dp(142)));
                             try { wm.updateViewLayout(performanceMonitor, performanceMonitorParams); } catch (Throwable ignored) { }
                         }
                         return true;
@@ -3357,7 +3381,7 @@ public class FloatingService extends Service {
         setTileText(tCpu, sample.cpuPercent >= 0
                 ? sample.cpuPercent + "%" + ("KNOX".equals(sample.cpuSource) ? " APP" : "") : "--");
         setTileText(tGpu, sample.gpuPercent >= 0 ? sample.gpuPercent + "%" + (sample.gpuClockBased ? " CLK" : "")
-                : "SHIZUKU".equals(sample.gpuStatus) ? "TAP IZIN" : sample.gpuStatus);
+                : (sample.gpuStatus == null ? "NO DATA" : sample.gpuStatus));
         setTileText(tGameFps, sample.gameFps >= 0 ? sample.gameFps + " FPS" : sample.gameFpsStatus);
         if (sparkCpu != null) sparkCpu.push(sample.cpuPercent);
         if (sparkGpu != null) sparkGpu.push(sample.gpuPercent);
