@@ -60,12 +60,19 @@ public class FpsEngine {
     static void reset(Context c) {
         if (!Settings.System.canWrite(c)) return;
         ContentResolver cr = c.getContentResolver();
-        List<Integer> r = rates(c);
+        SharedPreferences prefs = c.getSharedPreferences("turbo", Context.MODE_PRIVATE);
+        List<Integer> supported = rates(c);
         try {
-            Settings.System.putFloat(cr, "min_refresh_rate", 0f);
-            Settings.System.putFloat(cr, "peak_refresh_rate", r.isEmpty() ? 60f : r.get(r.size() - 1));
+            float originalPeak = prefs.getFloat("pk0", -1f);
+            float originalMin = prefs.getFloat("mn0", -1f);
+            if (originalPeak > 0f) {
+                Settings.System.putFloat(cr, "peak_refresh_rate", originalPeak);
+            } else {
+                Settings.System.putFloat(cr, "peak_refresh_rate", supported.isEmpty() ? 60f : supported.get(supported.size() - 1));
+            }
+            Settings.System.putFloat(cr, "min_refresh_rate", originalMin >= 0f ? originalMin : 0f);
+            prefs.edit().remove("pk0").remove("mn0").putInt("fps", -1).apply();
         } catch (Exception ignored) { }
-        c.getSharedPreferences("turbo", Context.MODE_PRIVATE).edit().putInt("fps", -1).apply();
     }
     /** Called ~1s after apply: reports what the display is really doing. */
     static String verify(Context c, int target, int hz) {

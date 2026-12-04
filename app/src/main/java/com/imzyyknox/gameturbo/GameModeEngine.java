@@ -67,32 +67,41 @@ final class GameModeEngine {
 
         StringBuilder result = new StringBuilder(label).append(" • ").append(GameDetector.labelFor(context, packageName));
         if (useMaxRefresh || use60Refresh) {
-            if (Settings.System.canWrite(context)) {
-                int target = useMaxRefresh ? FpsEngine.pick(context, 0) : FpsEngine.pick(context, 60);
-                boolean applied = FpsEngine.apply(context, target);
-                result.append(applied ? " • layar " + target + " Hz" : " • refresh ditolak sistem");
-            } else {
-                result.append(" • refresh rate perlu izin Ubah setelan sistem");
+            try {
+                if (Settings.System.canWrite(context)) {
+                    int target = useMaxRefresh ? FpsEngine.pick(context, 0) : FpsEngine.pick(context, 60);
+                    boolean applied = FpsEngine.apply(context, target);
+                    result.append(applied ? " • layar " + target + " Hz" : " • refresh mengikuti sistem");
+                } else {
+                    result.append(" • refresh mengikuti sistem");
+                }
+            } catch (Throwable ignored) {
+                result.append(" • refresh mengikuti sistem");
             }
         } else {
+            try { FpsEngine.reset(context); } catch (Throwable ignored) { }
             result.append(" • refresh otomatis");
-            FpsEngine.reset(context);
         }
 
-        if (wifi) {
-            result.append(NetEngine.lockOn(context) ? " • Wi-Fi low-latency aktif" : " • Wi-Fi lock tidak tersedia");
-        } else {
-            NetEngine.lockOff();
+        try {
+            if (wifi) result.append(NetEngine.lockOn(context) ? " • Wi-Fi low-latency aktif" : " • Wi-Fi lock tidak tersedia");
+            else NetEngine.lockOff();
+        } catch (Throwable ignored) {
+            result.append(" • Wi-Fi mengikuti sistem");
         }
 
         if (touch) {
-            TouchEngine.Result tr = TouchEngine.apply(context, true, 1);
-            result.append(tr.ok ? " • touch aktif" : " • touch: ").append(tr.ok ? "" : tr.msg);
+            try {
+                TouchEngine.Result tr = TouchEngine.apply(context, true, 1);
+                result.append(tr.ok ? " • touch aktif" : " • touch opsional tidak tersedia");
+            } catch (Throwable ignored) {
+                result.append(" • touch mengikuti sistem");
+            }
         } else if (mode.equals(BATTERY) || mode.equals(BALANCED) || mode.equals(COOL)) {
-            TouchEngine.apply(context, false, 0);
+            try { TouchEngine.apply(context, false, 0); } catch (Throwable ignored) { }
         }
 
-        FloatingService.applySessionSettings(context);
+        try { FloatingService.applySessionSettings(context); } catch (Throwable ignored) { }
         return result.toString();
     }
 }

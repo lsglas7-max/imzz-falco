@@ -73,6 +73,31 @@ final class ShizukuEngine {
         return execute(new String[]{"cmd", "game", "reset", pkg}, 10000);
     }
 
+    /** Add or remove one selected game from Android's persistent Doze allowlist. */
+    static Result setDeviceIdleWhitelist(String packageName, boolean enabled) throws Exception {
+        String pkg = validatePackage(packageName);
+        return execute(new String[]{"cmd", "deviceidle", "whitelist", (enabled ? "+" : "-") + pkg}, 10000);
+    }
+
+    static Result checkDeviceIdleWhitelist(String packageName) throws Exception {
+        String pkg = validatePackage(packageName);
+        return execute(new String[]{"cmd", "deviceidle", "whitelist", "=" + pkg}, 9000);
+    }
+
+    /** Ask PackageManager to trim cache only when internal storage is low. */
+    static Result trimCaches(int desiredFreeMb) throws Exception {
+        if (desiredFreeMb < 256 || desiredFreeMb > 2048) {
+            throw new IllegalArgumentException("Target ruang bebas di luar batas aman");
+        }
+        return execute(new String[]{"pm", "trim-caches", desiredFreeMb + "M", "internal"}, 45000);
+    }
+
+    /** Clear only the selected package cache; package data and game worlds are preserved. */
+    static Result clearPackageCache(String packageName) throws Exception {
+        String pkg = validatePackage(packageName);
+        return execute(new String[]{"pm", "clear", "--cache-only", pkg}, 30000);
+    }
+
     static Result forceStopPackage(String packageName) throws Exception {
         String pkg = validatePackage(packageName);
         return execute(new String[]{"am", "force-stop", pkg}, 9000);

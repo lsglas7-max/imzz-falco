@@ -2,48 +2,63 @@ package com.imzyyknox.gameturbo;
 
 import android.content.Context;
 import android.os.StatFs;
-import android.os.storage.StorageManager;
 import java.io.File;
-import java.io.FileOutputStream;
 
 /**
- * Bersihkan cache SEMUA aplikasi sekaligus tanpa membuka aplikasi satu per satu.
- * Memakai API resmi StorageManager.allocateBytes: saat aplikasi meminta ruang lebih besar dari yang kosong,
- * Android sendiri menghapus cache aplikasi lain untuk memenuhinya. Berkas sementara langsung dihapus lagi.
- * Hasil bisa lebih kecil dari pembersihan manual: sistem yang memutuskan cache mana yang dilepas.
+ * Safe cache maintenance. Android owns caches belonging to other packages; this engine
+ * measures storage pressure and never allocates a huge temporary file to force cache eviction.
  */
 final class CacheEngine {
-    static final class Result { long freed; boolean ok; String msg; }
-
-    /** Ukuran cache satu aplikasi, atau -1 bila Usage Access belum aktif / tidak terbaca. */
-    static long cacheOf(Context c, String pkg) {
-        try {
-            android.app.usage.StorageStatsManager sm = (android.app.usage.StorageStatsManager) c.getSystemService(Context.STORAGE_STATS_SERVICE);
-            return sm.queryStatsForPackage(StorageManager.UUID_DEFAULT, pkg, android.os.Process.myUserHandle()).getCacheBytes();
-        } catch (Throwable e) { return -1; }
+    static final class Result {
+        long freed;
+        boolean ok;
+        String msg;
     }
 
-    static Result reclaim(Context c) {
-        Result r = new Result();
-        File f = new File(c.getFilesDir(), "imzyy_reclaim.tmp");
+    private static final long LOW_STORAGE_LIMIT = 512L * 1024 * 1024;
+
+    static long cacheOf(Context context, String packageName) {
         try {
-            StorageManager sm = (StorageManager) c.getSystemService(Context.STORAGE_SERVICE);
-            long freeBefore = new StatFs(c.getFilesDir().getPath()).getAvailableBytes();
-            long alloc = sm.getAllocatableBytes(StorageManager.UUID_DEFAULT);
-            long want = alloc - 16L * 1024 * 1024;
-            if (want <= freeBefore) { r.ok = true; r.msg = "Tidak ada cache yang bisa dilepas sistem"; return r; }
-            try (FileOutputStream o = new FileOutputStream(f)) {
-                sm.allocateBytes(o.getFD(), want);
-            }
-            f.delete();
-            long freeAfter = new StatFs(c.getFilesDir().getPath()).getAvailableBytes();
-            r.freed = Math.max(0, freeAfter - freeBefore);
-            r.ok = true; r.msg = "Cache dilepas sistem";
-        } catch (Throwable e) {
-            r.ok = false; r.msg = "Sistem menolak: " + e.getClass().getSimpleName();
-        } finally {
-            if (f.exists()) f.delete();
+            android.app.usage.StorageStatsManager stats = (android.app.usage.StorageStatsManager)
+                    context.getSystemService(Context.STORAGE_STATS_SERVICE);
+            return stats.queryStatsForPackage(android.os.storage.StorageManager.UUID_DEFAULT,
+                    packageName, android.os.Process.myUserHandle()).getCacheBytes();
+        } catch (Throwable ignored) {
+            return -1L;
         }
-        return r;
+    }
+
+    /**
+     * Does not try to delete another application's cache directly. That is managed by Android
+     * and the user-facing system cache-clear flow. This call only reports whether storage is low.
+     */
+    static Result reclaim(Context context) {
+        Result result = new Result();
+        try {
+            File files = context.getFilesDir();
+            long available = new StatFs(files.getPath()).getAvailableBytes();
+            result.freed = 0L;
+            result.ok = true;
+            if (available < LOW_STORAGE_LIMIT) {
+                if (ShizukuEngine.hasPermission()) {
+                    long before = available;
+                    ShizukuEngine.Result trim = ShizukuEngine.trimCaches(512);
+                    long after = new StatFs(files.getPath()).getAvailableBytes();
+                    result.freed = Math.max(0L, after - before);
+                    result.ok = trim.isSuccess();
+                    result.msg = trim.isSuccess()
+                            ? "Android menyelesaikan trim cache" + (result.freed > 0 ? " • ruang +" + OptimizeEngine.size(result.freed) : "")
+                            : "Android menolak trim cache: " + trim.message();
+                } else {
+                    result.msg = "Penyimpanan rendah • aktifkan Shizuku untuk trim cache sistem, atau gunakan BERSIHKAN TUNTAS";
+                }
+            } else {
+                result.msg = "Penyimpanan cukup • trim cache sistem dilewati";
+            }
+        } catch (Throwable error) {
+            result.ok = false;
+            result.msg = "Status penyimpanan tidak dapat dibaca: " + error.getClass().getSimpleName();
+        }
+        return result;
     }
 }

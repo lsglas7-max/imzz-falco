@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v8.9 — Monochrome Galaxy Hub
+# IMZYY KNOX GAME TURBO v9.0 — Monochrome Galaxy Hub
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -249,13 +249,22 @@ Android tidak mengizinkan aplikasi biasa menghapus cache aplikasi lain secara di
 Build note: Android SDK/Gradle build must still be run in GitHub Actions; source checks do not substitute for a successful APK build or device testing.
 
 
-## v8.9 — Galaxy Energy Ribbon PNG & Magnifier Hide Fix
+## v9.0 — Galaxy Energy Ribbon PNG & Magnifier Hide Fix
 
 - Added a locally bundled transparent PNG cosmic-energy ribbon asset (`knox_energy_whip.png`). The asset is a decorative fantasy effect, not a physical-use simulation.
 - FX skin selection now opens a visible floating PNG layer. Quick swipe / tap animates the ribbon and plays one of four bundled local SoundPool swoosh samples; press-and-hold then drag moves the effect window, with position persisted across service restarts.
 - Separate controls hide only the PNG whip or hide all FX; the FX watchdog restores a previously enabled whip at its saved position.
 - The main floating launcher now uses the small galaxy PNG logo, slowly rotating in place.
 - Zoom controls now create a persistent on-screen HIDE ZOOM control after magnification activates. Magnifier reset now tries the platform reset first, then explicitly returns scale to 1x if the OEM reports reset failure.
-- Version: **8.9** (versionCode 27).
+- Version: **9.0** (versionCode 28).
 
 Build and real-device testing must still be run through GitHub Actions on the target Galaxy device. Android can restrict accessibility magnification and overlays based on its own system settings.
+
+## v9.0 update
+
+- OS version is read at runtime from Android `Build.VERSION.RELEASE` and `SDK_INT`; no fixed Android 14+ message is used.
+- RAM cleanup no longer requests that other user apps be killed. It reports live available RAM and clears only KNOX-owned cache. With Shizuku, PackageManager `pm trim-caches 512M internal` is called only when free internal storage is below 512 MB; otherwise it is skipped.
+- Selected-app cache clearing uses `pm clear --cache-only PACKAGE` through Shizuku, preserving package data. Without Shizuku, the app uses the IMZYY Cleaner accessibility workflow or opens the app's system settings page.
+- Added optional selected-game Doze allowlisting through Shizuku (`cmd deviceidle whitelist +/-package`). Without Shizuku, the app opens the selected game's app-info page so the user can choose its battery policy manually. This does not guarantee protection from OEM task killers or force-stop.
+- Battery Balance always stores and applies its local profile. Refresh-rate limiting is an optional extra when Modify System Settings permission and the device's display modes permit it. Screen brightness is not forcibly changed.
+- Galaxy FX keeps the PNG art but animates it as a short, non-contact decorative energy-ribbon wave; it is not a physical whip simulation.

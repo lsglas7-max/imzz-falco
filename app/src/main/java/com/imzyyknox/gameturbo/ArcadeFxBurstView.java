@@ -86,17 +86,19 @@ final class ArcadeFxBurstView extends View {
         paint.setStrokeWidth(1f * d);
         canvas.drawCircle(tip[0], tip[1], (19f + progress * 88f) * d, paint);
 
-        // Spark particles spread along the path. The pixel skin uses square sparks.
+        // Spark particles spread along the path. Reuse point buffers to avoid per-frame allocation.
+        // The pixel skin uses square sparks.
         paint.setStyle(Paint.Style.FILL);
+        float[] particlePoint = new float[2];
+        float[] particleTangent = new float[2];
         for (int i = 0; i < 34; i++) {
             float seed = (i + 1) / 35f;
             float along = Math.min(1f, seed + progress * .34f);
-            float[] point = new float[2];
-            measure.getPosTan(measure.getLength() * along, point, new float[2]);
+            measure.getPosTan(measure.getLength() * along, particlePoint, particleTangent);
             double angle = (i * 2.399963229728653) + progress * 5.0;
             float spread = d * (4f + (i % 6) * 8f) * progress;
-            float px = point[0] + (float) Math.cos(angle) * spread;
-            float py = point[1] + (float) Math.sin(angle) * spread;
+            float px = particlePoint[0] + (float) Math.cos(angle) * spread;
+            float py = particlePoint[1] + (float) Math.sin(angle) * spread;
             float size = d * (1.2f + (i % 4) * .65f) * fade;
             paint.setColor(withAlpha(colors[i % colors.length], (int) (230 * fade)));
             if (skin == 3) canvas.drawRect(px-size, py-size, px+size, py+size, paint);
