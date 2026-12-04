@@ -1,11 +1,17 @@
-# IMZYY KNOX GAME TURBO v9.2.0 — SHIZUKU USER SERVICE • CACHE FIX
+# IMZYY KNOX GAME TURBO v9.2.1 — AIDL BUILD FIX
 
-## Upgrade v9.2.0 — Fix Shizuku bridge and cache cleanup
+## Upgrade v9.2.1 — Fix AIDL transaction declaration
+
+### v9.2.1 build hotfix
+- Assigned transaction ID `1` to `execute(...)` while retaining Shizuku's reserved `16777114` ID for `destroy()`.
+- This resolves AIDL compiler error: “You must either assign id's to all methods or to none of them.”
+- No Shizuku command behavior, permissions, or UI flow changed in this hotfix.
+
 - Replaces reflection into private/deprecated `Shizuku.newProcess` with the documented Shizuku `UserService` bridge. This repairs the shared command path used by per-app cache cleanup, force-stop, Game Mode, ANGLE, monitoring, and Anti-mati.
 - The UserService receives an argument array through a small AIDL interface; it does not concatenate app names into a shell command string. Command timeouts and bounded output capture are retained.
 - Per-app cache cleanup continues to call `pm clear --cache-only PACKAGE`; it does not call `pm clear PACKAGE`, so app data and game worlds are not intentionally targeted. Android may still reject individual packages or operations according to firmware permissions.
 - Cache failure logs now show the underlying exception or PackageManager output instead of only `IllegalArgumentException`. The PER APP queue reports failed count and the last failure detail.
-- Version: **9.2.0** (versionCode 39). Source-level patch prepared; a full Gradle build and on-device validation are still required.
+- Version: **9.2.1** (versionCode 40). Fixed mixed AIDL transaction declarations in `IKnoxRemoteShell.aidl`; Android SDK build and on-device validation are still required.
 
 # IMZYY KNOX GAME TURBO v9.1.8 — NO FX • FLOATING SHIELD • POTATO COMPARE
 
