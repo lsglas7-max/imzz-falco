@@ -5,6 +5,9 @@ import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -24,13 +27,47 @@ final class CrashGuard {
 
     private static SharedPreferences sp(Context c) { return c.getSharedPreferences(PREF, Context.MODE_PRIVATE); }
 
-    /** Pasang pencatat crash. Crash tetap diteruskan ke handler bawaan Android. */
+    /**
+     * Pasang pencatat crash. Selama panel floating aktif, error di thread latar tidak lagi
+     * mematikan seluruh proses (itu penyebab floating hilang tiba-tiba): thread itu saja yang berhenti.
+     */
     static void install(final Context c) {
         final Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
             try { write(app, "CRASH di thread " + thread.getName(), error, true); } catch (Throwable ignored) { }
+            boolean mainThread = thread == Looper.getMainLooper().getThread();
+            if (!mainThread && FloatingService.running) return; // tahan: jangan bunuh proses overlay
             if (previous != null) previous.uncaughtException(thread, error);
+        });
+    }
+
+    /**
+     * Penjaga thread utama: bila ada error di callback UI saat floating aktif, error dicatat lalu
+     * loop utama dilanjutkan. Dibatasi 6 kali per menit; kalau lebih, proses dibiarkan crash normal
+     * supaya keadaan rusak tidak menumpuk.
+     */
+    static void installMainLoopGuard(final Context c) {
+        final Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            long windowStart = SystemClock.elapsedRealtime();
+            int hits = 0;
+            while (true) {
+                try {
+                    Looper.loop();
+                    return; // loop utama berhenti normal
+                } catch (Throwable error) {
+                    try { write(app, "DITAHAN di thread utama", error, true); } catch (Throwable ignored) { }
+                    long now = SystemClock.elapsedRealtime();
+                    if (now - windowStart > 60000L) { windowStart = now; hits = 0; }
+                    hits++;
+                    if (!FloatingService.running || hits > 6) {
+                        Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
+                        if (handler != null) handler.uncaughtException(Thread.currentThread(), error);
+                        return;
+                    }
+                }
+            }
         });
     }
 
@@ -102,6 +139,7 @@ final class CrashGuard {
         } else {
             out.append("Riwayat mati proses butuh Android 11+.\n");
         }
+        out.append('\n').append(ServiceRecovery.statusReport(c)).append('\n');
         SharedPreferences p = sp(c);
         long when = p.getLong("last_time", 0L);
         if (when > 0L) {

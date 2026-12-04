@@ -3,6 +3,7 @@ package com.imzyyknox.gameturbo;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -12,12 +13,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /** SAF-based texture pack studio for user-supplied Java and Bedrock resource packs. */
 public final class TexturePackStudioActivity extends Activity {
@@ -44,6 +49,19 @@ public final class TexturePackStudioActivity extends Activity {
     private Uri javaTreeUri;
     private int pixelBlock = 4;
     private boolean busy;
+    private boolean shrinkVram;
+    private volatile boolean cancelRequested;
+    private Button cancelButton;
+    private Button vramButton;
+    private TextureCompareView compare;
+    private TextView compareSource;
+    private TextView compareInfo;
+    private LinearLayout sampleChips;
+    private final List<Bitmap> sampleBitmaps = new ArrayList<>();
+    private final List<String> sampleNames = new ArrayList<>();
+    private final List<int[]> sampleDims = new ArrayList<>();   // original width, height
+    private final List<Long> samplePngBytes = new ArrayList<>(); // original PNG bytes, -1 = unknown
+    private int sampleIndex;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -117,7 +135,7 @@ public final class TexturePackStudioActivity extends Activity {
 
         root.addView(text("IMZYY KNOX", 27, WHITE, true));
         root.addView(text("GRAPHIC PIXEL STUDIO", 12, MUTED, true), fullTop(3));
-        root.addView(text("PIXELATE RESOURCE TEXTURES • ORIGINAL DISPLAY RESOLUTION UNCHANGED", 9, MUTED, false), fullTop(8));
+        root.addView(text("POTATO TEXTURE • RESOLUSI LAYAR HP TIDAK DIUBAH", 9, MUTED, false), fullTop(8));
 
         LinearLayout sourceCard = card();
         sourceCard.addView(text("SOURCE RESOURCE PACK", 13, WHITE, true));
@@ -140,14 +158,53 @@ public final class TexturePackStudioActivity extends Activity {
         addOption(options, "6x", 6);
         addOption(options, "8x", 8);
         strengthCard.addView(options);
+        vramButton = new Button(this);
+        vramButton.setAllCaps(false);
+        vramButton.setTextSize(11);
+        vramButton.setOnClickListener(v -> {
+            if (busy) return;
+            shrinkVram = !shrinkVram;
+            paintVramButton();
+            refreshCompare();
+        });
+        paintVramButton();
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-1, dp(43));
+        vp.topMargin = dp(10);
+        strengthCard.addView(vramButton, vp);
+        strengthCard.addView(text("EKSPERIMEN • Java saja. Ukuran asli tekstur blok dan item benar-benar diperkecil, jadi memori GPU ikut turun. Tekstur beranimasi, GUI, font, dan entity tidak disentuh.", 9, MUTED, false), fullTop(7));
         root.addView(strengthCard, fullTop(12));
+
+        LinearLayout compareCard = card();
+        compareCard.addView(text("PERBANDINGAN TEKSTUR", 13, WHITE, true));
+        compareSource = text("CONTOH BAWAAN • geser garis ke kiri atau kanan sampai mentok", 10, MUTED, false);
+        compareCard.addView(compareSource, fullTop(6));
+        compare = new TextureCompareView(this);
+        compareCard.addView(compare, fullTop(10));
+        compareInfo = text("", 10, WHITE, true);
+        compareCard.addView(compareInfo, fullTop(10));
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        sampleChips = new LinearLayout(this);
+        sampleChips.setOrientation(LinearLayout.HORIZONTAL);
+        chipScroll.addView(sampleChips);
+        compareCard.addView(chipScroll, fullTop(10));
+        root.addView(compareCard, fullTop(12));
 
         LinearLayout outputCard = card();
         outputCard.addView(text("BUILD PIXEL TEXTURE PACK", 13, WHITE, true));
-        outputCard.addView(text("Tekstur PNG dalam folder textures/ diperkecil lalu dibentangkan kembali dengan nearest-neighbor. Metadata pack dipertahankan. File sumber tidak diubah.", 10, MUTED, false), fullTop(7));
+        outputCard.addView(text("Tekstur PNG dalam folder textures/ dirata-ratakan per blok warna (tekstur tembus pandang tetap tembus pandang). Metadata pack dipertahankan. File sumber tidak diubah.", 10, MUTED, false), fullTop(7));
         buildButton = button("BUILD PIXEL PACK", this::createOutput);
         buildButton.setEnabled(false);
         outputCard.addView(buildButton, fullTop(12));
+        cancelButton = new Button(this);
+        cancelButton.setText("BATALKAN PROSES");
+        cancelButton.setAllCaps(false);
+        cancelButton.setTextSize(11);
+        cancelButton.setTextColor(WHITE);
+        cancelButton.setBackground(shell(0xFF3A2024, 15));
+        cancelButton.setVisibility(android.view.View.GONE);
+        cancelButton.setOnClickListener(v -> cancelRequested = true);
+        outputCard.addView(cancelButton, fullTop(8));
         resultLabel = text("HASIL BELUM DIBUAT", 10, MUTED, true);
         resultLabel.setPadding(0, dp(11), 0, 0);
         outputCard.addView(resultLabel);
@@ -172,6 +229,124 @@ public final class TexturePackStudioActivity extends Activity {
         root.addView(text("Java: pilih resource pack .zip atau client.jar dari versi game untuk membuat pack vanilla pixel, lalu pasang ke folder resourcepacks instance. Bedrock: pilih resource pack .mcpack / .zip lalu impor hasil .mcpack ke Minecraft. Hanya tekstur yang tersedia pada file sumber yang diproses; TGA dan format lain tetap asli.", 9, MUTED, false), fullTop(16));
         scroll.addView(root);
         setContentView(scroll);
+        useBuiltInSamples();
+    }
+
+    // ------------------------------------------------------------ before / after preview
+    private void paintVramButton() {
+        vramButton.setText(shrinkVram ? "HEMAT VRAM: ON (UKURAN TEKSTUR DIPERKECIL)" : "HEMAT VRAM: OFF (RESOLUSI TEKSTUR TETAP)");
+        vramButton.setTextColor(shrinkVram ? Color.BLACK : WHITE);
+        vramButton.setBackground(shell(shrinkVram ? WHITE : 0xFF222226, 12));
+    }
+
+    private void useBuiltInSamples() {
+        clearSamples();
+        for (int i = 0; i < TextureSamples.NAMES.length; i++) {
+            sampleBitmaps.add(TextureSamples.build(i));
+            sampleNames.add(TextureSamples.NAMES[i]);
+            sampleDims.add(new int[]{TextureSamples.SIZE, TextureSamples.SIZE});
+            samplePngBytes.add(-1L);
+        }
+        sampleIndex = 0;
+        compareSource.setText("CONTOH BAWAAN • geser garis ke kiri atau kanan sampai mentok");
+        rebuildSampleChips();
+        refreshCompare();
+    }
+
+    private void usePackSamples(List<TexturePackProcessor.Sample> samples) {
+        if (samples == null || samples.isEmpty()) {
+            compareSource.setText("PACK TIDAK PUNYA TEKSTUR BLOK YANG BISA DIPREVIEW • MEMAKAI CONTOH BAWAAN");
+            return;
+        }
+        clearSamples();
+        for (TexturePackProcessor.Sample sample : samples) {
+            sampleBitmaps.add(sample.bitmap);
+            sampleNames.add(sample.name);
+            sampleDims.add(new int[]{sample.originalWidth, sample.originalHeight});
+            samplePngBytes.add(sample.pngBytes);
+        }
+        sampleIndex = 0;
+        compareSource.setText("DARI PACK KAMU • geser garis ke kiri atau kanan sampai mentok");
+        rebuildSampleChips();
+        refreshCompare();
+    }
+
+    private void clearSamples() {
+        sampleBitmaps.clear(); sampleNames.clear(); sampleDims.clear(); samplePngBytes.clear();
+    }
+
+    private void rebuildSampleChips() {
+        sampleChips.removeAllViews();
+        for (int i = 0; i < sampleNames.size(); i++) {
+            final int index = i;
+            TextView chip = text(sampleNames.get(i), 10, i == sampleIndex ? Color.BLACK : WHITE, true);
+            chip.setPadding(dp(13), dp(9), dp(13), dp(9));
+            chip.setBackground(shell(i == sampleIndex ? WHITE : 0xFF222226, 12));
+            chip.setSingleLine(true);
+            chip.setOnClickListener(v -> {
+                sampleIndex = index;
+                rebuildSampleChips();
+                refreshCompare();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = dp(6);
+            sampleChips.addView(chip, lp);
+        }
+    }
+
+    private static String kb(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        return String.format(Locale.US, "%.1f KB", bytes / 1024f);
+    }
+
+    private static String percentLess(long before, long after) {
+        if (before <= 0) return "";
+        long delta = Math.round((before - after) * 100.0 / before);
+        return delta >= 0 ? " (-" + delta + "%)" : " (+" + (-delta) + "%)";
+    }
+
+    private void refreshCompare() {
+        if (compare == null || sampleBitmaps.isEmpty() || sampleIndex >= sampleBitmaps.size()) return;
+        try {
+            Bitmap original = sampleBitmaps.get(sampleIndex);
+            int[] dims = sampleDims.get(sampleIndex);
+            Bitmap potato = TexturePackProcessor.potatoBitmap(original, pixelBlock, shrinkVram);
+            if (potato == null) return;
+            compare.setImages(original, potato, "ASLI", "POTATO " + pixelBlock + "x");
+            long originalBytes = samplePngBytes.get(sampleIndex);
+            if (originalBytes < 0) originalBytes = TexturePackProcessor.pngSize(original);
+            long potatoBytes = TexturePackProcessor.pngSize(potato);
+            int ow = dims[0], oh = dims[1];
+            StringBuilder out = new StringBuilder();
+            out.append(sampleNames.get(sampleIndex)).append(" • ").append(ow).append("x").append(oh)
+                    .append(" • BLOK ").append(pixelBlock).append("x").append(pixelBlock);
+            out.append("\nPNG ").append(kb(originalBytes)).append(" → ").append(kb(potatoBytes)).append(percentLess(originalBytes, potatoBytes));
+            boolean actuallyShrunk = potato.getWidth() != original.getWidth();
+            if (shrinkVram && actuallyShrunk) {
+                long before = (long) ow * oh * 4L;
+                long after = (long) (ow / pixelBlock) * (oh / pixelBlock) * 4L;
+                out.append("\nMEMORI GPU ≈ ").append(kb(before)).append(" → ").append(kb(after)).append(percentLess(before, after))
+                        .append(" • ukuran jadi ").append(ow / pixelBlock).append("x").append(oh / pixelBlock);
+            } else if (shrinkVram) {
+                out.append("\nHEMAT VRAM dilewati untuk ukuran ini (harus habis dibagi ").append(pixelBlock).append(" dan minimal 4x4 setelah dikecilkan)");
+            } else {
+                out.append("\nMEMORI GPU SAMA • resolusi tetap. Nyalakan HEMAT VRAM untuk memperkecil ukuran asli.");
+            }
+            compareInfo.setText(out.toString());
+        } catch (Throwable error) {
+            compareInfo.setText("PREVIEW GAGAL: " + shortError(error));
+        }
+    }
+
+    private void loadPackSamples(final File file) {
+        new Thread(() -> {
+            try {
+                final List<TexturePackProcessor.Sample> samples = TexturePackProcessor.extractSamples(file, 8);
+                ui.post(() -> usePackSamples(samples));
+            } catch (Throwable error) {
+                ui.post(() -> compareSource.setText("PREVIEW PACK GAGAL • MEMAKAI CONTOH BAWAAN"));
+            }
+        }, "knox-pack-samples").start();
     }
 
     private void addOption(LinearLayout parent, String label, int value) {
@@ -185,7 +360,8 @@ public final class TexturePackStudioActivity extends Activity {
         p.rightMargin = dp(3);
         b.setOnClickListener(v -> {
             pixelBlock = value;
-            strengthLabel.setText("BLOCK " + value + " • " + (value <= 3 ? "DETAIL HALUS" : value <= 4 ? "DETAIL SEIMBANG" : "POTATO PIXEL"));
+            strengthLabel.setText("BLOCK " + value + " • " + (value <= 3 ? "DETAIL HALUS" : value <= 4 ? "DETAIL SEIMBANG" : value <= 6 ? "POTATO PIXEL" : "POTATO EKSTRIM"));
+            refreshCompare();
             for (int i = 0; i < parent.getChildCount(); i++) {
                 parent.getChildAt(i).setBackground(shell(parent.getChildAt(i) == b ? 0xFF494950 : 0xFF222226, 12));
             }
@@ -252,6 +428,7 @@ public final class TexturePackStudioActivity extends Activity {
                     sourceLabel.setText(info.formatLabel() + "\n" + uri.getLastPathSegment());
                     buildButton.setEnabled(true);
                     setBusy(false, "SOURCE PACK SIAP • " + info.outputExtension().toUpperCase());
+                    loadPackSamples(file);
                 });
             } catch (Throwable error) {
                 ui.post(() -> { packInfo = null; sourceCache = null; buildButton.setEnabled(false); setBusy(false, "PACK TIDAK VALID: " + shortError(error)); });
@@ -261,23 +438,43 @@ public final class TexturePackStudioActivity extends Activity {
 
     private void buildPack(Uri destination) {
         if (busy || sourceCache == null || packInfo == null) return;
-        setBusy(true, "MEMPROSES TEKSTUR PNG...");
+        setBusy(true, "MEMPROSES TEKSTUR PNG... 0%");
+        cancelRequested = false;
+        cancelButton.setVisibility(android.view.View.VISIBLE);
+        final boolean shrinkNow = shrinkVram;
+        final int blockNow = pixelBlock;
         new Thread(() -> {
             File out = new File(getCacheDir(), "knox_pixel_output_" + System.currentTimeMillis() + packInfo.outputExtension());
             try {
-                TexturePackProcessor.Result result = TexturePackProcessor.convert(sourceCache, out, pixelBlock);
+                TexturePackProcessor.Progress progress = new TexturePackProcessor.Progress() {
+                    private int last = -1;
+                    @Override public void onProgress(int done, int total) {
+                        final int percent = Math.min(100, done * 100 / Math.max(1, total));
+                        if (percent == last) return;
+                        last = percent;
+                        ui.post(() -> { if (busy) resultLabel.setText("MEMPROSES TEKSTUR PNG... " + percent + "%"); });
+                    }
+                    @Override public boolean isCancelled() { return cancelRequested; }
+                };
+                TexturePackProcessor.Result result = TexturePackProcessor.convert(sourceCache, out, blockNow, shrinkNow, progress);
                 TexturePackProcessor.copyFileToUri(out, getContentResolver(), destination);
                 outputCache = out;
                 ui.post(() -> {
-                    setBusy(false, "BERHASIL • " + result.converted + " TEKSTUR DIPIXELKAN • " + result.skipped + " DILEWATI");
-                    resultLabel.setText("OUTPUT " + result.format.name() + " • " + result.outputBytes / 1024 + " KB");
+                    cancelButton.setVisibility(android.view.View.GONE);
+                    setBusy(false, "BERHASIL • " + result.converted + " TEKSTUR DIPOTATOKAN • " + result.skipped + " DILEWATI"
+                            + (result.shrunk > 0 ? " • " + result.shrunk + " DIPERKECIL" : ""));
+                    resultLabel.setText(resultLabel.getText() + "\nOUTPUT " + result.format.name() + " • " + result.outputBytes / 1024 + " KB (dari " + result.inputBytes / 1024 + " KB)");
                     if (result.format == TexturePackProcessor.Format.BEDROCK) bedrockOpenButton.setEnabled(true);
                     else javaInstallButton.setEnabled(true);
                     Toast.makeText(this, "Pixel resource pack berhasil dibuat", Toast.LENGTH_LONG).show();
                 });
             } catch (Throwable error) {
                 if (out.exists()) out.delete();
-                ui.post(() -> setBusy(false, "BUILD GAGAL: " + shortError(error)));
+                final boolean cancelled = error instanceof java.util.concurrent.CancellationException;
+                ui.post(() -> {
+                    cancelButton.setVisibility(android.view.View.GONE);
+                    setBusy(false, cancelled ? "BUILD DIBATALKAN • FILE SUMBER TIDAK BERUBAH" : "BUILD GAGAL: " + shortError(error));
+                });
             }
         }, "knox-pixel-pack-build").start();
     }

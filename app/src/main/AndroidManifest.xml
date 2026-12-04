@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
@@ -23,7 +25,7 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:name=".App" android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.1.6" android:usesCleartextTraffic="false">
+    <application android:name=".App" android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.1.8" android:usesCleartextTraffic="false">
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -42,6 +44,8 @@
                 <action android:name="com.imzyyknox.gameturbo.RESTORE_FLOATING_SERVICE" />
             </intent-filter>
         </receiver>
+        <service android:name=".ServiceRecoveryJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <receiver android:name=".PackageChangeReceiver" android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.PACKAGE_ADDED" />

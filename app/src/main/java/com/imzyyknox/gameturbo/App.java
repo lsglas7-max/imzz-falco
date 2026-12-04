@@ -17,6 +17,7 @@ public class App extends Application {
     @Override public void onCreate() {
         super.onCreate();
         CrashGuard.install(this);
+        CrashGuard.installMainLoopGuard(this);
         Shizuku.addBinderReceivedListener(angleBinderListener);
         Shizuku.addRequestPermissionResultListener(anglePermissionListener);
         // Silent, best-effort ANGLE setup. It runs only when Shizuku permission is already granted.

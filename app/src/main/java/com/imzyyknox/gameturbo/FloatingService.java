@@ -30,6 +30,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -82,7 +83,7 @@ import rikka.shizuku.Shizuku;
  * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
  */
 public class FloatingService extends Service {
-    static boolean running;
+    static volatile boolean running;
     private static FloatingService inst;
     private static final ArrayList<String> LOG = new ArrayList<>();
 
@@ -110,11 +111,8 @@ public class FloatingService extends Service {
     private View bubble;
     private View pixelOverlay;
     private View activationBanner;
-    private View arcadeFxBubble, arcadeFxMenu, arcadeFxBurst, arcadeFxWhip;
-    private WindowManager.LayoutParams fxParams, fxWhipParams;
     private ObjectAnimator galaxyBubbleRotation;
     private ImageView galaxyBubbleImage;
-    private ArcadeSoundEngine arcadeSounds;
     private TextView status;
     private LinearLayout panel;
     private FrameLayout content;
@@ -128,6 +126,19 @@ public class FloatingService extends Service {
     private View monitorSetupOverlay;
     private final SystemMonitorEngine systemMonitor = new SystemMonitorEngine();
     private volatile boolean monitorSampleBusy;
+    private java.util.concurrent.ExecutorService monitorExec;
+
+    /** One reusable daemon worker instead of a new Thread every second (less GC churn on low-RAM phones). */
+    private synchronized java.util.concurrent.ExecutorService monitorExecutor() {
+        if (monitorExec == null || monitorExec.isShutdown()) {
+            monitorExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "knox-live-monitor");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return monitorExec;
+    }
     private volatile String lastDetectedGamePackage = "";
     private volatile String lastFpsPackage = "";
     private volatile int lastGameFps = -1;
@@ -181,6 +192,7 @@ public class FloatingService extends Service {
             ui.postDelayed(this, 2000);
         }
     };
+    private int watchdogRuns;
     private final Runnable overlayWatchdog = new Runnable() {
         @Override public void run() {
             if (!running) return;
@@ -189,17 +201,12 @@ public class FloatingService extends Service {
                 return;
             }
             try {
+            // Dead-man switch: keep pushing the recovery alarm forward while we are alive.
+            if ((++watchdogRuns % 6) == 0) {
+                ServiceRecovery.scheduleWatchdog(FloatingService.this);
+                ServiceRecovery.scheduleJob(FloatingService.this);
+            }
             if (sp.getBoolean("pixel_overlay", false) && (pixelOverlay == null || !pixelOverlay.isAttachedToWindow())) showPixelOverlay();
-            // FX is restored only after an explicit user action. Never create FX views
-            // simply because the floating service was started or recovered.
-            boolean fxUserEnabled = sp.getBoolean("fx_manual_opt_in", false)
-                    && sp.getBoolean("fx_enabled", false)
-                    && !sp.getBoolean("fx_hidden", true);
-            if (fxUserEnabled && (arcadeFxBubble == null || !arcadeFxBubble.isAttachedToWindow())) showArcadeFxBubble();
-            if (fxUserEnabled && sp.getBoolean("fx_whip_visible", false)
-                    && !sp.getBoolean("fx_whip_user_hidden", true)
-                    && (arcadeFxWhip == null || !arcadeFxWhip.isAttachedToWindow()))
-                showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
             if (sp.getBoolean("monitor_overlay_enabled", false)
                     && (performanceMonitor == null || !performanceMonitor.isAttachedToWindow())) showPerformanceMonitorOverlay();
             if (panel != null && !panel.isAttachedToWindow()) {
@@ -231,7 +238,7 @@ public class FloatingService extends Service {
                     || (panel != null && curTab == 0);
             if (wanted && screenOn() && !monitorSampleBusy) {
                 monitorSampleBusy = true;
-                new Thread(() -> {
+                monitorExecutor().execute(() -> {
                     SystemMonitorEngine.Sample sample;
                     try {
                         sample = systemMonitor.read(FloatingService.this);
@@ -277,12 +284,9 @@ public class FloatingService extends Service {
                     ui.post(() -> {
                         monitorSampleBusy = false;
                         if (!running || inst != FloatingService.this) return;
-                        if (arcadeFxWhip instanceof EnergyRibbonView) {
-                            ((EnergyRibbonView) arcadeFxWhip).setLowMemoryMode(lowMemoryMode);
-                        }
                         applyPerformanceSample(result);
                     });
-                }, "knox-live-monitor").start();
+                });
             }
             ui.postDelayed(this, !wanted ? 4000L : lowMemoryMode ? 2800L : 1100L);
         }
@@ -359,17 +363,15 @@ public class FloatingService extends Service {
         }, "knox-harden").start();
     }
 
-    /** One-time upgrade migration: legacy builds defaulted FX to enabled, which made
-     * the whip appear whenever the floating service started. New builds require opt-in. */
-    private void migrateFxToExplicitOptIn() {
-        if (sp == null || sp.getBoolean("fx_startup_opt_in_migrated_v1", false)) return;
+    /** Fitur FX (Energy Lash) sudah dihapus. Bersihkan sisa preferensinya satu kali saja. */
+    private void purgeLegacyFxPrefs() {
+        if (sp == null || sp.getBoolean("fx_removed_v918", false)) return;
         sp.edit()
-                .putBoolean("fx_manual_opt_in", false)
-                .putBoolean("fx_enabled", false)
-                .putBoolean("fx_hidden", true)
-                .putBoolean("fx_whip_visible", false)
-                .putBoolean("fx_whip_user_hidden", true)
-                .putBoolean("fx_startup_opt_in_migrated_v1", true)
+                .remove("fx_manual_opt_in").remove("fx_enabled").remove("fx_hidden")
+                .remove("fx_whip_visible").remove("fx_whip_user_hidden").remove("fx_skin")
+                .remove("fx_x").remove("fx_y").remove("fx_whip_x").remove("fx_whip_y")
+                .remove("fx_startup_opt_in_migrated_v1")
+                .putBoolean("fx_removed_v918", true)
                 .apply();
     }
 
@@ -392,20 +394,18 @@ public class FloatingService extends Service {
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
         Shizuku.addBinderReceivedListener(shizukuBinderReceived);
         Shizuku.addBinderDeadListener(shizukuBinderDead);
-        try { arcadeSounds = new ArcadeSoundEngine(this); } catch (Throwable ignored) { arcadeSounds = null; }
         IntentFilter cfg = new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(orientationReceiver, cfg, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(orientationReceiver, cfg);
         if (sp.getBoolean("battery_profile", false)) ProfileEngine.batteryBalance(this, true);
         else if (sp.getBoolean("net_boost", false)) NetEngine.lockOn(this);
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
-        migrateFxToExplicitOptIn();
+        purgeLegacyFxPrefs();
         if (sp.getBoolean("pixel_overlay", false)) showPixelOverlay();
         showBubble();
-        // FX is intentionally not started here. The user must tap TAMPILKAN FX.
-        // The watchdog only restores FX after that explicit opt-in has been saved.
         if (sp.getBoolean("monitor_overlay_enabled", false)) showPerformanceMonitorOverlay();
         ServiceRecovery.scheduleWatchdog(this);
+        ServiceRecovery.scheduleJob(this);
         ui.postDelayed(overlayWatchdog, 4500);
         ui.postDelayed(() -> hardenSelfAsync(false), 3500);
         ui.postDelayed(() -> AngleEngine.scheduleAutoApply(FloatingService.this), 4200);
@@ -424,9 +424,10 @@ public class FloatingService extends Service {
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY; }
         sp.edit().putBoolean("service_enabled", true).apply();
         ServiceRecovery.scheduleWatchdog(this);
+        ServiceRecovery.scheduleJob(this);
         if (!foregroundReady && !foreground(false)) {
             ServiceRecovery.scheduleRetryAfterFailure(this);
-            return START_NOT_STICKY;
+            return START_STICKY;
         }
         // Reset a prior recovery failure only after the service has stayed healthy for a while.
         ui.removeCallbacks(recoveryHealthy);
@@ -458,15 +459,7 @@ public class FloatingService extends Service {
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         lowMemoryMode = level >= TRIM_MEMORY_RUNNING_LOW;
-        if (arcadeFxWhip instanceof EnergyRibbonView) {
-            ((EnergyRibbonView) arcadeFxWhip).setLowMemoryMode(lowMemoryMode);
-        }
         // Reduce transient UI work first; do not kill games or clear app data to chase RAM.
-        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
-            View burst = arcadeFxBurst;
-            arcadeFxBurst = null;
-            if (burst != null) try { if (burst.isAttachedToWindow()) wm.removeView(burst); } catch (Throwable ignored) { }
-        }
         if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_CRITICAL) {
             lastRows.clear(); lastRows.trimToSize();
             scanGen++; loadingApps = false;
@@ -477,15 +470,9 @@ public class FloatingService extends Service {
     @Override public void onLowMemory() {
         super.onLowMemory();
         lowMemoryMode = true;
-        if (arcadeFxWhip instanceof EnergyRibbonView) {
-            ((EnergyRibbonView) arcadeFxWhip).setLowMemoryMode(true);
-        }
         lastRows.clear();
         scanGen++;
         loadingApps = false;
-        View burst = arcadeFxBurst;
-        arcadeFxBurst = null;
-        if (burst != null) try { if (burst.isAttachedToWindow()) wm.removeView(burst); } catch (Throwable ignored) { }
     }
 
     @Override public void onDestroy() {
@@ -494,10 +481,10 @@ public class FloatingService extends Service {
         ui.removeCallbacks(recoveryHealthy);
         ui.removeCallbacks(foregroundGameMonitor);
         ui.removeCallbacks(performanceSampler);
+        try { if (monitorExec != null) monitorExec.shutdownNow(); } catch (Throwable ignored) { }
         removePerformanceMonitorOverlay(false);
         removePixelOverlay();
         removeActivationBanner();
-        removeArcadeFxViews();
         if (galaxyBubbleRotation != null) { galaxyBubbleRotation.cancel(); galaxyBubbleRotation = null; }
         voice.release();
         NetEngine.lockOff();
@@ -1292,246 +1279,6 @@ public class FloatingService extends Service {
         parent.addView(r, mt(8));
     }
 
-    private void showArcadeFxBubble() {
-        if (wm == null || !Settings.canDrawOverlays(this)) { status("Izinkan overlay untuk Neon Spark", WARN); return; }
-        boolean restoringAllFx = sp.getBoolean("fx_hidden", false);
-        SharedPreferences.Editor fxEditor = sp.edit()
-                .putBoolean("fx_manual_opt_in", true)
-                .putBoolean("fx_enabled", true)
-                .putBoolean("fx_hidden", false);
-        if (restoringAllFx) fxEditor.putBoolean("fx_whip_user_hidden", false);
-        fxEditor.apply();
-        if (arcadeFxBubble != null && arcadeFxBubble.isAttachedToWindow()) {
-            arcadeFxBubble.setVisibility(View.VISIBLE);
-            if (!sp.getBoolean("fx_whip_user_hidden", false)) showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
-            return;
-        }
-        View fx = new ArcadeFxBubbleView(this);
-        fx.setElevation(dp(9));
-        fx.setContentDescription("Energy lash effects");
-        arcadeFxBubble = fx;
-        fxParams = lp(dp(48), dp(48));
-        fxParams.x = sp.getInt("fx_x", Math.max(dp(8), sw() - dp(66)));
-        fxParams.y = sp.getInt("fx_y", sh() / 2);
-        fxParams.x = clamp(fxParams.x, 0, sw() - dp(48)); fxParams.y = clamp(fxParams.y, 0, sh() - dp(48));
-        fx.setOnTouchListener(new View.OnTouchListener() {
-            int sx, sy; float tx, ty; boolean moved;
-            @Override public boolean onTouch(View v, MotionEvent e) {
-                switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN: sx = fxParams.x; sy = fxParams.y; tx = e.getRawX(); ty = e.getRawY(); moved = false; return true;
-                    case MotionEvent.ACTION_MOVE:
-                        float dx = e.getRawX() - tx, dy = e.getRawY() - ty;
-                        if (Math.abs(dx) + Math.abs(dy) > dp(5)) moved = true;
-                        if (moved) { fxParams.x = clamp(sx + (int) dx, 0, sw() - dp(48)); fxParams.y = clamp(sy + (int) dy, 0, sh() - dp(48)); try { wm.updateViewLayout(arcadeFxBubble, fxParams); } catch (Throwable ignored) { } }
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                        if (moved) sp.edit().putInt("fx_x", fxParams.x).putInt("fx_y", fxParams.y).apply();
-                        else showArcadeFxMenu();
-                        return true;
-                    default: return true;
-                }
-            }
-        });
-        try {
-            wm.addView(fx, fxParams);
-            if (!sp.getBoolean("fx_whip_user_hidden", false)) showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
-            status("GALAXY FX READY", OK);
-        } catch (Throwable e) { arcadeFxBubble = null; status("FX overlay gagal dipasang", WARN); }
-    }
-
-    private void showArcadeFxMenu() {
-        if (wm == null || (arcadeFxMenu != null && arcadeFxMenu.isAttachedToWindow())) return;
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(10), dp(9), dp(10), dp(9));
-        box.setBackground(bg(0xF21B1B20, 0xFF0A0A0C, 16, 0x66D4B2FF));
-        box.setElevation(dp(12));
-        TextView head = txt("GALAXY FX  /  SKIN", 9, 0xFFFFFFFF, true);
-        box.addView(head);
-        box.addView(txt("SWIPE UNTUK MAIN  •  TAHAN 650MS + GESER = PINDAH", 7, MUTE, false), mt(2));
-        String[] skins = {"GALAXY • SWOOSH", "GOLD • SWOOSH", "ICE • SWOOSH", "SHADOW • SWOOSH"};
-        for (int i = 0; i < skins.length; i++) {
-            final int skin = i;
-            TextView item = txt(skins[i], 9, 0xFFEDEDF0, true);
-            item.setPadding(dp(8), dp(9), dp(8), dp(9));
-            item.setBackground(bg(0xFF29292F, 0xFF29292F, 11, 0x1AFFFFFF));
-            item.setOnClickListener(v -> {
-                removeArcadeFxMenu();
-                sp.edit().putInt("fx_skin", skin).putBoolean("fx_whip_visible", true).apply();
-                showArcadeFxWhip(skin, true);
-            });
-            box.addView(item, mt(5));
-        }
-        TextView hideWhip = txt("HIDE WHIP", 8, 0xFFE5E5E8, true);
-        hideWhip.setGravity(Gravity.CENTER);
-        hideWhip.setPadding(dp(8), dp(9), dp(8), dp(9));
-        hideWhip.setBackground(bg(0xFF29292F, 0xFF222226, 11, 0x22FFFFFF));
-        hideWhip.setOnClickListener(v -> { removeArcadeFxMenu(); hideArcadeFxWhip(); });
-        box.addView(hideWhip, mt(5));
-        TextView hideAll = txt("HIDE ALL FX", 8, 0xFFE5E5E8, true);
-        hideAll.setGravity(Gravity.CENTER);
-        hideAll.setPadding(dp(8), dp(9), dp(8), dp(9));
-        hideAll.setBackground(bg(0xFF29292F, 0xFF222226, 11, 0x22FFFFFF));
-        hideAll.setOnClickListener(v -> { removeArcadeFxMenu(); hideArcadeFxBubble(); });
-        box.addView(hideAll, mt(5));
-        arcadeFxMenu = box;
-        WindowManager.LayoutParams p = lp(dp(196), -2);
-        p.x = clamp(fxParams == null ? dp(8) : fxParams.x - dp(148), 0, Math.max(0, sw() - dp(196)));
-        p.y = clamp(fxParams == null ? dp(180) : fxParams.y - dp(150), 0, Math.max(0, sh() - dp(360)));
-        try { wm.addView(box, p); } catch (Throwable ignored) { arcadeFxMenu = null; }
-    }
-
-    /** Draggable decorative PNG energy ribbon with a soft animated wave. */
-    private void showArcadeFxWhip(int skin, boolean swingNow) {
-        if (wm == null || !Settings.canDrawOverlays(this)) return;
-        final int selectedSkin = Math.max(0, Math.min(3, skin));
-        sp.edit().putBoolean("fx_whip_visible", true).putBoolean("fx_whip_user_hidden", false).apply();
-        if (arcadeFxWhip instanceof EnergyRibbonView && arcadeFxWhip.isAttachedToWindow()) {
-            EnergyRibbonView existing = (EnergyRibbonView) arcadeFxWhip;
-            existing.setSkin(selectedSkin);
-            if (swingNow) swingArcadeFxWhip(selectedSkin, 0f, 0f);
-            return;
-        }
-
-        EnergyRibbonView whip = new EnergyRibbonView(this);
-        whip.setSkin(selectedSkin);
-        whip.setElevation(dp(12));
-        arcadeFxWhip = whip;
-        fxWhipParams = lp(dp(232), dp(164));
-        fxWhipParams.x = sp.getInt("fx_whip_x", Math.max(dp(6), sw() - dp(248)));
-        fxWhipParams.y = sp.getInt("fx_whip_y", Math.max(dp(70), sh() / 2 - dp(82)));
-        fxWhipParams.x = clamp(fxWhipParams.x, 0, Math.max(0, sw() - dp(232)));
-        fxWhipParams.y = clamp(fxWhipParams.y, 0, Math.max(0, sh() - dp(164)));
-        whip.setOnTouchListener(new View.OnTouchListener() {
-            int startX, startY;
-            float downX, downY, lastX, lastY, velocityX, velocityY;
-            long downAt, lastAt;
-            boolean reposition, swiping;
-            @Override public boolean onTouch(View v, MotionEvent e) {
-                EnergyRibbonView ribbon = (EnergyRibbonView) v;
-                switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        startX = fxWhipParams.x; startY = fxWhipParams.y;
-                        downX = lastX = e.getRawX(); downY = lastY = e.getRawY();
-                        downAt = lastAt = e.getEventTime();
-                        velocityX = velocityY = 0f; reposition = false; swiping = false;
-                        return true;
-                    case MotionEvent.ACTION_MOVE: {
-                        float rawX = e.getRawX(), rawY = e.getRawY();
-                        float dx = rawX - downX, dy = rawY - downY;
-                        float stepX = rawX - lastX, stepY = rawY - lastY;
-                        long dt = Math.max(1L, e.getEventTime() - lastAt);
-                        velocityX = stepX * 1000f / dt;
-                        velocityY = stepY * 1000f / dt;
-                        float travel = (float) Math.hypot(dx, dy);
-                        if (!reposition && e.getEventTime() - downAt >= 650L && travel > dp(14)) reposition = true;
-                        if (reposition) {
-                            fxWhipParams.x = clamp(startX + (int) dx, 0, Math.max(0, sw() - dp(232)));
-                            fxWhipParams.y = clamp(startY + (int) dy, 0, Math.max(0, sh() - dp(164)));
-                            try { wm.updateViewLayout(arcadeFxWhip, fxWhipParams); } catch (Throwable ignored) { }
-                            ribbon.updateGesture(dx, dy, velocityX, velocityY);
-                        } else if (travel > dp(5)) {
-                            // The ribbon reacts during the swipe. No separate tap/click is required.
-                            swiping = true;
-                            ribbon.updateGesture(dx, dy, velocityX, velocityY);
-                        }
-                        lastX = rawX; lastY = rawY; lastAt = e.getEventTime();
-                        return true;
-                    }
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        if (reposition) {
-                            sp.edit().putInt("fx_whip_x", fxWhipParams.x)
-                                    .putInt("fx_whip_y", fxWhipParams.y).apply();
-                            ribbon.releaseGesture(velocityX, velocityY);
-                        } else if (e.getActionMasked() == MotionEvent.ACTION_UP && swiping
-                                && Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > dp(13)) {
-                            swingArcadeFxWhip(sp.getInt("fx_skin", selectedSkin), velocityX, velocityY);
-                        } else {
-                            ribbon.releaseGesture(0f, 0f);
-                        }
-                        return true;
-                    default: return true;
-                }
-            }
-        });
-        try {
-            wm.addView(whip, fxWhipParams);
-            sp.edit().putBoolean("fx_whip_visible", true).apply();
-            if (swingNow) swingArcadeFxWhip(selectedSkin, 0f, 0f);
-        } catch (Throwable error) {
-            arcadeFxWhip = null; fxWhipParams = null;
-            status("FX overlay gagal dipasang", WARN);
-        }
-    }
-
-    private void swingArcadeFxWhip(int skin, float velocityX, float velocityY) {
-        if (!(arcadeFxWhip instanceof EnergyRibbonView) || !arcadeFxWhip.isAttachedToWindow()) return;
-        ((EnergyRibbonView) arcadeFxWhip).startFlick(velocityX, velocityY);
-        playArcadeFxBurst(skin);
-    }
-
-    private void playArcadeFxBurst(int skin) {
-        sp.edit().putInt("fx_skin", skin).apply();
-        if (arcadeFxBurst != null) try { if (arcadeFxBurst.isAttachedToWindow()) wm.removeView(arcadeFxBurst); } catch (Throwable ignored) { }
-        ArcadeFxBurstView burst = new ArcadeFxBurstView(this, skin);
-        WindowManager.LayoutParams p = lp(-1, -1);
-        p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        p.gravity = Gravity.TOP | Gravity.START;
-        try {
-            wm.addView(burst, p); arcadeFxBurst = burst;
-            try {
-                if (arcadeSounds == null) arcadeSounds = new ArcadeSoundEngine(this);
-                arcadeSounds.play(skin);
-            } catch (Throwable ignored) { }
-            ui.postDelayed(() -> {
-                if (arcadeFxBurst == burst) {
-                    try { if (burst.isAttachedToWindow()) wm.removeView(burst); } catch (Throwable ignored) { }
-                    arcadeFxBurst = null;
-                }
-            }, 1250);
-        } catch (Throwable e) { arcadeFxBurst = null; status("FX tidak bisa tampil di layar ini", WARN); }
-    }
-
-    private void playArcadeFx(int skin) {
-        removeArcadeFxMenu();
-        sp.edit().putInt("fx_skin", skin).putBoolean("fx_whip_visible", true).apply();
-        showArcadeFxWhip(skin, true);
-    }
-
-    private void hideArcadeFxWhip() {
-        sp.edit().putBoolean("fx_whip_visible", false).putBoolean("fx_whip_user_hidden", true).apply();
-        View old = arcadeFxWhip; arcadeFxWhip = null; fxWhipParams = null;
-        if (old instanceof EnergyRibbonView) ((EnergyRibbonView) old).stopAnimation();
-        if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
-    }
-
-    private void removeArcadeFxMenu() {
-        View old = arcadeFxMenu; arcadeFxMenu = null;
-        if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
-    }
-
-    private void hideArcadeFxBubble() {
-        sp.edit().putBoolean("fx_manual_opt_in", false).putBoolean("fx_enabled", false)
-                .putBoolean("fx_hidden", true).putBoolean("fx_whip_visible", false)
-                .putBoolean("fx_whip_user_hidden", true).apply();
-        removeArcadeFxMenu(); hideArcadeFxWhip();
-        View old = arcadeFxBubble; arcadeFxBubble = null; fxParams = null;
-        if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
-        status("FX HIDDEN", MUTE);
-    }
-
-    private void removeArcadeFxViews() {
-        removeArcadeFxMenu();
-        if (arcadeFxWhip instanceof EnergyRibbonView) ((EnergyRibbonView) arcadeFxWhip).stopAnimation();
-        View[] views = {arcadeFxBubble, arcadeFxBurst, arcadeFxWhip};
-        arcadeFxBubble = null; arcadeFxBurst = null; arcadeFxWhip = null;
-        fxParams = null; fxWhipParams = null;
-        for (View v : views) if (v != null) try { if (v.isAttachedToWindow()) wm.removeView(v); } catch (Throwable ignored) { }
-        try { if (arcadeSounds != null) arcadeSounds.release(); } catch (Throwable ignored) { }
-        arcadeSounds = null;
-    }
-
     private void pageStyle() {
         LinearLayout c = newPage();
         c.addView(title("RENDER / DISPLAY PROFILE"), mt(0));
@@ -1568,13 +1315,7 @@ public class FloatingService extends Service {
 
         c.addView(title("GRAPHIC PIXEL BY IMZYY • TEXTURE PACK STUDIO"), mt(12));
         c.addView(note("Buat tekstur potato / block-pixel dari resource pack milikmu. Pilih pack Minecraft Java (.zip) atau Bedrock (.mcpack), lalu KNOX memproses PNG di folder textures/ tanpa mengubah resolusi atau rasio layar HP."), mt(3));
-        GraphicPixelPreviewView preview = new GraphicPixelPreviewView(this);
-        LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(-1, dp(128)); pv.topMargin = dp(10);
-        c.addView(preview, pv);
-        LinearLayout labels = row();
-        TextView normal = txt("SOURCE TEXTURE", 8, MUTE, true); normal.setGravity(Gravity.CENTER);
-        TextView pixel = txt("PIXELATED TEXTURE", 8, CY, true); pixel.setGravity(Gravity.CENTER);
-        labels.addView(normal, w1(true)); labels.addView(pixel, w1(false)); c.addView(labels, mt(4));
+        addPotatoCompare(c);
         btn1(c, "OPEN PIXEL TEXTURE STUDIO", () -> {
             try { startActivity(new Intent(this, TexturePackStudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
             catch (Throwable e) { status("PIXEL STUDIO TIDAK DAPAT DIBUKA", WARN); }
@@ -1607,6 +1348,51 @@ public class FloatingService extends Service {
         pixelToggleRow(c, "pixel_scanlines", "SCANLINES", false);
         pixelToggleRow(c, "pixel_edge_light", "EDGE HIGHLIGHT", false);
         c.addView(note("ART OVERLAY adalah dekorasi layar. Perubahan tekstur game dibuat melalui PIXEL TEXTURE STUDIO dari resource pack Java / Bedrock yang dipilih pengguna."), mt(5));
+    }
+
+    private Bitmap[] compareSamples;
+
+    /** Before / after slider with built-in sample textures. The real pack comparison lives in the Studio. */
+    private void addPotatoCompare(LinearLayout c) {
+        if (!sp.contains("pixel_cmp_block")) sp.edit().putInt("pixel_cmp_block", 2).apply();
+        final TextureCompareView compare = new TextureCompareView(this);
+        LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(-1, dp(210));
+        pv.topMargin = dp(10);
+        c.addView(compare, pv);
+        final TextView info = txt("", 8, TXT, true);
+        info.setPadding(dp(2), dp(6), 0, 0);
+        final Runnable refreshCompare = () -> {
+            try {
+                if (compareSamples == null) {
+                    compareSamples = new Bitmap[TextureSamples.NAMES.length];
+                    for (int i = 0; i < compareSamples.length; i++) compareSamples[i] = TextureSamples.build(i);
+                }
+                int si = Math.max(0, Math.min(TextureSamples.NAMES.length - 1, sp.getInt("pixel_cmp_sample", 0)));
+                int bi = Math.max(0, Math.min(TexturePackProcessor.BLOCKS.length - 1, sp.getInt("pixel_cmp_block", 2)));
+                int block = TexturePackProcessor.BLOCKS[bi];
+                Bitmap original = compareSamples[si];
+                Bitmap potato = TexturePackProcessor.potatoBitmap(original, block, false);
+                if (potato == null) return;
+                compare.setImages(original, potato, "ASLI", "POTATO " + block + "x");
+                int before = TexturePackProcessor.pngSize(original);
+                int after = TexturePackProcessor.pngSize(potato);
+                int cut = before <= 0 ? 0 : Math.round((before - after) * 100f / before);
+                info.setText(TextureSamples.NAMES[si] + "  •  " + original.getWidth() + "x" + original.getHeight()
+                        + " → BLOK " + block + "x" + block + "  •  PNG "
+                        + String.format(Locale.US, "%.1f", before / 1024f) + " → "
+                        + String.format(Locale.US, "%.1f", after / 1024f) + " KB (-" + Math.max(0, cut) + "%)");
+            } catch (Throwable error) {
+                info.setText("PREVIEW GAGAL");
+                CrashGuard.record(FloatingService.this, "potato-compare", error);
+            }
+        };
+        c.addView(info, mt(2));
+        c.addView(title("GESER GARIS ← →  SAMPAI MENTOK"), mt(4));
+        c.addView(title("UKURAN BLOK"), mt(2));
+        chips(c, "pixel_cmp_block", new String[]{"2x", "3x", "4x", "6x", "8x"}, refreshCompare);
+        c.addView(title("CONTOH TEKSTUR"), mt(6));
+        chips(c, "pixel_cmp_sample", TextureSamples.NAMES, refreshCompare);
+        refreshCompare.run();
     }
 
     private void pixelToggleRow(LinearLayout parent, String key, String label, boolean defaultValue) {
@@ -1805,12 +1591,6 @@ public class FloatingService extends Service {
         ibtn(b1, IconView.CACHE, "CACHE APP", false, () -> boost(2));
         ibtn(b1, IconView.PING, "PING", false, this::ping);
         c.addView(b1, mt(2));
-        c.addView(title("ENERGY LASH OVERLAY"), mt(4));
-        LinearLayout fxRow = row();
-        ibtn(fxRow, IconView.STYLE, "TAMPILKAN FX", true, this::showArcadeFxBubble);
-        ibtn(fxRow, IconView.CLOSE, "HIDE FX", false, this::hideArcadeFxBubble);
-        c.addView(fxRow, mt(2));
-        c.addView(note("Galaxy Energy Ribbon: efek cahaya abstrak non-kontak. Swipe untuk menggerakkan gelombang dan suara; tahan lalu geser untuk memindahkan."), mt(3));
         c.addView(title("GRAPHIC PIXEL BY IMZYY"), mt(8));
         LinearLayout pixelRow = row();
         ibtn(pixelRow, IconView.STYLE, "POTATO RENDER", true, () -> showTab(2));
