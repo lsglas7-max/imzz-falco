@@ -42,6 +42,7 @@ public class CleanerService extends AccessibilityService {
     private final Handler h = new Handler(Looper.getMainLooper());
     private Task cur;
     private boolean busy;
+    private boolean magnificationActive;
     private int phase, depth, totalCount, doneCount, epoch;
     private long startedAt, phaseAt;
 
@@ -56,6 +57,11 @@ public class CleanerService extends AccessibilityService {
     static boolean hideMagnifier() {
         CleanerService service = inst;
         return service != null && service.resetGameMagnification();
+    }
+
+    static boolean magnifierActive() {
+        CleanerService service = inst;
+        return service != null && service.magnificationActive;
     }
 
     private boolean setGameMagnification(float scale) {
@@ -79,16 +85,45 @@ public class CleanerService extends AccessibilityService {
                             .setScale(scale).setCenterX(dm.widthPixels / 2f).setCenterY(dm.heightPixels / 2f).build();
                     ok = controller.setMagnificationConfig(fallback, true);
                 }
+                magnificationActive = ok;
                 return ok;
             }
-            return controller.setScale(scale, true);
+            boolean ok = controller.setScale(scale, true);
+            magnificationActive = ok;
+            return ok;
         } catch (Throwable ignored) { return false; }
     }
 
     private boolean resetGameMagnification() {
         try {
             android.accessibilityservice.AccessibilityService.MagnificationController controller = getMagnificationController();
-            return controller != null && controller.reset(true);
+            if (controller == null) return false;
+            boolean ok = false;
+            try { ok = controller.reset(true); } catch (Throwable ignored) { }
+            if (!ok) {
+                // Some OEM builds return false from reset() while the magnification region
+                // is in a transient state. Explicitly return its scale to 1x as a fallback.
+                try {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                        android.accessibilityservice.MagnificationConfig normal =
+                                new android.accessibilityservice.MagnificationConfig.Builder()
+                                        .setMode(android.accessibilityservice.MagnificationConfig.MAGNIFICATION_MODE_FULLSCREEN)
+                                        .setScale(1.0f)
+                                        .setCenterX(dm.widthPixels / 2f)
+                                        .setCenterY(dm.heightPixels / 2f)
+                                        .build();
+                        ok = controller.setMagnificationConfig(normal, true);
+                    } else {
+                        ok = controller.setScale(1.0f, true);
+                    }
+                } catch (Throwable ignored) { }
+            }
+            if (!ok) {
+                try { ok = controller.setScale(1.0f, true); } catch (Throwable ignored) { }
+            }
+            if (ok) magnificationActive = false;
+            return ok;
         } catch (Throwable ignored) { return false; }
     }
 
@@ -179,7 +214,10 @@ public class CleanerService extends AccessibilityService {
 
     @Override protected void onServiceConnected() { super.onServiceConnected(); inst = this; }
     @Override public boolean onUnbind(Intent intent) { inst = null; return super.onUnbind(intent); }
-    @Override public void onDestroy() { inst = null; h.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override public void onDestroy() {
+        try { if (magnificationActive) resetGameMagnification(); } catch (Throwable ignored) { }
+        inst = null; h.removeCallbacksAndMessages(null); super.onDestroy();
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
 

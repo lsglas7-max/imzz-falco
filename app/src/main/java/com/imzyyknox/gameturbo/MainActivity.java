@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
         permBox.setPadding(dp(6), dp(6), dp(6), dp(6));
         root.addView(permBox);
 
-        TextView foot = txt("IMZYY KNOX  •  v8.8  •  GALAXY EDITION", 11, 0xFF6E6E75, false);
+        TextView foot = txt("IMZYY KNOX  •  v8.9  •  GALAXY EDITION", 11, 0xFF6E6E75, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(26), 0, 0);
         root.addView(foot);

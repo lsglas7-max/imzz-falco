@@ -1,6 +1,7 @@
 package com.imzyyknox.gameturbo;
 
 import android.animation.ValueAnimator;
+import android.animation.ObjectAnimator;
 import android.view.animation.LinearInterpolator;
 import android.app.ActivityManager;
 import android.app.ActivityOptions;
@@ -30,6 +31,8 @@ import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.res.ColorStateList;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -72,7 +75,7 @@ import java.util.Map;
 import rikka.shizuku.Shizuku;
 
 /**
- * IMZYY KNOX Game Turbo v8.8 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
+ * IMZYY KNOX Game Turbo v8.9 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
  * Posisi bubble dan panel selalu sinkron dan tersimpan (tidak balik ke posisi lama),
  * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
  */
@@ -99,8 +102,10 @@ public class FloatingService extends Service {
     private View bubble;
     private View pixelOverlay;
     private View activationBanner;
-    private View arcadeFxBubble, arcadeFxMenu, arcadeFxBurst;
-    private WindowManager.LayoutParams fxParams;
+    private View arcadeFxBubble, arcadeFxMenu, arcadeFxBurst, arcadeFxWhip, magnifierControl;
+    private WindowManager.LayoutParams fxParams, fxWhipParams, magnifierControlParams;
+    private ObjectAnimator galaxyBubbleRotation, whipSwingAnimator;
+    private ImageView galaxyBubbleImage;
     private ArcadeSoundEngine arcadeSounds;
     private String lastDetectedGamePackage = "";
     private TextView status;
@@ -158,6 +163,9 @@ public class FloatingService extends Service {
             if (sp.getBoolean("pixel_overlay", false) && (pixelOverlay == null || !pixelOverlay.isAttachedToWindow())) showPixelOverlay();
             if (sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)
                     && (arcadeFxBubble == null || !arcadeFxBubble.isAttachedToWindow())) showArcadeFxBubble();
+            if (sp.getBoolean("fx_whip_visible", false) && !sp.getBoolean("fx_hidden", false)
+                    && (arcadeFxWhip == null || !arcadeFxWhip.isAttachedToWindow()))
+                showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
             if (panel != null && !panel.isAttachedToWindow()) {
                 panel = null; pp = null; content = null; status = null;
                 navItems.clear();
@@ -209,6 +217,7 @@ public class FloatingService extends Service {
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
         if (sp.getBoolean("pixel_overlay", false)) showPixelOverlay();
         showBubble();
+        if (sp.getBoolean("magnifier_active", false)) showMagnifierHideControl();
         if (!sp.contains("fx_enabled")) sp.edit().putBoolean("fx_enabled", true).apply();
         if (sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)) showArcadeFxBubble();
         ui.postDelayed(overlayWatchdog, 4500);
@@ -274,6 +283,9 @@ public class FloatingService extends Service {
         removePixelOverlay();
         removeActivationBanner();
         removeArcadeFxViews();
+        removeMagnifierControl();
+        if (galaxyBubbleRotation != null) { galaxyBubbleRotation.cancel(); galaxyBubbleRotation = null; }
+        if (whipSwingAnimator != null) { whipSwingAnimator.cancel(); whipSwingAnimator = null; }
         voice.release();
         NetEngine.lockOff();
         CleanerService.listener = null;
@@ -634,13 +646,23 @@ public class FloatingService extends Service {
         if (bubble != null && bubble.isAttachedToWindow()) return;
         int s = bsz();
         FrameLayout b = new FrameLayout(this);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF45454B, 0xFF17171B, 0xFF050505});
-        g.setShape(GradientDrawable.OVAL); g.setStroke(dp(1), 0xCCFF8A80);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF393044, 0xFF17131F, 0xFF050508});
+        g.setShape(GradientDrawable.OVAL); g.setStroke(dp(1), 0xCCB89AFF);
         b.setBackground(g);
         b.setElevation(dp(7));
         b.setTranslationZ(dp(7));
-        IconView ic = new IconView(this).set(IconView.LOGO, 0xFFFFFFFF, true);
-        b.addView(ic, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+        if (galaxyBubbleRotation != null) { galaxyBubbleRotation.cancel(); galaxyBubbleRotation = null; }
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(R.drawable.knox_galaxy);
+        ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        ic.setContentDescription("IMZYY KNOX Galaxy");
+        b.addView(ic, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+        galaxyBubbleImage = ic;
+        galaxyBubbleRotation = ObjectAnimator.ofFloat(ic, "rotation", 0f, 360f);
+        galaxyBubbleRotation.setDuration(52000L);
+        galaxyBubbleRotation.setRepeatCount(ValueAnimator.INFINITE);
+        galaxyBubbleRotation.setInterpolator(new LinearInterpolator());
+        galaxyBubbleRotation.start();
         bubble = b;
         bp = lp(s, s);
         bp.x = sp.contains("bxr") ? Math.round(sp.getFloat("bxr", 0f) * sw()) : dp(4);
@@ -1053,36 +1075,149 @@ public class FloatingService extends Service {
                 }
             }
         });
-        try { wm.addView(fx, fxParams); status("ENERGY FX READY", OK); }
-        catch (Throwable e) { arcadeFxBubble = null; status("FX overlay gagal dipasang", WARN); }
+        try {
+            wm.addView(fx, fxParams);
+            if (sp.getBoolean("fx_whip_visible", false)) showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
+            status("GALAXY FX READY", OK);
+        } catch (Throwable e) { arcadeFxBubble = null; status("FX overlay gagal dipasang", WARN); }
     }
 
     private void showArcadeFxMenu() {
-        if (wm == null || arcadeFxMenu != null && arcadeFxMenu.isAttachedToWindow()) return;
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(10), dp(9), dp(10), dp(9));
-        box.setBackground(bg(0xF21B1B20, 0xFF0A0A0C, 16, 0x66D4B2FF)); box.setElevation(dp(12));
-        TextView head = txt("ENERGY LASH  /  SKIN", 9, 0xFFFFFFFF, true); box.addView(head);
-        String[] skins = {"CHROME • AMAZING", "PLASMA • PERFECT", "AURORA • WOW", "PIXEL • NICE"};
+        if (wm == null || (arcadeFxMenu != null && arcadeFxMenu.isAttachedToWindow())) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(10), dp(9), dp(10), dp(9));
+        box.setBackground(bg(0xF21B1B20, 0xFF0A0A0C, 16, 0x66D4B2FF));
+        box.setElevation(dp(12));
+        TextView head = txt("GALAXY FX  /  SKIN", 9, 0xFFFFFFFF, true);
+        box.addView(head);
+        box.addView(txt("SWIPE = KIBAS  •  TAHAN + GESER = PINDAH", 7, MUTE, false), mt(2));
+        String[] skins = {"GALAXY • SWOOSH", "GOLD • SWOOSH", "ICE • SWOOSH", "SHADOW • SWOOSH"};
         for (int i = 0; i < skins.length; i++) {
             final int skin = i;
-            TextView item = txt(skins[i], 9, 0xFFEDEDF0, true); item.setPadding(dp(8), dp(9), dp(8), dp(9));
+            TextView item = txt(skins[i], 9, 0xFFEDEDF0, true);
+            item.setPadding(dp(8), dp(9), dp(8), dp(9));
             item.setBackground(bg(0xFF29292F, 0xFF29292F, 11, 0x1AFFFFFF));
-            item.setOnClickListener(v -> playArcadeFx(skin)); box.addView(item, mt(5));
+            item.setOnClickListener(v -> {
+                removeArcadeFxMenu();
+                sp.edit().putInt("fx_skin", skin).putBoolean("fx_whip_visible", true).apply();
+                showArcadeFxWhip(skin, true);
+            });
+            box.addView(item, mt(5));
         }
-        TextView hide = txt("HIDER  •  SEMBUNYIKAN", 8, 0xFFE5E5E8, true); hide.setGravity(Gravity.CENTER); hide.setPadding(dp(8), dp(9), dp(8), dp(9));
-        hide.setOnClickListener(v -> { removeArcadeFxMenu(); hideArcadeFxBubble(); }); box.addView(hide, mt(5));
+        TextView hideWhip = txt("HIDE WHIP", 8, 0xFFE5E5E8, true);
+        hideWhip.setGravity(Gravity.CENTER);
+        hideWhip.setPadding(dp(8), dp(9), dp(8), dp(9));
+        hideWhip.setBackground(bg(0xFF29292F, 0xFF222226, 11, 0x22FFFFFF));
+        hideWhip.setOnClickListener(v -> { removeArcadeFxMenu(); hideArcadeFxWhip(); });
+        box.addView(hideWhip, mt(5));
+        TextView hideAll = txt("HIDE ALL FX", 8, 0xFFE5E5E8, true);
+        hideAll.setGravity(Gravity.CENTER);
+        hideAll.setPadding(dp(8), dp(9), dp(8), dp(9));
+        hideAll.setBackground(bg(0xFF29292F, 0xFF222226, 11, 0x22FFFFFF));
+        hideAll.setOnClickListener(v -> { removeArcadeFxMenu(); hideArcadeFxBubble(); });
+        box.addView(hideAll, mt(5));
         arcadeFxMenu = box;
-        WindowManager.LayoutParams p = lp(dp(190), -2); p.x = clamp(fxParams == null ? dp(8) : fxParams.x - dp(142), 0, sw() - dp(190));
-        p.y = clamp(fxParams == null ? dp(180) : fxParams.y - dp(130), 0, sh() - dp(260));
+        WindowManager.LayoutParams p = lp(dp(196), -2);
+        p.x = clamp(fxParams == null ? dp(8) : fxParams.x - dp(148), 0, Math.max(0, sw() - dp(196)));
+        p.y = clamp(fxParams == null ? dp(180) : fxParams.y - dp(150), 0, Math.max(0, sh() - dp(360)));
         try { wm.addView(box, p); } catch (Throwable ignored) { arcadeFxMenu = null; }
     }
 
-    private void playArcadeFx(int skin) {
-        removeArcadeFxMenu();
+    /** Shows a draggable PNG energy-ribbon. Quick swipes animate it; a held drag relocates it. */
+    private void showArcadeFxWhip(int skin, boolean swingNow) {
+        if (wm == null || !Settings.canDrawOverlays(this)) return;
+        final int selectedSkin = Math.max(0, Math.min(3, skin));
+        if (arcadeFxWhip != null && arcadeFxWhip.isAttachedToWindow()) {
+            applyArcadeWhipSkin((ImageView) arcadeFxWhip, selectedSkin);
+            if (swingNow) swingArcadeFxWhip(selectedSkin);
+            return;
+        }
+        ImageView whip = new ImageView(this);
+        whip.setImageResource(R.drawable.knox_energy_whip);
+        whip.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        whip.setAdjustViewBounds(true);
+        whip.setContentDescription("Draggable Galaxy Energy FX. Swipe to animate, hold and drag to move.");
+        whip.setElevation(dp(12));
+        whip.setPivotX(dp(26));
+        whip.setPivotY(dp(112));
+        applyArcadeWhipSkin(whip, selectedSkin);
+        arcadeFxWhip = whip;
+        fxWhipParams = lp(dp(232), dp(164));
+        fxWhipParams.x = sp.getInt("fx_whip_x", Math.max(dp(6), sw() - dp(248)));
+        fxWhipParams.y = sp.getInt("fx_whip_y", Math.max(dp(70), sh() / 2 - dp(82)));
+        fxWhipParams.x = clamp(fxWhipParams.x, 0, Math.max(0, sw() - dp(232)));
+        fxWhipParams.y = clamp(fxWhipParams.y, 0, Math.max(0, sh() - dp(164)));
+        whip.setOnTouchListener(new View.OnTouchListener() {
+            int startX, startY;
+            float touchX, touchY;
+            long downAt;
+            boolean dragging;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = fxWhipParams.x; startY = fxWhipParams.y;
+                        touchX = e.getRawX(); touchY = e.getRawY();
+                        downAt = SystemClock.uptimeMillis(); dragging = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = e.getRawX() - touchX, dy = e.getRawY() - touchY;
+                        if (!dragging && SystemClock.uptimeMillis() - downAt >= 260L
+                                && Math.abs(dx) + Math.abs(dy) > dp(8)) dragging = true;
+                        if (dragging) {
+                            fxWhipParams.x = clamp(startX + (int) dx, 0, Math.max(0, sw() - dp(232)));
+                            fxWhipParams.y = clamp(startY + (int) dy, 0, Math.max(0, sh() - dp(164)));
+                            try { wm.updateViewLayout(arcadeFxWhip, fxWhipParams); } catch (Throwable ignored) { }
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (dragging) {
+                            sp.edit().putInt("fx_whip_x", fxWhipParams.x).putInt("fx_whip_y", fxWhipParams.y).apply();
+                            if (whipSwingAnimator != null) whipSwingAnimator.cancel();
+                            whip.setRotation(0f);
+                        } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                            swingArcadeFxWhip(sp.getInt("fx_skin", selectedSkin));
+                        }
+                        return true;
+                    default: return true;
+                }
+            }
+        });
+        try {
+            wm.addView(whip, fxWhipParams);
+            sp.edit().putBoolean("fx_whip_visible", true).apply();
+            if (swingNow) swingArcadeFxWhip(selectedSkin);
+        } catch (Throwable e) {
+            arcadeFxWhip = null; fxWhipParams = null;
+            status("FX overlay gagal dipasang", WARN);
+        }
+    }
+
+    private void applyArcadeWhipSkin(ImageView whip, int skin) {
+        int[] tint = {0xFFB89AFF, 0xFFFFBD66, 0xFF70DFFF, 0xFFB5B8C6};
+        whip.setColorFilter(new PorterDuffColorFilter(tint[Math.max(0, Math.min(3, skin))], PorterDuff.Mode.MULTIPLY));
+    }
+
+    private void swingArcadeFxWhip(int skin) {
+        if (!(arcadeFxWhip instanceof ImageView) || !arcadeFxWhip.isAttachedToWindow()) return;
+        if (whipSwingAnimator != null) whipSwingAnimator.cancel();
+        ImageView whip = (ImageView) arcadeFxWhip;
+        whip.setRotation(0f);
+        whipSwingAnimator = ObjectAnimator.ofFloat(whip, "rotation", 0f, -24f, 19f, -9f, 0f);
+        whipSwingAnimator.setDuration(510L);
+        whipSwingAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        whipSwingAnimator.start();
+        playArcadeFxBurst(skin);
+    }
+
+    private void playArcadeFxBurst(int skin) {
         sp.edit().putInt("fx_skin", skin).apply();
         if (arcadeFxBurst != null) try { if (arcadeFxBurst.isAttachedToWindow()) wm.removeView(arcadeFxBurst); } catch (Throwable ignored) { }
         ArcadeFxBurstView burst = new ArcadeFxBurstView(this, skin);
-        WindowManager.LayoutParams p = lp(-1, -1); p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        WindowManager.LayoutParams p = lp(-1, -1);
+        p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         p.gravity = Gravity.TOP | Gravity.START;
         try {
             wm.addView(burst, p); arcadeFxBurst = burst;
@@ -1099,13 +1234,27 @@ public class FloatingService extends Service {
         } catch (Throwable e) { arcadeFxBurst = null; status("FX tidak bisa tampil di layar ini", WARN); }
     }
 
+    private void playArcadeFx(int skin) {
+        removeArcadeFxMenu();
+        sp.edit().putInt("fx_skin", skin).putBoolean("fx_whip_visible", true).apply();
+        showArcadeFxWhip(skin, true);
+    }
+
+    private void hideArcadeFxWhip() {
+        sp.edit().putBoolean("fx_whip_visible", false).apply();
+        View old = arcadeFxWhip; arcadeFxWhip = null; fxWhipParams = null;
+        if (whipSwingAnimator != null) { whipSwingAnimator.cancel(); whipSwingAnimator = null; }
+        if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
+    }
+
     private void removeArcadeFxMenu() {
         View old = arcadeFxMenu; arcadeFxMenu = null;
         if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
     }
 
     private void hideArcadeFxBubble() {
-        sp.edit().putBoolean("fx_hidden", true).apply(); removeArcadeFxMenu();
+        sp.edit().putBoolean("fx_hidden", true).putBoolean("fx_whip_visible", false).apply();
+        removeArcadeFxMenu(); hideArcadeFxWhip();
         View old = arcadeFxBubble; arcadeFxBubble = null; fxParams = null;
         if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
         status("FX HIDDEN", MUTE);
@@ -1113,7 +1262,10 @@ public class FloatingService extends Service {
 
     private void removeArcadeFxViews() {
         removeArcadeFxMenu();
-        View[] views = {arcadeFxBubble, arcadeFxBurst}; arcadeFxBubble = null; arcadeFxBurst = null; fxParams = null;
+        if (whipSwingAnimator != null) { whipSwingAnimator.cancel(); whipSwingAnimator = null; }
+        View[] views = {arcadeFxBubble, arcadeFxBurst, arcadeFxWhip};
+        arcadeFxBubble = null; arcadeFxBurst = null; arcadeFxWhip = null;
+        fxParams = null; fxWhipParams = null;
         for (View v : views) if (v != null) try { if (v.isAttachedToWindow()) wm.removeView(v); } catch (Throwable ignored) { }
         try { if (arcadeSounds != null) arcadeSounds.release(); } catch (Throwable ignored) { }
         arcadeSounds = null;
@@ -1834,12 +1986,49 @@ public class FloatingService extends Service {
             return;
         }
         boolean ok = CleanerService.magnify(scale);
-        status(ok ? "Magnifier " + scale + "x aktif" : "Magnifier gagal dibuka • pastikan IMZYY Cleaner sudah aktif dan tersambung", ok ? OK : WARN);
+        if (ok) {
+            sp.edit().putBoolean("magnifier_active", true).apply();
+            showMagnifierHideControl();
+        }
+        status(ok ? "Magnifier " + scale + "x aktif" : "Magnifier gagal dibuka • periksa IMZYY Cleaner", ok ? OK : WARN);
+    }
+
+    private void showMagnifierHideControl() {
+        if (wm == null) return;
+        if (magnifierControl != null && magnifierControl.isAttachedToWindow()) {
+            magnifierControl.setVisibility(View.VISIBLE);
+            return;
+        }
+        TextView hide = txt("HIDE ZOOM  ×", 9, 0xFFFFFFFF, true);
+        hide.setGravity(Gravity.CENTER);
+        hide.setPadding(dp(12), dp(9), dp(12), dp(9));
+        hide.setBackground(bg(0xF21B1B20, 0xFF070708, 20, 0xAAFFFFFF));
+        hide.setElevation(dp(16));
+        hide.setOnClickListener(v -> hideGameMagnifier());
+        magnifierControl = hide;
+        magnifierControlParams = lp(-2, -2);
+        magnifierControlParams.x = Math.max(dp(8), sw() - dp(132));
+        magnifierControlParams.y = dp(68);
+        try { wm.addView(hide, magnifierControlParams); }
+        catch (Throwable ignored) { magnifierControl = null; magnifierControlParams = null; }
+    }
+
+    private void removeMagnifierControl() {
+        View old = magnifierControl; magnifierControl = null; magnifierControlParams = null;
+        if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
     }
 
     private void hideGameMagnifier() {
         boolean ok = CleanerService.hideMagnifier();
-        status(ok ? "Magnifier disembunyikan" : "Tidak ada magnifier aktif atau layanan Aksesibilitas terputus", ok ? OK : WARN);
+        if (ok) {
+            sp.edit().putBoolean("magnifier_active", false).apply();
+            removeMagnifierControl();
+        } else if (CleanerService.enabled()) {
+            status("Zoom belum bisa direset • tekan HIDE ZOOM lagi", WARN);
+        } else {
+            status("Aktifkan kembali IMZYY Cleaner untuk menutup zoom", WARN);
+        }
+        if (ok) status("Magnifier disembunyikan", OK);
     }
 
     private String selectedGamePackage() {
@@ -1977,7 +2166,7 @@ public class FloatingService extends Service {
         c.addView(n, mt(6));
         TextView by = txt("BY IMZYYKNOX", 11, CY, true); by.setGravity(Gravity.CENTER); by.setLetterSpacing(.22f);
         c.addView(by, mt(2));
-        TextView ver = txt("Redmi-inspired Performance Suite • v8.8", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
+        TextView ver = txt("Galaxy Performance Suite • v8.9", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
         c.addView(ver, mt(4));
         c.addView(title("CREDIT"), mt(10));
         c.addView(txt("Game Turbo by ImzyyKnox\nDesain, kode & konsep: ImzyyKnox", 10, 0xFFC9C9CF, false), mt(0));

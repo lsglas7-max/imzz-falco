@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v8.8 — Monochrome Galaxy Hub
+# IMZYY KNOX GAME TURBO v8.9 — Monochrome Galaxy Hub
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -247,3 +247,15 @@ Android tidak mengizinkan aplikasi biasa menghapus cache aplikasi lain secara di
 - Accessibility magnifier controls remain available through the enabled IMZYY Cleaner service, using window mode only when the platform supports it and fullscreen magnification otherwise.
 
 Build note: Android SDK/Gradle build must still be run in GitHub Actions; source checks do not substitute for a successful APK build or device testing.
+
+
+## v8.9 — Galaxy Energy Ribbon PNG & Magnifier Hide Fix
+
+- Added a locally bundled transparent PNG cosmic-energy ribbon asset (`knox_energy_whip.png`). The asset is a decorative fantasy effect, not a physical-use simulation.
+- FX skin selection now opens a visible floating PNG layer. Quick swipe / tap animates the ribbon and plays one of four bundled local SoundPool swoosh samples; press-and-hold then drag moves the effect window, with position persisted across service restarts.
+- Separate controls hide only the PNG whip or hide all FX; the FX watchdog restores a previously enabled whip at its saved position.
+- The main floating launcher now uses the small galaxy PNG logo, slowly rotating in place.
+- Zoom controls now create a persistent on-screen HIDE ZOOM control after magnification activates. Magnifier reset now tries the platform reset first, then explicitly returns scale to 1x if the OEM reports reset failure.
+- Version: **8.9** (versionCode 27).
+
+Build and real-device testing must still be run through GitHub Actions on the target Galaxy device. Android can restrict accessibility magnification and overlays based on its own system settings.
