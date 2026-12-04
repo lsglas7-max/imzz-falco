@@ -30,14 +30,8 @@ final class OptimizeEngine {
         long beforeStorage = new StatFs(c.getFilesDir().getPath()).getAvailableBytes();
 
         step.line("Mengecek kondisi RAM dan penyimpanan");
-        step.line("Melepas cache sistem hanya jika penyimpanan rendah");
+        step.line("Memeriksa penyimpanan tanpa menyentuh cache Game Turbo");
         CacheEngine.Result systemCache = CacheEngine.reclaim(c);
-
-        step.line("Membersihkan cache sementara KNOX");
-        long ownCache = Boost.size(c.getCacheDir())
-                + (c.getExternalCacheDir() == null ? 0 : Boost.size(c.getExternalCacheDir()));
-        Boost.wipe(c.getCacheDir(), c.getCacheDir());
-        if (c.getExternalCacheDir() != null) Boost.wipe(c.getExternalCacheDir(), c.getExternalCacheDir());
 
         ActivityManager.MemoryInfo afterMemory = Boost.mem(c);
         long currentRam = Math.max(0, afterMemory.availMem >> 20);
@@ -48,15 +42,15 @@ final class OptimizeEngine {
         StringBuilder result = new StringBuilder(AndroidDeviceInfo.label());
         result.append(" • RAM tersedia ").append(currentRam).append(" MB");
         if (ramChange > 0) result.append(" (+").append(ramChange >> 20).append(" MB selama proses)");
-        result.append(" • cache KNOX ").append(size(ownCache));
         if (storageChange > 0) result.append(" • ruang +").append(size(storageChange));
+        result.append(" • cache Game Turbo tidak dihapus");
         result.append(" • ").append(systemCache.msg);
 
-        report.ok = systemCache.ok || ownCache > 0;
+        report.ok = systemCache.ok;
         report.summary = result.toString();
         SharedPreferences prefs = c.getSharedPreferences("turbo", Context.MODE_PRIVATE);
         prefs.edit().putLong("last_opt", System.currentTimeMillis())
-                .putString("last_opt_info", "RAM " + currentRam + " MB • cache KNOX " + size(ownCache)).apply();
+                .putString("last_opt_info", "RAM " + currentRam + " MB • cache Game Turbo aman").apply();
         return report;
     }
 }

@@ -1,6 +1,24 @@
-# IMZYY KNOX GAME TURBO v9.2.1 — AIDL BUILD FIX
+# IMZYY KNOX GAME TURBO v9.2.3 — CACHE EXCLUSION & FREEZE FIX
 
-## Upgrade v9.2.1 — Fix AIDL transaction declaration
+## Upgrade v9.2.3
+
+- Cache Cleaner never targets `com.imzyyknox.gameturbo`; the package is excluded from inventory and rejected again at the Shizuku command boundary.
+- Removed system-wide cache-clearing APIs because Android cannot guarantee excluding KNOX's own cache from them.
+- Removed KNOX's own cache-directory wipes from Optimize, startup Turbo Boost, the CACHE APP shortcut, and floating cache flows.
+- Cache cleanup targets other apps one package at a time with `pm clear --cache-only`; app data is not the requested target.
+- Removed the `MANAGE_EXTERNAL_STORAGE` permission from the cache-cleaner flow; targeted cleanup uses Usage Access plus Shizuku only when explicitly started.
+- Moved package inventory / Minecraft launcher enumeration to background workers and added lifecycle guards.
+- Floating cache inventory now refreshes only while its panel is visible, at most once per minute, reducing repeated work on low-RAM devices.
+- Removed the recursive main-looper recovery hook and corrected cache result labels so failed operations cannot be shown as successful.
+- Version: **9.2.3** (versionCode 42). Source patch; full Android build and on-device test are still required.
+
+## Previous upgrade v9.2.2 — Shizuku & permission cleanup
+
+- Replaced the deprecated Shizuku process path with a `UserService` AIDL bridge.
+- Reduced the initial permission wizard; feature-specific permissions are requested only when the matching feature is used.
+- The v9.2.1 AIDL hotfix corrected mixed transaction declarations; the current v9.2.3 source retains that fix.
+
+## Previous upgrade v9.2.1 — Fix AIDL transaction declaration
 
 ### v9.2.1 build hotfix
 - Assigned transaction ID `1` to `execute(...)` while retaining Shizuku's reserved `16777114` ID for `destroy()`.
@@ -79,6 +97,8 @@
 - Java Edition resource packs are ZIP archives identified by `pack.mcmeta` and contain textures under `assets/<namespace>/textures/`.
 - Bedrock Edition resource packs use `manifest.json` and texture files under `textures/`. The two pack layouts are different and are processed as separate formats.
 - Always keep the original resource pack as a backup. Activate the exported pack manually in the target Minecraft profile/world.
+
+> **Historical release notes below:** old cache-cleaning workflows mentioned in earlier versions are not the current behavior. Since v9.2.3, KNOX's own package is excluded, global cache-clearing dialogs/APIs are removed, and only explicitly selected other-app caches are targeted.
 
 # Previous release: IMZYY KNOX GAME TURBO v9.1.3 — FX Manual Opt-In & Graphic Pixel Block Engine
 

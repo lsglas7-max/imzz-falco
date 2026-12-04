@@ -1,6 +1,7 @@
 package com.imzyyknox.gameturbo;
 
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.os.IBinder;
@@ -305,18 +306,14 @@ final class ShizukuEngine {
         return execute(new String[]{"cmd", "deviceidle", "whitelist", "=" + pkg}, 9000);
     }
 
-    /** Ask PackageManager to trim cache only when internal storage is low. */
-    static Result trimCaches(int desiredFreeMb) throws Exception {
-        if (desiredFreeMb < 256 || desiredFreeMb > 2048) {
-            throw new IllegalArgumentException("Target ruang bebas di luar batas aman");
-        }
-        return execute(new String[]{"pm", "trim-caches", desiredFreeMb + "M", "internal"}, 45000);
-    }
-
-    /** Clear only the selected package cache; package data and game worlds are preserved. */
-    static Result clearPackageCache(String packageName) throws Exception {
+    /** Clear only a different app's cache. KNOX is rejected here as a hard safety guard. */
+    static Result clearPackageCache(Context context, String packageName) throws Exception {
+        if (context == null) throw new IllegalArgumentException("Context aplikasi wajib tersedia");
         String pkg = validatePackage(packageName);
-        return execute(new String[]{"pm", "clear", "--cache-only", pkg}, 30000);
+        if (pkg.equals(APP_ID) || pkg.equals(context.getPackageName())) {
+            throw new SecurityException("Pembersihan cache Game Turbo sendiri diblokir");
+        }
+        return execute(new String[]{"pm", "clear", "--cache-only", pkg}, 25000);
     }
 
     static Result forceStopPackage(String packageName) throws Exception {

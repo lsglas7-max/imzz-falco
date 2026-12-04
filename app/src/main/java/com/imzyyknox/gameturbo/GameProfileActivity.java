@@ -78,7 +78,7 @@ public class GameProfileActivity extends Activity {
         addToggle(root, "06  KEEP SCREEN AWAKE", "Menjaga layar tidak tidur ketika panel booster aktif.", "awake", false);
         addAction(root, "07  DO NOT DISTURB", "Mengaktifkan mode prioritas/alarm setelah izin akses notifikasi disetujui.", "ATUR DND", this::toggleDnd);
         addAction(root, "08  SYSTEM CACHE RECLAIM", "Trim cache sistem saat ruang internal rendah. Dengan Shizuku; tidak menghapus data atau world game.", "BERSIHKAN", this::cleanCache);
-        addAction(root, "09  QUICK RAM BOOST", "Optimasi cache KNOX dan baca RAM tersedia. Android tetap mengatur RAM aplikasi lain.", "OPTIMALKAN", this::ramBoost);
+        addAction(root, "09  QUICK RAM BOOST", "Baca RAM tersedia. Cache Game Turbo tidak dihapus; cache aplikasi lain dikelola melalui fitur PER APP.", "OPTIMALKAN", this::ramBoost);
         addAction(root, "10  FLOATING GAME HUB", "Menyalakan panel mengambang KNOX dan intro banner saat sesi dimulai.", "BUKA BOOSTER", this::openBooster);
         addAction(root, "ANDROID GAME MODE • OPSIONAL", "GameManager Android melalui Shizuku. Hanya bekerja bila game dan firmware mendukung mode tersebut.", "CEK / TERAPKAN", this::androidGameMode);
 

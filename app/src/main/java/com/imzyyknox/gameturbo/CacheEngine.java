@@ -4,10 +4,7 @@ import android.content.Context;
 import android.os.StatFs;
 import java.io.File;
 
-/**
- * Safe cache maintenance. Android owns caches belonging to other packages; this engine
- * measures storage pressure and never allocates a huge temporary file to force cache eviction.
- */
+/** Cache inventory and storage status only. Package cleanup is always targeted to other apps. */
 final class CacheEngine {
     static final class Result {
         long freed;
@@ -18,6 +15,7 @@ final class CacheEngine {
     private static final long LOW_STORAGE_LIMIT = 512L * 1024 * 1024;
 
     static long cacheOf(Context context, String packageName) {
+        if (context == null || packageName == null || packageName.equals(context.getPackageName())) return -1L;
         try {
             android.app.usage.StorageStatsManager stats = (android.app.usage.StorageStatsManager)
                     context.getSystemService(Context.STORAGE_STATS_SERVICE);
@@ -29,8 +27,9 @@ final class CacheEngine {
     }
 
     /**
-     * Does not try to delete another application's cache directly. That is managed by Android
-     * and the user-facing system cache-clear flow. This call only reports whether storage is low.
+     * Deliberately avoids system-wide cache reclamation APIs because Android cannot exclude
+     * this app from those operations. Other apps are cleaned only through the explicit
+     * per-package Shizuku path, which rejects this package name.
      */
     static Result reclaim(Context context) {
         Result result = new Result();
@@ -39,22 +38,9 @@ final class CacheEngine {
             long available = new StatFs(files.getPath()).getAvailableBytes();
             result.freed = 0L;
             result.ok = true;
-            if (available < LOW_STORAGE_LIMIT) {
-                if (ShizukuEngine.hasPermission()) {
-                    long before = available;
-                    ShizukuEngine.Result trim = ShizukuEngine.trimCaches(512);
-                    long after = new StatFs(files.getPath()).getAvailableBytes();
-                    result.freed = Math.max(0L, after - before);
-                    result.ok = trim.isSuccess();
-                    result.msg = trim.isSuccess()
-                            ? "Android menyelesaikan trim cache" + (result.freed > 0 ? " • ruang +" + OptimizeEngine.size(result.freed) : "")
-                            : "Android menolak trim cache: " + trim.message();
-                } else {
-                    result.msg = "Penyimpanan rendah • aktifkan Shizuku untuk trim cache sistem, atau gunakan BERSIHKAN TUNTAS";
-                }
-            } else {
-                result.msg = "Penyimpanan cukup • trim cache sistem dilewati";
-            }
+            result.msg = available < LOW_STORAGE_LIMIT
+                    ? "Penyimpanan rendah • gunakan PER APP untuk cache aplikasi lain; cache Game Turbo tetap aman"
+                    : "Penyimpanan cukup • tidak ada cache yang dihapus; cache Game Turbo tetap aman";
         } catch (Throwable error) {
             result.ok = false;
             result.msg = "Status penyimpanan tidak dapat dibaca: " + error.getClass().getSimpleName();

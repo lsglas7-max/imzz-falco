@@ -34,6 +34,8 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Game Turbo v8.0 - tampilan ala Game Launcher / Gaming Hub Samsung:
@@ -52,6 +54,14 @@ public class MainActivity extends Activity {
     private TextView tRam, tSto, tTemp, tBat, optTitle, optSub, liveHz;
     private IconView optIcon;
     private LinearLayout gameBox, detectedBox, permBox, hubSwitchHolder;
+    private final ExecutorService packageScanExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "knox-package-scan"); t.setDaemon(true); return t;
+    });
+    private final ArrayList<GameDetector.Game> detectedGames = new ArrayList<>();
+    private volatile boolean packageScanRunning;
+    private volatile long lastPackageScanAt;
+    private int packageScanGeneration;
+    private boolean activityDestroyed;
     private final Runnable tick = new Runnable() { @Override public void run() { refresh(); ui.postDelayed(this, 2000); } };
 
     // ---------------------------------------------------------------- helpers
@@ -165,7 +175,7 @@ public class MainActivity extends Activity {
         permBox.setPadding(dp(6), dp(6), dp(6), dp(6));
         root.addView(permBox);
 
-        TextView foot = txt("IMZYY KNOX  •  v9.2.1  •  " + AndroidDeviceInfo.label().toUpperCase(Locale.ROOT), 10, 0xFF6E6E75, false);
+        TextView foot = txt("IMZYY KNOX  •  v9.2.3  •  " + AndroidDeviceInfo.label().toUpperCase(Locale.ROOT), 10, 0xFF6E6E75, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(26), 0, 0);
         root.addView(foot);
@@ -174,31 +184,61 @@ public class MainActivity extends Activity {
         screen.addView(sv, new android.widget.FrameLayout.LayoutParams(-1, -1));
         setContentView(screen);
         galaxyBackground.post(() -> spinGalaxy(galaxyBackground));
-        ArrayList<GameDetector.Game> detected = GameDetector.detect(this);
-        GameDetector.mergeIntoGameList(this, detected);
+        renderGames();
+        renderDetectedGames(new ArrayList<>(detectedGames));
+        renderPerms();
+        scanDetectedGamesAsync(true, false);
         AngleEngine.scheduleAutoApply(this);
-        renderGames(); renderDetectedGames(); renderPerms();
     }
 
-    private void renderDetectedGames() {
+    /** PackageManager enumeration is deliberately kept off Android's main/UI thread. */
+    private void scanDetectedGamesAsync(boolean force, boolean showToast) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (packageScanRunning || (!force && lastPackageScanAt > 0L && now - lastPackageScanAt < 30000L)) return;
+        packageScanRunning = true;
+        final int generation = ++packageScanGeneration;
+        if (detectedBox != null && detectedGames.isEmpty()) {
+            detectedBox.removeAllViews();
+            detectedBox.addView(txt("Memindai game di latar belakang…", 11, SUB, false), mt(6));
+        }
+        try {
+            packageScanExecutor.execute(() -> {
+                ArrayList<GameDetector.Game> found = new ArrayList<>();
+                try {
+                    found = GameDetector.detect(getApplicationContext());
+                    GameDetector.mergeIntoGameList(getApplicationContext(), found);
+                } catch (Throwable ignored) { }
+                lastPackageScanAt = android.os.SystemClock.elapsedRealtime();
+                final ArrayList<GameDetector.Game> result = found;
+                ui.post(() -> {
+                packageScanRunning = false;
+                if (activityDestroyed || isFinishing() || generation != packageScanGeneration) return;
+                detectedGames.clear();
+                detectedGames.addAll(result);
+                renderGames();
+                renderDetectedGames(result);
+                if (showToast) Toast.makeText(MainActivity.this,
+                        result.size() + " aplikasi Minecraft / launcher ditemukan", Toast.LENGTH_SHORT).show();
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            packageScanRunning = false;
+        }
+    }
+
+    private void renderDetectedGames(ArrayList<GameDetector.Game> found) {
         if (detectedBox == null) return;
         detectedBox.removeAllViews();
-        ArrayList<GameDetector.Game> found = GameDetector.detect(this);
         LinearLayout header = row();
         TextView count = txt(found.size() + " game / launcher terdeteksi", 12, SUB, true);
         header.addView(count, new LinearLayout.LayoutParams(0, -2, 1));
         TextView scan = txt("SCAN ULANG", 9, TXT, true);
         scan.setPadding(dp(10), dp(8), dp(10), dp(8)); scan.setBackground(bg(CARD2, 12, 0));
-        scan.setOnClickListener(v -> {
-            ArrayList<GameDetector.Game> fresh = GameDetector.detect(this);
-            GameDetector.mergeIntoGameList(this, fresh);
-            renderGames(); renderDetectedGames();
-            Toast.makeText(this, fresh.size() + " aplikasi Minecraft / launcher ditemukan", Toast.LENGTH_SHORT).show();
-        });
+        scan.setOnClickListener(v -> scanDetectedGamesAsync(true, true));
         header.addView(scan); detectedBox.addView(header);
         if (found.isEmpty()) {
             LinearLayout empty = card();
-            empty.addView(txt("Belum ada Minecraft atau launcher yang cocok. Instal aplikasi lalu tekan SCAN ULANG.", 11, SUB, false));
+            empty.addView(txt(packageScanRunning ? "Sedang memindai aplikasi di latar belakang…" : "Belum ada Minecraft atau launcher yang cocok. Instal aplikasi lalu tekan SCAN ULANG.", 11, SUB, false));
             detectedBox.addView(empty, mt(7));
             return;
         }
@@ -361,20 +401,42 @@ public class MainActivity extends Activity {
     }
 
     private void chooseGame() {
-        final PackageManager pm = getPackageManager();
-        List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
-        Collections.sort(apps, (a, b) -> String.CASE_INSENSITIVE_ORDER.compare(a.loadLabel(pm).toString(), b.loadLabel(pm).toString()));
-        final ArrayList<String> labels = new ArrayList<>(), pkgs = new ArrayList<>();
-        HashSet<String> have = new HashSet<>(gamePkgs());
-        for (ResolveInfo ri : apps) {
-            String p = ri.activityInfo.packageName;
-            if (p.equals(getPackageName()) || pkgs.contains(p) || have.contains(p)) continue;
-            labels.add(ri.loadLabel(pm).toString()); pkgs.add(p);
+        Toast.makeText(this, "Memuat daftar aplikasi di latar belakang…", Toast.LENGTH_SHORT).show();
+        try {
+            packageScanExecutor.execute(() -> {
+                ArrayList<String> labels = new ArrayList<>(), pkgs = new ArrayList<>();
+                try {
+                    final PackageManager pm = getPackageManager();
+                    List<ResolveInfo> candidates = pm.queryIntentActivities(
+                            new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+                    Collections.sort(candidates, (a, b) -> String.CASE_INSENSITIVE_ORDER.compare(
+                            a.loadLabel(pm).toString(), b.loadLabel(pm).toString()));
+                    HashSet<String> have = new HashSet<>(gamePkgs());
+                    for (ResolveInfo ri : candidates) {
+                        String pkg = ri.activityInfo.packageName;
+                        if (pkg.equals(getPackageName()) || pkgs.contains(pkg) || have.contains(pkg)) continue;
+                        labels.add(ri.loadLabel(pm).toString());
+                        pkgs.add(pkg);
+                    }
+                } catch (Throwable ignored) { }
+                ui.post(() -> {
+                    if (activityDestroyed || isFinishing()) return;
+                    if (labels.isEmpty()) {
+                        Toast.makeText(this, "Tidak ada aplikasi lain untuk ditambahkan", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    new AlertDialog.Builder(this).setTitle("Tambah game")
+                            .setItems(labels.toArray(new String[0]), (d, which) -> {
+                                ArrayList<String> games = gamePkgs();
+                                if (!games.contains(pkgs.get(which))) games.add(pkgs.get(which));
+                                saveGames(games);
+                                renderGames();
+                            }).setNegativeButton("Batal", null).show();
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            Toast.makeText(this, "Pemindaian aplikasi sedang dihentikan", Toast.LENGTH_SHORT).show();
         }
-        if (labels.isEmpty()) { Toast.makeText(this, "Tidak ada aplikasi lain untuk ditambahkan", Toast.LENGTH_SHORT).show(); return; }
-        new AlertDialog.Builder(this).setTitle("Tambah game").setItems(labels.toArray(new String[0]), (d, which) -> {
-            ArrayList<String> g = gamePkgs(); g.add(pkgs.get(which)); saveGames(g); renderGames();
-        }).setNegativeButton("Batal", null).show();
     }
 
     /** Tap game: boost RAM, kunci refresh rate sesuai pilihan, nyalakan panel mengambang, lalu buka game. */
@@ -564,7 +626,7 @@ public class MainActivity extends Activity {
     private void optimize() {
         if (optimizing) { Toast.makeText(this, "Sedang mengoptimalkan…", Toast.LENGTH_SHORT).show(); return; }
         optimizing = true;
-        optTitle.setText("Mengoptimalkan…"); optSub.setText("RAM dan cache dibersihkan langsung");
+        optTitle.setText("Mengoptimalkan…"); optSub.setText("RAM diperiksa • cache Game Turbo tetap aman");
         new Thread(() -> {
             final OptimizeEngine.Report rep = OptimizeEngine.run(this, line -> ui.post(() -> optSub.setText(line)));
             ui.post(() -> { optimizing = false; Toast.makeText(this, rep.summary, Toast.LENGTH_LONG).show(); refresh(); });
@@ -603,7 +665,7 @@ public class MainActivity extends Activity {
             sp.edit().putInt("tab", 9).apply();
             startHub(true);
         });
-        TextView footer = txt("Akses mikrofon, DND, ubah setelan layar, dan akses cache sistem hanya diminta ketika kamu menekan fitur terkait. Fitur dasar tetap bisa dibuka tanpa mengaktifkan semuanya.", 9, SUB, false);
+        TextView footer = txt("Mikrofon, DND, dan ubah setelan layar hanya diminta saat fitur terkait dipakai. Cache aplikasi lain memakai Usage Access + Shizuku per paket; cache Game Turbo selalu dikecualikan.", 9, SUB, false);
         footer.setPadding(dp(10), dp(10), dp(10), dp(10));
         permBox.addView(footer);
     }
@@ -626,15 +688,21 @@ public class MainActivity extends Activity {
         super.onResume();
         meter.start(liveHz);
         if (sp != null && detectedBox != null) {
-            ArrayList<GameDetector.Game> detected = GameDetector.detect(this);
-            GameDetector.mergeIntoGameList(this, detected);
-            renderDetectedGames();
+            renderDetectedGames(new ArrayList<>(detectedGames));
+            scanDetectedGamesAsync(false, false);
         }
         renderPerms(); renderGames(); renderHubSwitch(); paintFps();
         ui.post(tick);
     }
 
     @Override protected void onPause() { super.onPause(); meter.stop(); ui.removeCallbacks(tick); }
+
+    @Override protected void onDestroy() {
+        activityDestroyed = true;
+        packageScanGeneration++;
+        packageScanExecutor.shutdownNow();
+        super.onDestroy();
+    }
 
     private void refresh() {
         android.app.ActivityManager.MemoryInfo mi = Boost.mem(this);

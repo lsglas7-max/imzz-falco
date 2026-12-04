@@ -15,14 +15,13 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions"/>
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:name=".App" android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.2.1" android:usesCleartextTraffic="false">
+    <application android:name=".App" android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.2.3" android:usesCleartextTraffic="false">
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -55,7 +54,6 @@
         <activity android:name=".VoiceStudioActivity" android:exported="false"/>
         <activity android:name=".GameProfileActivity" android:exported="false"/>
         <activity android:name=".CacheControlActivity" android:exported="false"/>
-        <activity android:name=".CacheClearActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=""/>
         <activity android:name=".MicPermissionActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity=""/>
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

@@ -63,7 +63,6 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
-import java.io.File;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -78,7 +77,7 @@ import java.util.Map;
 import rikka.shizuku.Shizuku;
 
 /**
- * IMZYY KNOX Game Turbo v9.1.6 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
+ * IMZYY KNOX Game Turbo v9.2.3 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
  * Posisi bubble dan panel selalu sinkron dan tersimpan (tidak balik ke posisi lama),
  * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
  */
@@ -154,8 +153,7 @@ public class FloatingService extends Service {
     private final ArrayList<TextView> fxChips = new ArrayList<>();
     private int micFor; // 0 = izin saja, 1 = rekam, 2 = LIVE
     private TextView netLine, netSub;
-    private volatile boolean netBusy, sysCleaning;
-    private volatile long sysBefore = -1;
+    private volatile boolean netBusy;
     private TextView appSummary, shizukuState, gameModeResult, localModeResult, renderModeResult;
     private int curTab = 0, tickCount = 0, scanGen = 0;
     private boolean loadingApps = false;
@@ -187,7 +185,11 @@ public class FloatingService extends Service {
                 tickCount++;
                 refresh();
                 refreshWritePermissionBanner();
-                if ((curTab == TAB_APPS || curTab == TAB_CACHE) && tickCount % 10 == 0 && !cacheJobRunning) reloadApps();
+                // Inventory is expensive on low-RAM phones; refresh only while the panel is visible,
+                // and no more often than once per minute.
+                if (panel != null && panel.isAttachedToWindow()
+                        && (curTab == TAB_APPS || curTab == TAB_CACHE)
+                        && tickCount % 30 == 0 && !cacheJobRunning) reloadApps();
             } catch (Throwable error) { CrashGuard.record(FloatingService.this, "tick", error); }
             ui.postDelayed(this, 2000);
         }
@@ -547,13 +549,6 @@ public class FloatingService extends Service {
         });
     }
 
-    /** Dipanggil CacheClearActivity setelah dialog bersihkan cache sistem selesai. -2 = firmware tidak punya dialog itu. */
-    static void cacheDialogResult(final int code) {
-        final FloatingService f = inst;
-        if (f == null) return;
-        f.ui.post(() -> f.onSystemCleanDone(code));
-    }
-
     private Notification notification() {
         String ch = "imzyy_turbo";
         ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(
@@ -640,7 +635,6 @@ public class FloatingService extends Service {
         if (current != null && current.toString().toLowerCase(Locale.ROOT).contains("izin")) status("SIAP", OK);
     }
 
-    private boolean hasAllFiles() { return Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager(); }
 
     private LinearLayout newPage() {
         ScrollView sv = new ScrollView(this);
@@ -1588,7 +1582,7 @@ public class FloatingService extends Service {
         c.addView(title("BOOST"), mt(7));
         LinearLayout b1 = row();
         ibtn(b1, IconView.RAM, "CLEAN RAM", true, () -> boost(1));
-        ibtn(b1, IconView.CACHE, "CACHE APP", false, () -> boost(2));
+        ibtn(b1, IconView.CACHE, "CACHE APP", false, this::deepClean);
         ibtn(b1, IconView.PING, "PING", false, this::ping);
         c.addView(b1, mt(2));
         c.addView(title("GRAPHIC PIXEL BY IMZYY"), mt(8));
@@ -1612,7 +1606,7 @@ public class FloatingService extends Service {
         c.addView(title("AKSES FITUR"), mt(4));
         permRow(c, "Usage Access • daftar aplikasi/cache", hasUsageAccess(), () -> open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
         permRow(c, "Shizuku • Game Mode/cache per aplikasi", ShizukuEngine.hasPermission(), this::requestShizukuPermission);
-        c.addView(note("Izin lain tidak diminta massal. Mikrofon hanya diminta saat VOICE dipakai; akses DND saat tombol DND dinyalakan; ubah setelan layar saat fitur refresh rate dipakai; Akses semua file hanya untuk BERSIHKAN TUNTAS. Izin ADB ditampilkan hanya saat fitur yang membutuhkannya dipilih. Tidak ada izin Aksesibilitas."), mt(4));
+        c.addView(note("Izin lain tidak diminta massal. Mikrofon hanya diminta saat VOICE dipakai; akses DND saat tombol DND dinyalakan; ubah setelan layar saat fitur refresh rate dipakai. Cache aplikasi lain memakai Usage Access dan Shizuku per paket; tidak perlu Akses semua file atau Aksesibilitas."), mt(4));
         c.addView(title("SHORTCUT"), mt(4));
         LinearLayout s1 = row();
         ibtn(s1, IconView.STYLE, "DISPLAY", true, () -> open(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
@@ -2339,10 +2333,10 @@ public class FloatingService extends Service {
             c.addView(fa, mt(6));
             c.addView(title("AKTIF ≤ 2 JAM • FLOAT / STOP / CLEAR"), mt(6));
         } else {
-            c.addView(title("BERSIHKAN CACHE • TANPA BUKA APLIKASI"), mt(2));
-            bigButton(c, IconView.CACHE, "CLEAR CACHE SEKARANG", this::clearAllCache, true);
-            bigButton(c, IconView.SHIELD, "BERSIHKAN TUNTAS (SISTEM)", this::systemClean, false);
-            c.addView(note("CLEAR CACHE SEKARANG: langsung di sini, tanpa dialog, tanpa membuka aplikasi. Android sendiri yang melepas cache aplikasi lain, jadi sebagian cache yang masih dalam kuota bisa tertahan. BERSIHKAN TUNTAS: dialog resmi Android, tekan Hapus sekali untuk semua aplikasi (butuh Akses semua file sekali). PER APP: Shizuku membersihkan satu per satu di latar belakang."), mt(4));
+            c.addView(title("BERSIHKAN CACHE • APLIKASI LAIN SAJA"), mt(2));
+            bigButton(c, IconView.CACHE, "CLEAR CACHE APLIKASI LAIN", this::clearAllCache, true);
+            bigButton(c, IconView.SHIELD, "MANAGE CACHE • OTHER APPS", this::systemClean, false);
+            c.addView(note("KNOX/IMZYY Game Turbo selalu dikecualikan. Pembersihan memakai Shizuku per paket dengan opsi cache-only; data aplikasi, akun, dan world tidak disentuh. Tidak memakai dialog pembersihan global Android."), mt(4));
             c.addView(title("SEMUA APLIKASI BERCACHE • TAP SAPU = BERSIHKAN"), mt(4));
         }
         LinearLayout acts = row();
@@ -2720,6 +2714,10 @@ public class FloatingService extends Service {
 
     /** Tahan ikon sapu: buka Info Aplikasi supaya cache dibersihkan manual (tanpa aksesibilitas). */
     private void clearCachePerApp(String pkg, String label) {
+        if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) {
+            status("Game Turbo sendiri tidak termasuk target cache", WARN);
+            return;
+        }
         try {
             open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
             addLog("Info Aplikasi: " + label);
@@ -2729,8 +2727,11 @@ public class FloatingService extends Service {
 
     /** Tap ikon sapu: langsung di floating window, tanpa membuka aplikasi apa pun. */
     private void clearCache(final String pkg, final String label) {
-        if (reclaiming) { status("Sedang membersihkan…", WARN); return; }
-        if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) return;
+        if (reclaiming || cacheJobRunning) { status("Sedang membersihkan…", WARN); return; }
+        if (pkg == null || pkg.isEmpty() || pkg.equals(getPackageName())) {
+            status("Game Turbo sendiri tidak termasuk target cache", WARN);
+            return;
+        }
         if (!ShizukuEngine.hasPermission()) {
             try { open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))); }
             catch (Throwable ignored) { }
@@ -2741,18 +2742,21 @@ public class FloatingService extends Service {
         status("Membersihkan cache " + label + "…", WARN);
         new Thread(() -> {
             String message;
+            boolean success = false;
             try {
-                ShizukuEngine.Result result = ShizukuEngine.clearPackageCache(pkg);
-                message = result.isSuccess() ? "Cache " + label + " dibersihkan • data dan world tetap aman"
+                ShizukuEngine.Result result = ShizukuEngine.clearPackageCache(FloatingService.this, pkg);
+                success = result.isSuccess();
+                message = success ? "Cache " + label + " dibersihkan • data dan world tetap aman"
                         : "Cache " + label + " tidak dibersihkan: " + result.message();
             } catch (Throwable error) {
                 message = "Gagal membersihkan cache " + label + ": " + ShizukuEngine.describeError(error);
             }
             final String line = message;
+            final boolean okay = success;
             ui.post(() -> {
                 reclaiming = false;
                 addLog(line);
-                status(line, line.contains("dibersihkan") ? OK : WARN);
+                status(line, okay ? OK : WARN);
                 if (curTab == TAB_CACHE || curTab == TAB_APPS) reloadApps();
             });
         }, "knox-package-cache").start();
@@ -2797,79 +2801,17 @@ public class FloatingService extends Service {
 
     private volatile boolean reclaiming;
 
-    /** One-tap cache request: uses a small system reclaim only when storage is low. */
-    private void clearAllCache() {
-        if (reclaiming) { status("Sedang membersihkan…", WARN); return; }
-        reclaiming = true;
-        status("Mengecek cache…", WARN);
-        addLog("Pembersihan cache terukur dimulai");
-        new Thread(() -> {
-            long ownBytes = Boost.size(getCacheDir())
-                    + (getExternalCacheDir() == null ? 0 : Boost.size(getExternalCacheDir()));
-            Boost.wipe(getCacheDir(), getCacheDir());
-            if (getExternalCacheDir() != null) Boost.wipe(getExternalCacheDir(), getExternalCacheDir());
-            final CacheEngine.Result result = CacheEngine.reclaim(this);
-            final String message = result.msg + " • cache lokal KNOX " + sizeText(ownBytes);
-            ui.post(() -> {
-                reclaiming = false;
-                addLog(message);
-                status(message, result.ok ? OK : WARN);
-                if (curTab == TAB_CACHE || curTab == TAB_APPS) reloadApps();
-            });
-        }, "knox-cache-reclaim").start();
-    }
+    /** Both cache actions now use the same allowlisted per-package cleaner; this app is never a target. */
+    private void clearAllCache() { deepClean(); }
 
-    private long totalCacheNow() {
-        if (!hasUsageAccess()) return -1;
-        long total = 0;
-        for (AppRow app : scanApps(false)) total += app.cache;
-        return total;
-    }
-
-    /**
-     * BERSIHKAN TUNTAS: dialog resmi Android "bersihkan cache semua aplikasi"; pengguna menekan Hapus sekali.
-     * Satu dialog untuk semua aplikasi, tidak ada halaman Info Aplikasi. Butuh Android 11+ dan Akses semua file (sekali).
-     */
     private void systemClean() {
-        if (Build.VERSION.SDK_INT < 30) { status("Bersihkan tuntas butuh Android 11+ • pakai CLEAR CACHE SEKARANG", WARN); return; }
-        if (!hasAllFiles()) {
-            open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
-            status("Akses semua file hanya diperlukan untuk BERSIHKAN TUNTAS • aktifkan lalu tap lagi", WARN);
-            return;
+        try {
+            Intent intent = new Intent(this, CacheControlActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Throwable error) {
+            status("Cache Control tidak bisa dibuka: " + ShizukuEngine.describeError(error), WARN);
         }
-        if (sysCleaning) { status("Sedang berjalan…", WARN); return; }
-        sysCleaning = true;
-        status("Dialog sistem muncul • tap Hapus/Clear sekali", WARN);
-        addLog("Bersihkan tuntas (dialog sistem)");
-        new Thread(() -> {
-            sysBefore = totalCacheNow();
-            ui.post(() -> {
-                Intent i = new Intent(this, CacheClearActivity.class);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                try { startActivity(i); }
-                catch (Exception e) { sysCleaning = false; status("Gagal membuka dialog pembersihan sistem", BAD); }
-            });
-        }).start();
-    }
-
-    private void onSystemCleanDone(final int code) {
-        new Thread(() -> {
-            final long after = totalCacheNow();
-            ui.post(() -> {
-                sysCleaning = false;
-                String line;
-                if (code == android.app.Activity.RESULT_OK) {
-                    line = sysBefore >= 0 && after >= 0 ? "Cache " + sizeText(sysBefore) + " menjadi " + sizeText(after) : "Cache semua aplikasi dibersihkan sistem";
-                } else if (code == -2) {
-                    line = "Firmware ini tidak punya dialog bersihkan cache sistem • pakai CLEAR CACHE SEKARANG";
-                } else {
-                    line = "Dibatalkan atau ditolak sistem • tap lagi, atau pakai CLEAR CACHE SEKARANG";
-                }
-                addLog(line);
-                status(line, code == android.app.Activity.RESULT_OK ? OK : WARN);
-                if (curTab == TAB_CACHE || curTab == TAB_APPS) reloadApps();
-            });
-        }).start();
     }
 
     private volatile boolean cacheJobRunning, cacheJobCancel;
@@ -2882,21 +2824,15 @@ public class FloatingService extends Service {
     /** PER APP: Shizuku membersihkan cache aplikasi satu per satu di latar belakang, tanpa membuka halaman apa pun. */
     private void deepClean() {
         if (!ShizukuEngine.hasPermission()) { status("PER APP butuh Shizuku • izinkan dulu (sekali)", WARN); requestShizukuPermission(); return; }
-        if (cacheJobRunning) { status("Pembersihan sedang berjalan…", WARN); return; }
+        if (!hasUsageAccess()) { status("Aktifkan Usage Access untuk memilih aplikasi yang benar-benar memiliki cache", WARN); open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); return; }
+        if (cacheJobRunning || reclaiming) { status("Pembersihan sedang berjalan…", WARN); return; }
         cacheJobRunning = true; cacheJobCancel = false;
         status("Memindai cache semua aplikasi…", WARN);
         new Thread(() -> {
-            final boolean usage = hasUsageAccess();
             final ArrayList<AppRow> rows = new ArrayList<>();
             try {
-                if (usage) {
-                    for (AppRow r : scanApps(false)) if (r.cache >= MIN_CACHE_BYTES) rows.add(r);
-                } else {
-                    PackageManager pm = getPackageManager();
-                    for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
-                        if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 || ai.packageName.equals(getPackageName()) || pm.getLaunchIntentForPackage(ai.packageName) == null) continue;
-                        rows.add(new AppRow(String.valueOf(pm.getApplicationLabel(ai)), ai.packageName, 0, 0));
-                    }
+                for (AppRow r : scanApps(false)) {
+                    if (!r.pkg.equals(getPackageName()) && r.cache >= MIN_CACHE_BYTES) rows.add(r);
                 }
             } catch (Throwable ignored) { }
             if (rows.isEmpty()) {
@@ -2911,7 +2847,8 @@ public class FloatingService extends Service {
                 if (cacheJobCancel) break;
                 n++;
                 try {
-                    ShizukuEngine.Result result = ShizukuEngine.clearPackageCache(r.pkg);
+                    if (r.pkg.equals(getPackageName())) { failed++; lastFailure = "Paket Game Turbo dikecualikan"; continue; }
+                    ShizukuEngine.Result result = ShizukuEngine.clearPackageCache(FloatingService.this, r.pkg);
                     if (result.isSuccess()) ok++;
                     else {
                         failed++;
@@ -2921,8 +2858,10 @@ public class FloatingService extends Service {
                     failed++;
                     lastFailure = ShizukuEngine.describeError(error);
                 }
-                final String line = "(" + n + "/" + total + ") " + r.label;
-                ui.post(() -> status(line, WARN));
+                if (n == 1 || n % 5 == 0 || n == total) {
+                    final String line = "(" + n + "/" + total + ") " + r.label;
+                    ui.post(() -> status(line, WARN));
+                }
             }
             final boolean cancelled = cacheJobCancel;
             final int done = ok;
@@ -3224,7 +3163,7 @@ public class FloatingService extends Service {
         return false;
     }
 
-    private void boost(final int mode) { // 0 = turbo, 1 = RAM reading, 2 = local cache only
+    private void boost(final int mode) { // 0 = turbo, 1 = RAM reading; no app cache is deleted
         if (thermalBlocked()) return;
         status("Menjalankan boost lokal…", WARN);
         new Thread(() -> {
@@ -3420,17 +3359,4 @@ public class FloatingService extends Service {
         } else pushBubble();
     }
 
-    private long fileSize(File f) {
-        if (!f.exists()) return 0;
-        if (f.isFile()) return f.length();
-        long n = 0; File[] a = f.listFiles();
-        if (a != null) for (File x : a) n += fileSize(x);
-        return n;
-    }
-
-    private void wipe(File f) {
-        if (!f.exists()) return;
-        if (f.isDirectory()) { File[] a = f.listFiles(); if (a != null) for (File x : a) wipe(x); }
-        if (!f.equals(getCacheDir())) f.delete();
-    }
 }
