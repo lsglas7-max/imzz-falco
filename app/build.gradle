@@ -4,12 +4,16 @@ android {
     namespace = 'com.imzyyknox.gameturbo'
     compileSdk = 37
 
+    buildFeatures {
+        aidl = true
+    }
+
     defaultConfig {
         applicationId = 'com.imzyyknox.gameturbo'
         minSdk = 26
         targetSdk = 37
-        versionCode = 37
-        versionName = '9.1.8'
+        versionCode = 39
+        versionName = '9.2.0'
     }
 
     compileOptions {

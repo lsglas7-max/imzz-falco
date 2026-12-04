@@ -350,7 +350,7 @@ public class FloatingService extends Service {
                 detail = result.message();
             } catch (Throwable error) {
                 ok = false;
-                detail = error.getClass().getSimpleName();
+                detail = ShizukuEngine.describeError(error);
             }
             final boolean success = ok;
             final String message = detail;
@@ -542,7 +542,7 @@ public class FloatingService extends Service {
         if (f == null) return;
         f.ui.post(() -> {
             int purpose = f.micFor; f.micFor = 0;
-            if (!ok) { f.status("Izin mikrofon ditolak • aktifkan di TOOLS > IZIN", BAD); return; }
+            if (!ok) { f.status("Izin mikrofon ditolak • buka IZIN APP > Mikrofon untuk mengubahnya", BAD); return; }
             if (purpose == 2) f.startLive(); else if (purpose == 1) f.startRec(); else f.status("Izin mikrofon aktif", OK);
         });
     }
@@ -1609,17 +1609,10 @@ public class FloatingService extends Service {
         ibtn(f1, IconView.SHIELD, "ANTI KILL", false, this::antiKill);
         c.addView(f1, mt(2));
         c.addView(note("Atur aplikasi jendela mengambang di tab JENDELA: tambah aplikasi sesukamu, pilih ukuran, lalu FLOAT. Sekali saja tap SETUP: jendela bentuk bebas diaktifkan langsung (butuh izin adb sekali)."), mt(4));
-        c.addView(title("IZIN"), mt(4));
-        permRow(c, "Ubah setelan sistem", Settings.System.canWrite(this), this::openWriteSettings);
-        permRow(c, "Izin adb (touch, animasi, jendela)", GpuEngine.canSecure(this), this::copyAdb);
-        permRow(c, "Usage Access", hasUsageAccess(), () -> open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
-        permRow(c, "Shizuku (GPU, clear cache, force stop)", ShizukuEngine.hasPermission(), this::requestShizukuPermission);
-        permRow(c, "Akses semua file (bersihkan tuntas)", hasAllFiles(), () -> open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName()))));
-        permRow(c, "Mikrofon (voice changer)", hasMic(), () -> launchMicPermission(0));
-        LinearLayout pr = row();
-        ibtn(pr, IconView.PLAY, "REFRESH IZIN", true, () -> { Perm.resetAll(this); showTab(3); status("Izin dicek ulang • yang kurang bisa diminta sekali lagi", OK); });
-        c.addView(pr, mt(4));
-        c.addView(note("Izin hanya diminta SEKALI. Kalau tadi kamu tolak, tap barisnya atau REFRESH IZIN. Izin adb sekali: tap barisnya untuk menyalin perintah, jalankan lewat debugging nirkabel. Setelah itu Touch, SETUP, animasi, dan DNS aktif otomatis dari sini. Tidak ada izin Aksesibilitas."), mt(4));
+        c.addView(title("AKSES FITUR"), mt(4));
+        permRow(c, "Usage Access • daftar aplikasi/cache", hasUsageAccess(), () -> open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+        permRow(c, "Shizuku • Game Mode/cache per aplikasi", ShizukuEngine.hasPermission(), this::requestShizukuPermission);
+        c.addView(note("Izin lain tidak diminta massal. Mikrofon hanya diminta saat VOICE dipakai; akses DND saat tombol DND dinyalakan; ubah setelan layar saat fitur refresh rate dipakai; Akses semua file hanya untuk BERSIHKAN TUNTAS. Izin ADB ditampilkan hanya saat fitur yang membutuhkannya dipilih. Tidak ada izin Aksesibilitas."), mt(4));
         c.addView(title("SHORTCUT"), mt(4));
         LinearLayout s1 = row();
         ibtn(s1, IconView.STYLE, "DISPLAY", true, () -> open(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
@@ -2529,8 +2522,8 @@ public class FloatingService extends Service {
 
     private void requestLive() {
         if (!hasMic()) {
-            if (Perm.first(this, "mic")) { status("Izinkan mikrofon (sekali saja)…", WARN); launchMicPermission(2); }
-            else status("Izin mikrofon belum aktif • aktifkan di TOOLS > IZIN", WARN);
+            status("Izinkan mikrofon untuk mengaktifkan VOICE", WARN);
+            launchMicPermission(2);
             return;
         }
         startLive();
@@ -2555,8 +2548,8 @@ public class FloatingService extends Service {
 
     private void requestRec() {
         if (!hasMic()) {
-            if (Perm.first(this, "mic")) { status("Izinkan mikrofon (sekali saja)…", WARN); launchMicPermission(1); }
-            else status("Izin mikrofon belum aktif • aktifkan di TOOLS > IZIN", WARN);
+            status("Izinkan mikrofon untuk mulai merekam", WARN);
+            launchMicPermission(1);
             return;
         }
         startRec();
@@ -2708,7 +2701,7 @@ public class FloatingService extends Service {
                     ok = result.isSuccess();
                     detail = result.message();
                 } catch (Throwable error) {
-                    detail = error.getClass().getSimpleName();
+                    detail = ShizukuEngine.describeError(error);
                 }
                 final boolean success = ok;
                 final String message = detail;
@@ -2753,7 +2746,7 @@ public class FloatingService extends Service {
                 message = result.isSuccess() ? "Cache " + label + " dibersihkan • data dan world tetap aman"
                         : "Cache " + label + " tidak dibersihkan: " + result.message();
             } catch (Throwable error) {
-                message = "Gagal membersihkan cache " + label + ": " + error.getClass().getSimpleName();
+                message = "Gagal membersihkan cache " + label + ": " + ShizukuEngine.describeError(error);
             }
             final String line = message;
             ui.post(() -> {
@@ -2840,10 +2833,8 @@ public class FloatingService extends Service {
     private void systemClean() {
         if (Build.VERSION.SDK_INT < 30) { status("Bersihkan tuntas butuh Android 11+ • pakai CLEAR CACHE SEKARANG", WARN); return; }
         if (!hasAllFiles()) {
-            if (Perm.first(this, "allfiles")) {
-                open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
-                status("Izinkan 'Akses semua file' (sekali), lalu tap lagi", WARN);
-            } else status("Akses semua file belum aktif • aktifkan di TOOLS > IZIN", WARN);
+            open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+            status("Akses semua file hanya diperlukan untuk BERSIHKAN TUNTAS • aktifkan lalu tap lagi", WARN);
             return;
         }
         if (sysCleaning) { status("Sedang berjalan…", WARN); return; }
@@ -2914,23 +2905,36 @@ public class FloatingService extends Service {
                 return;
             }
             ui.post(() -> addLog("Mulai clear cache " + rows.size() + " aplikasi (Shizuku)"));
-            int ok = 0, total = rows.size(), n = 0;
+            int ok = 0, failed = 0, total = rows.size(), n = 0;
+            String lastFailure = "";
             for (AppRow r : rows) {
                 if (cacheJobCancel) break;
                 n++;
                 try {
-                    if (ShizukuEngine.clearPackageCache(r.pkg).isSuccess()) ok++;
-                } catch (Throwable ignored) { }
+                    ShizukuEngine.Result result = ShizukuEngine.clearPackageCache(r.pkg);
+                    if (result.isSuccess()) ok++;
+                    else {
+                        failed++;
+                        lastFailure = result.message();
+                    }
+                } catch (Throwable error) {
+                    failed++;
+                    lastFailure = ShizukuEngine.describeError(error);
+                }
                 final String line = "(" + n + "/" + total + ") " + r.label;
                 ui.post(() -> status(line, WARN));
             }
             final boolean cancelled = cacheJobCancel;
             final int done = ok;
+            final int failedCount = failed;
+            final String failureDetail = lastFailure;
             cacheJobRunning = false; cacheJobCancel = false;
             ui.post(() -> {
                 String line = (cancelled ? "Dibatalkan • " : "Selesai • ") + done + "/" + total + " aplikasi dibersihkan";
+                if (failedCount > 0) line += " • gagal " + failedCount;
                 addLog(line);
-                status(line, OK);
+                if (failedCount > 0 && failureDetail != null && !failureDetail.isEmpty()) addLog("Detail kegagalan terakhir: " + failureDetail);
+                status(line, failedCount == 0 ? OK : WARN);
                 if (curTab == TAB_APPS || curTab == TAB_CACHE) reloadApps();
             });
         }, "knox-deep-clean").start();
@@ -3262,10 +3266,8 @@ public class FloatingService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (!nm.isNotificationPolicyAccessGranted()) {
             sp.edit().putBoolean("dnd", false).apply();
-            if (Perm.first(this, "dnd")) {
-                open(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
-                status("Izinkan akses DND (sekali), lalu tap lagi", WARN);
-            } else status("Akses DND belum aktif • lewati, atau REFRESH IZIN di TOOLS", WARN);
+            open(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
+            status("Akses DND hanya diperlukan untuk fitur Jangan Ganggu • aktifkan lalu tap lagi", WARN);
             return;
         }
         if (on) {

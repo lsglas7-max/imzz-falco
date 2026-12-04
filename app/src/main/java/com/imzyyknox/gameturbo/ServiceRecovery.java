@@ -15,8 +15,7 @@ import android.util.Log;
 
 /**
  * Three independent safety nets keep the floating window coming back:
- * 1) a short rolling exact alarm (acts as a dead-man switch: while the service is healthy it keeps
- *    pushing the alarm forward, so it only fires after the process has died),
+ * 1) a short rolling inexact alarm (best-effort retry after the process dies),
  * 2) a retry alarm with capped back-off that never gives up while the user wants the panel on,
  * 3) a persisted JobScheduler job that survives reboot and process death.
  * All of it is best-effort: Android and OEM task killers can still stop a Force-Stopped app,
@@ -28,7 +27,6 @@ final class ServiceRecovery {
     private static final int RETRY_REQUEST = 8612;
     private static final int WATCHDOG_REQUEST = 8613;
     static final int JOB_ID = 8614;
-    private static final long WATCHDOG_EXACT_MS = 60L * 1000L;
     private static final long WATCHDOG_INEXACT_MS = 90L * 1000L;
     private static final long MAX_RETRY_DELAY_MS = 2L * 60L * 1000L;
 
@@ -43,16 +41,9 @@ final class ServiceRecovery {
         scheduleAlarm(context, RETRY_REQUEST, delayMs);
     }
 
-    /** Re-arms the rolling watchdog. Call it often while healthy; the alarm only matters after a death. */
+    /** Re-arms a best-effort inexact watchdog; no special exact-alarm access is requested. */
     static void scheduleWatchdog(Context context) {
-        scheduleAlarm(context, WATCHDOG_REQUEST, canUseExact(context) ? WATCHDOG_EXACT_MS : WATCHDOG_INEXACT_MS);
-    }
-
-    static boolean canUseExact(Context context) {
-        AlarmManager alarm = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (alarm == null) return false;
-        try { return Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms(); }
-        catch (Throwable ignored) { return false; }
+        scheduleAlarm(context, WATCHDOG_REQUEST, WATCHDOG_INEXACT_MS);
     }
 
     private static void scheduleAlarm(Context context, int requestCode, long delayMs) {
@@ -63,12 +54,6 @@ final class ServiceRecovery {
         PendingIntent pending = PendingIntent.getBroadcast(context, requestCode, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         long at = SystemClock.elapsedRealtime() + Math.max(3000L, delayMs);
-        try {
-            if (canUseExact(context)) {
-                alarm.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending);
-                return;
-            }
-        } catch (RuntimeException ignored) { /* fall through to the inexact alarm */ }
         try {
             alarm.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending);
         } catch (RuntimeException ignored) {
@@ -164,7 +149,7 @@ final class ServiceRecovery {
     /** One line per safety net, shown in the "kenapa floating mati" report. */
     static String statusReport(Context context) {
         StringBuilder out = new StringBuilder("PERISAI FLOATING\n");
-        out.append("• Alarm presisi: ").append(canUseExact(context) ? "ya (60 dtk)" : "tidak (pakai alarm biasa 90 dtk)").append('\n');
+        out.append("• Alarm pemulihan non-presisi: aktif (sekitar 90 dtk, dapat ditunda Android)").append('\n');
         out.append("• Job pemulihan: ").append(jobPending(context) ? "aktif" : "belum aktif").append('\n');
         boolean ignoring = false;
         try {

@@ -1,3 +1,12 @@
+# IMZYY KNOX GAME TURBO v9.2.0 — SHIZUKU USER SERVICE • CACHE FIX
+
+## Upgrade v9.2.0 — Fix Shizuku bridge and cache cleanup
+- Replaces reflection into private/deprecated `Shizuku.newProcess` with the documented Shizuku `UserService` bridge. This repairs the shared command path used by per-app cache cleanup, force-stop, Game Mode, ANGLE, monitoring, and Anti-mati.
+- The UserService receives an argument array through a small AIDL interface; it does not concatenate app names into a shell command string. Command timeouts and bounded output capture are retained.
+- Per-app cache cleanup continues to call `pm clear --cache-only PACKAGE`; it does not call `pm clear PACKAGE`, so app data and game worlds are not intentionally targeted. Android may still reject individual packages or operations according to firmware permissions.
+- Cache failure logs now show the underlying exception or PackageManager output instead of only `IllegalArgumentException`. The PER APP queue reports failed count and the last failure detail.
+- Version: **9.2.0** (versionCode 39). Source-level patch prepared; a full Gradle build and on-device validation are still required.
+
 # IMZYY KNOX GAME TURBO v9.1.8 — NO FX • FLOATING SHIELD • POTATO COMPARE
 
 ## Dihapus
@@ -16,7 +25,7 @@
 - Penjaga loop utama: error di callback UI dicatat dan loop dilanjutkan saat floating aktif, maksimal 6 kali per menit. Lebih dari itu proses dibiarkan crash normal.
 - Sampler monitor memakai satu worker yang dipakai ulang, bukan membuat Thread baru tiap detik (lebih ringan di HP RAM kecil).
 - Laporan KENAPA FLOATING MATI kini menampilkan status perisai: alarm presisi, job pemulihan, bebas optimasi baterai, jumlah gagal pulih.
-- Izin baru: `USE_EXACT_ALARM`, `SCHEDULE_EXACT_ALARM` (Android 12 ke bawah dari 13).
+- Catatan historis v9.1.9: saat itu watchdog menggunakan `USE_EXACT_ALARM` / `SCHEDULE_EXACT_ALARM`; v9.2.0 menggantinya dengan alarm non-presisi dan JobScheduler, sehingga tidak meminta akses alarm tepat.
 
 ## Texture potato
 - Filter potato baru: rata-rata warna per blok (berbobot alpha), bukan ambil satu piksel. Tekstur hanya-tembus/hanya-solid (daun, kaca, tanaman) tetap tembus pandang.
@@ -250,7 +259,7 @@ Android tidak mengizinkan aplikasi biasa menghapus cache aplikasi lain secara di
 - **BERSIHKAN TUNTAS (SISTEM)**: memicu dialog resmi Android "bersihkan cache semua aplikasi" dan IMZYY Cleaner menekan konfirmasinya otomatis. Satu dialog untuk semua aplikasi. Butuh Android 11+ dan izin Akses semua file (sekali). Cleaner hanya menekan tombol di jendela aplikasi sistem yang memuat kata cache, tidak pernah di jendela game.
 - Cara lama (Info Aplikasi satu per satu) tetap ada: tombol PER APP, atau tahan lama ikon sapu pada satu aplikasi.
 - **Tab NET: optimasi network game.** Uji ping/jitter/packet loss (koneksi TCP asli) + info Wi-Fi (pita, dBm, Mbps); Wi-Fi low-latency lock; DNS pribadi tercepat (Cloudflare / Google / Quad9, butuh izin adb WRITE_SECURE_SETTINGS sekali, bisa dipulihkan). OPTIMASI GAME SEKARANG dan AUTO START ikut menjalankan optimasi network.
-- **Izin cukup sekali.** Tidak ada lagi Pengaturan yang terbuka berulang. Tiap izin diminta otomatis sekali; setelah itu hanya pemberitahuan. Tap baris izin atau REFRESH IZIN untuk meminta lagi. Di app utama ada "Aktifkan semua izin sekaligus" (berurutan, sekali per izin).
+- **Izin sesuai fitur.** Tidak ada wizard massal atau prompt saat aplikasi baru dibuka. Overlay, Usage Access, dan Shizuku tersedia di pusat izin; mikrofon, DND, ubah setelan layar, ADB, dan akses cache sistem hanya diminta ketika fitur terkait dipilih.
 - **Voice changer LIVE.** Mikrofon -> efek real-time -> keluaran (earphone/Bluetooth/speaker), jeda sekitar 30 ms. Efek: Normal, Female, Male, Child, Robot, Monster, Alien, Echo + pitch bebas + volume. Pitch shifter delay-line (durasi tetap), diuji: 220 Hz menjadi 331 Hz pada 1.5x. Rekam & putar ulang juga memakai mesin yang sama.
 
 ### Batas jujur v8.2

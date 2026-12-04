@@ -3,7 +3,6 @@ package com.imzyyknox.gameturbo;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.AppOpsManager;
-import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
@@ -19,7 +18,6 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.os.StatFs;
 import android.provider.Settings;
 import android.view.Gravity;
@@ -115,11 +113,6 @@ public class MainActivity extends Activity {
         if (!sp.contains("auto_start")) sp.edit().putBoolean("auto_start", true).apply();
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED && !sp.getBoolean("notification_prompted", false)) {
-            sp.edit().putBoolean("notification_prompted", true).apply();
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
-        }
-
         android.widget.FrameLayout screen = new android.widget.FrameLayout(this);
         screen.setBackgroundColor(BG);
         ImageView galaxyBackground = new ImageView(this);
@@ -172,7 +165,7 @@ public class MainActivity extends Activity {
         permBox.setPadding(dp(6), dp(6), dp(6), dp(6));
         root.addView(permBox);
 
-        TextView foot = txt("IMZYY KNOX  •  v9.1.6  •  " + AndroidDeviceInfo.label().toUpperCase(Locale.ROOT), 10, 0xFF6E6E75, false);
+        TextView foot = txt("IMZYY KNOX  •  v9.2.0  •  " + AndroidDeviceInfo.label().toUpperCase(Locale.ROOT), 10, 0xFF6E6E75, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(26), 0, 0);
         root.addView(foot);
@@ -536,7 +529,7 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
             else startService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
         } catch (RuntimeException e) {
-            Toast.makeText(this, "Game Booster tidak dapat dimulai. Periksa izin notifikasi dan baterai.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Game Booster tidak dapat dimulai. Periksa izin panel mengambang dan pembatasan baterai.", Toast.LENGTH_LONG).show();
         }
         Toast.makeText(this, openPanel ? "Membuka panel…" : "Panel aktif. Tap bubble logo", Toast.LENGTH_LONG).show();
         moveTaskToBack(true);
@@ -586,99 +579,45 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return false; }
     }
 
-    // ---------------------------------------------------------------- wizard izin: sekali jalan, masing-masing sekali
-    private static final String[] WIZ = {"overlay", "write", "usage", "allfiles", "dnd", "battery", "mic", "notif"};
-
-    private boolean wizGranted(String k) {
-        switch (k) {
-            case "overlay": return Settings.canDrawOverlays(this);
-            case "write": return Settings.System.canWrite(this);
-            case "usage": return hasUsage();
-            case "allfiles": return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
-            case "dnd": return ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).isNotificationPolicyAccessGranted();
-            case "battery": return ((PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName());
-            case "mic": return checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED;
-            case "notif": return Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
-            default: return true;
-        }
-    }
-
-    private void wizLaunch(String k) {
-        Uri pkg = Uri.parse("package:" + getPackageName());
-        switch (k) {
-            case "overlay": go(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)); break;
-            case "write": go(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, pkg)); break;
-            case "usage": go(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); break;
-            case "allfiles": go(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)); break;
-            case "dnd": go(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)); break;
-            case "battery": go(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg)); break;
-            case "mic": requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 2); break;
-            case "notif": requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1); break;
-            default: break;
-        }
-    }
-
-    private void wizardStart() {
-        sp.edit().putBoolean("wiz_active", true).apply();
-        wizardNext();
-    }
-
-    /** REFRESH: lupakan catatan "sudah diminta" lalu cek ulang status. */
-    private void wizardRefresh() {
-        Perm.resetAll(this);
-        sp.edit().putBoolean("wiz_active", false).apply();
-        renderPerms();
-        Toast.makeText(this, "Izin dicek ulang", Toast.LENGTH_SHORT).show();
-    }
-
-    /** Minta izin berikutnya yang belum aktif dan belum pernah diminta. Dipanggil lagi tiap kembali dari Pengaturan. */
-    private void wizardNext() {
-        if (!sp.getBoolean("wiz_active", false)) return;
-        for (String k : WIZ) {
-            if (wizGranted(k) || sp.getBoolean("wiz_" + k, false)) continue;
-            sp.edit().putBoolean("wiz_" + k, true).apply();
-            wizLaunch(k);
-            return;
-        }
-        sp.edit().putBoolean("wiz_active", false).apply();
-        renderPerms();
-        Toast.makeText(this, "Semua izin sudah diminta sekali. Tidak akan diminta lagi.", Toast.LENGTH_LONG).show();
-    }
-
+    /**
+     * Permission requests are feature-scoped. No bulk wizard and no permission prompts at launch.
+     * Microphone, DND, storage-management and display-write access are requested only when the
+     * user explicitly opens the feature that needs them.
+     */
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         renderPerms();
-        ui.postDelayed(this::wizardNext, 300);
     }
 
     private void renderPerms() {
         if (permBox == null) return;
         permBox.removeAllViews();
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        boolean all = true;
-        for (String k : WIZ) if (!wizGranted(k)) { all = false; break; }
-        perm("Aktifkan semua izin sekaligus", "Diminta berurutan, masing-masing hanya SEKALI", all, this::wizardStart);
-        perm("Refresh izin", "Cek ulang status, izin yang kurang bisa diminta sekali lagi", false, this::wizardRefresh);
-        perm("Tampil di atas aplikasi lain", "Panel mengambang", Settings.canDrawOverlays(this), () -> go(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
-        perm("Ubah setelan sistem", "Kunci refresh rate layar", Settings.System.canWrite(this), () -> go(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()))));
-        perm("Akses penggunaan (pemindaian)", "Daftar aplikasi aktif dan ukuran cache", hasUsage(), () -> go(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
-        perm("Jangan ganggu", "DND saat bermain", nm.isNotificationPolicyAccessGranted(), () -> go(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
-        perm("Akses semua file", "Bersihkan cache tuntas (dialog sistem)", wizGranted("allfiles"), () -> wizLaunch("allfiles"));
-        perm("Mikrofon", "Voice changer", checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED, () -> requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 2));
-        perm("Shizuku Advanced Mode", "Android Game Mode dan kontrol yang diizinkan shell", ShizukuEngine.hasPermission(), () -> { sp.edit().putInt("tab", 9).apply(); startHub(true); });
-        perm("Tanpa batasan baterai", "Panel tidak mudah dimatikan sistem", pm.isIgnoringBatteryOptimizations(getPackageName()), () -> go(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
+        TextView note = txt("IZIN FITUR • DIMINTA SAAT DIPAKAI, BUKAN SEKALIGUS", 9, SUB, true);
+        note.setPadding(dp(10), dp(10), dp(10), dp(10));
+        permBox.addView(note);
+        perm("Panel mengambang", "Hanya untuk menampilkan bubble dan jendela Game Turbo", Settings.canDrawOverlays(this),
+                () -> go(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
+        perm("Pemindaian aplikasi / cache", "Usage Access untuk membaca daftar dan ukuran cache", hasUsage(),
+                () -> go(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+        perm("Shizuku Advanced Mode", "Opsional: Game Mode, cache per aplikasi, dan perintah sistem", ShizukuEngine.hasPermission(), () -> {
+            sp.edit().putInt("tab", 9).apply();
+            startHub(true);
+        });
+        TextView footer = txt("Akses mikrofon, DND, ubah setelan layar, dan akses cache sistem hanya diminta ketika kamu menekan fitur terkait. Fitur dasar tetap bisa dibuka tanpa mengaktifkan semuanya.", 9, SUB, false);
+        footer.setPadding(dp(10), dp(10), dp(10), dp(10));
+        permBox.addView(footer);
     }
 
-    private void perm(String title, String sub, boolean granted, Runnable a) {
+    private void perm(String title, String sub, boolean granted, Runnable action) {
         LinearLayout r = row();
         r.setPadding(dp(12), dp(12), dp(12), dp(12));
         LinearLayout t = col();
-        t.addView(txt(title, 14, TXT, true)); t.addView(txt(sub, 11, SUB, false));
+        t.addView(txt(title, 14, TXT, true));
+        t.addView(txt(sub, 11, SUB, false));
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView st = txt(granted ? "Aktif" : "Aktifkan", 12, granted ? OK : BLUE, true);
+        TextView st = txt(granted ? "Aktif" : "Buka", 12, granted ? OK : BLUE, true);
         r.addView(st);
-        if (!granted) r.setOnClickListener(v -> a.run());
+        if (!granted) r.setOnClickListener(v -> action.run());
         permBox.addView(r);
     }
 
@@ -692,7 +631,6 @@ public class MainActivity extends Activity {
             renderDetectedGames();
         }
         renderPerms(); renderGames(); renderHubSwitch(); paintFps();
-        ui.postDelayed(this::wizardNext, 500);
         ui.post(tick);
     }
 

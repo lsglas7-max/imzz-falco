@@ -4,15 +4,15 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * Izin diminta SEKALI saja secara otomatis. Setelah itu fitur hanya memberi tahu izin belum aktif,
- * tidak membuka Pengaturan lagi. Tap manual pada baris izin, atau tombol REFRESH IZIN, tetap bisa membukanya lagi.
+ * Small one-time prompt guard for optional developer-settings guidance. Runtime permissions
+ * and special access are otherwise requested only from the feature that needs them.
  */
 final class Perm {
     private Perm() { }
 
     private static SharedPreferences sp(Context c) { return c.getSharedPreferences("turbo", Context.MODE_PRIVATE); }
 
-    /** true hanya pada panggilan pertama untuk key ini (sekaligus menandai sudah pernah diminta). */
+    /** True only the first time this optional guidance is shown. */
     static boolean first(Context c, String key) {
         SharedPreferences p = sp(c);
         if (p.getBoolean("ask_" + key, false)) return false;
@@ -20,7 +20,7 @@ final class Perm {
         return true;
     }
 
-    /** REFRESH IZIN: lupakan catatan "sudah pernah diminta" supaya izin yang masih kurang bisa diminta sekali lagi. */
+    /** Clear one-time guidance flags if a future feature explicitly offers a retry. */
     static void resetAll(Context c) {
         SharedPreferences p = sp(c);
         SharedPreferences.Editor e = p.edit();

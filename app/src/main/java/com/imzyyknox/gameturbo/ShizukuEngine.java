@@ -1,11 +1,12 @@
 package com.imzyyknox.gameturbo;
 
+import android.content.ComponentName;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.os.IBinder;
+import android.os.RemoteException;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import rikka.shizuku.Shizuku;
@@ -13,6 +14,41 @@ import rikka.shizuku.Shizuku;
 /** Shizuku bridge for Android Game Mode. Commands are fixed and package names are validated. */
 final class ShizukuEngine {
     static final int REQUEST_CODE = 8312;
+
+    private static final String APP_ID = "com.imzyyknox.gameturbo";
+    private static final Object USER_SERVICE_LOCK = new Object();
+    private static volatile IKnoxRemoteShell remoteShell;
+    private static volatile boolean userServiceBinding;
+    private static volatile CountDownLatch userServiceReady;
+
+    private static final Shizuku.UserServiceArgs USER_SERVICE_ARGS =
+            new Shizuku.UserServiceArgs(new ComponentName(APP_ID, KnoxRemoteShellService.class.getName()))
+                    .daemon(false)
+                    .tag("imzyy-knox-remote-shell")
+                    .processNameSuffix("knox-shell")
+                    .version(3);
+
+    private static final ServiceConnection USER_SERVICE_CONNECTION = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            synchronized (USER_SERVICE_LOCK) {
+                remoteShell = IKnoxRemoteShell.Stub.asInterface(binder);
+                userServiceBinding = false;
+                if (userServiceReady != null) userServiceReady.countDown();
+            }
+        }
+
+        @Override public void onServiceDisconnected(ComponentName name) {
+            invalidateUserService();
+        }
+
+        @Override public void onBindingDied(ComponentName name) {
+            invalidateUserService();
+        }
+
+        @Override public void onNullBinding(ComponentName name) {
+            invalidateUserService();
+        }
+    };
 
     private ShizukuEngine() { }
 
@@ -328,51 +364,80 @@ final class ShizukuEngine {
         return execute(new String[]{"getprop", "ro.gfx.angle.supported"}, 7000);
     }
 
-    private static Process newRemoteProcess(String[] command) throws Exception {
+    /**
+     * Lazily connects to an app_process-backed Shizuku UserService. Using UserService
+     * avoids reflection into Shizuku.newProcess, a private/deprecated API that is not a
+     * stable execution contract on newer Android/Shizuku builds.
+     */
+    private static IKnoxRemoteShell requireRemoteShell() throws Exception {
         if (!isRunning()) throw new IllegalStateException("Shizuku belum berjalan");
         if (!hasPermission()) throw new SecurityException("Izin Shizuku belum diberikan");
-        // API 13.1.5 keeps newProcess private while transitioning toward UserService.
-        // Reflection is isolated here and the API version is pinned in Gradle.
-        Method method = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
-        method.setAccessible(true);
-        Object value = method.invoke(null, command, null, null);
-        if (!(value instanceof Process)) throw new IllegalStateException("Shizuku process API tidak kompatibel");
-        return (Process) value;
+
+        CountDownLatch ready;
+        synchronized (USER_SERVICE_LOCK) {
+            if (remoteShell != null && remoteShell.asBinder().isBinderAlive()) return remoteShell;
+            if (!userServiceBinding) {
+                userServiceBinding = true;
+                userServiceReady = new CountDownLatch(1);
+                try {
+                    Shizuku.bindUserService(USER_SERVICE_ARGS, USER_SERVICE_CONNECTION);
+                } catch (Throwable error) {
+                    userServiceBinding = false;
+                    userServiceReady.countDown();
+                    throw new IllegalStateException("Tidak dapat memulai Shizuku UserService: " + describeError(error), error);
+                }
+            }
+            ready = userServiceReady;
+        }
+
+        if (ready == null || !ready.await(15, TimeUnit.SECONDS)) {
+            synchronized (USER_SERVICE_LOCK) {
+                if (ready == userServiceReady) userServiceBinding = false;
+            }
+            throw new IllegalStateException("Shizuku UserService tidak merespons dalam 15 detik");
+        }
+
+        synchronized (USER_SERVICE_LOCK) {
+            if (remoteShell != null && remoteShell.asBinder().isBinderAlive()) return remoteShell;
+        }
+        throw new IllegalStateException("Shizuku UserService gagal tersambung. Pastikan Shizuku aktif dan izin KNOX diizinkan.");
+    }
+
+    private static void invalidateUserService() {
+        synchronized (USER_SERVICE_LOCK) {
+            remoteShell = null;
+            userServiceBinding = false;
+            if (userServiceReady != null) userServiceReady.countDown();
+        }
     }
 
     private static Result execute(String[] command, long timeoutMs) throws Exception {
-        Process process = newRemoteProcess(command);
-        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
-        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
-        Thread outThread = copyAsync(process.getInputStream(), stdout, "imzyy-shizuku-out");
-        Thread errThread = copyAsync(process.getErrorStream(), stderr, "imzyy-shizuku-err");
-        boolean done = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
-        if (!done) {
-            process.destroy();
-            throw new IllegalStateException("Perintah melewati batas waktu");
+        IKnoxRemoteShell bridge = requireRemoteShell();
+        try {
+            String[] response = bridge.execute(command, timeoutMs);
+            if (response == null || response.length < 3) {
+                throw new IllegalStateException("Respons Shizuku UserService tidak lengkap");
+            }
+            int code;
+            try { code = Integer.parseInt(response[0]); }
+            catch (NumberFormatException invalidCode) {
+                throw new IllegalStateException("Kode hasil perintah Shizuku tidak valid");
+            }
+            return new Result(code, response[1] == null ? "" : response[1], response[2] == null ? "" : response[2]);
+        } catch (RemoteException error) {
+            invalidateUserService();
+            throw new IllegalStateException("Koneksi Shizuku terputus saat menjalankan perintah", error);
         }
-        outThread.join(500);
-        errThread.join(500);
-        int code = process.exitValue();
-        String out = stdout.toString(StandardCharsets.UTF_8.name()).trim();
-        String err = stderr.toString(StandardCharsets.UTF_8.name()).trim();
-        return new Result(code, out, err);
     }
 
-    private static Thread copyAsync(InputStream input, ByteArrayOutputStream output, String name) {
-        Thread t = new Thread(() -> {
-            byte[] buffer = new byte[1024];
-            try (InputStream in = input) {
-                int n;
-                while ((n = in.read(buffer)) != -1) {
-                    if (output.size() > 8192) break;
-                    output.write(buffer, 0, n);
-                }
-            } catch (Exception ignored) { }
-        }, name);
-        t.setDaemon(true);
-        t.start();
-        return t;
+    static String describeError(Throwable error) {
+        if (error == null) return "Kesalahan tidak diketahui";
+        Throwable root = error;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String message = root.getMessage();
+        if (message == null || message.trim().isEmpty()) return root.getClass().getSimpleName();
+        String result = root.getClass().getSimpleName() + ": " + message.trim();
+        return result.length() > 220 ? result.substring(0, 220) : result;
     }
 
     static final class Result {
@@ -382,7 +447,9 @@ final class ShizukuEngine {
         Result(int code, String out, String err) { exitCode = code; stdout = out; stderr = err; }
         boolean isSuccess() { return exitCode == 0; }
         String message() {
-            String value = !stdout.isEmpty() ? stdout : stderr;
+            String value = isSuccess()
+                    ? (!stdout.isEmpty() ? stdout : stderr)
+                    : (!stderr.isEmpty() ? stderr : stdout);
             if (value.isEmpty()) value = isSuccess() ? "Perintah diterima sistem." : "Perintah tidak didukung oleh firmware atau GameManager.";
             return value.length() > 420 ? value.substring(0, 420) : value;
         }
