@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v9.0 — Monochrome Galaxy Hub
+# IMZYY KNOX GAME TURBO v9.1 — Galaxy Live Monitor
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -268,3 +268,16 @@ Build and real-device testing must still be run through GitHub Actions on the ta
 - Added optional selected-game Doze allowlisting through Shizuku (`cmd deviceidle whitelist +/-package`). Without Shizuku, the app opens the selected game's app-info page so the user can choose its battery policy manually. This does not guarantee protection from OEM task killers or force-stop.
 - Battery Balance always stores and applies its local profile. Refresh-rate limiting is an optional extra when Modify System Settings permission and the device's display modes permit it. Screen brightness is not forcibly changed.
 - Galaxy FX keeps the PNG art but animates it as a short, non-contact decorative energy-ribbon wave; it is not a physical whip simulation.
+
+
+## v9.1 — Live Galaxy Monitor & Gesture Ribbon
+
+- Energy Ribbon is visible automatically when FX is enabled, has continuous idle motion, and responds during swipe movement without requiring a separate click. A long hold (650 ms) plus drag moves its floating position; swipe plays a short non-contact light effect and selected sound.
+- Explicitly reopening the FX bubble after HIDE ALL now restores the ribbon; HIDE WHIP remains respected until the user explicitly restores all FX.
+- Home CPU and GPU cards now include small live trend lines. The live monitor can show game FPS (only when Android exposes readable HWUI frame stats through Shizuku), display refresh Hz, CPU utilization, GPU utilization (only when driver sysfs permits reads), battery percentage, SoC thermal-zone temperature when exposed, battery temperature, and thermal severity. Unavailable values stay N/A.
+- Monitoring worker uses a bounded sampling cadence, resets FPS when the foreground package changes, skips expensive frame-stat queries during memory pressure, and always releases the busy state after read failures.
+- Memory pressure handling releases transient FX burst overlays, clears app-list snapshots, reduces monitor sampling and energy-animation rate. It does not kill other apps, clear game data, or promise to prevent the operating system from terminating a game.
+- Service restart remains best-effort: START_STICKY, foreground notification, bounded retry alarm, task-removed recovery, boot receiver, and a rolling watchdog. Android/OEM battery rules, Force Stop, revoked permissions, and background-start restrictions can still prevent restart.
+- Version: **9.1** (versionCode 29).
+
+Build and device testing are still required. Game FPS can be unavailable for Vulkan/native renderers; GPU utilization and SoC temperature depend on readable vendor sysfs thermal/driver nodes.

@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
         permBox.setPadding(dp(6), dp(6), dp(6), dp(6));
         root.addView(permBox);
 
-        TextView foot = txt("IMZYY KNOX  •  v9.0  •  " + AndroidDeviceInfo.label().toUpperCase(Locale.ROOT), 10, 0xFF6E6E75, false);
+        TextView foot = txt("IMZYY KNOX  •  v9.1  •  " + AndroidDeviceInfo.label().toUpperCase(Locale.ROOT), 10, 0xFF6E6E75, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(26), 0, 0);
         root.addView(foot);
@@ -511,7 +511,7 @@ public class MainActivity extends Activity {
         s.setOnCheckedChangeListener((v, on) -> {
             if (on) startHub(false); else {
                 sp.edit().putBoolean("service_enabled", false).apply();
-                ServiceRecovery.cancel(this);
+                ServiceRecovery.cancelAll(this);
                 stopService(new Intent(this, FloatingService.class));
             }
         });

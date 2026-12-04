@@ -7,9 +7,13 @@ import android.content.Intent;
 import android.os.SystemClock;
 import android.provider.Settings;
 
-/** Best-effort service recovery for OEM task/process cleanup; it never overrides a user STOP. */
+/** Best-effort restart watchdog. It respects an explicit STOP and Android background limits. */
 final class ServiceRecovery {
     static final String ACTION_RESTORE = "com.imzyyknox.gameturbo.RESTORE_FLOATING_SERVICE";
+    private static final int RETRY_REQUEST = 8612;
+    private static final int WATCHDOG_REQUEST = 8613;
+    private static final long WATCHDOG_INTERVAL_MS = 10L * 60L * 1000L;
+
     private ServiceRecovery() { }
 
     static boolean shouldRun(Context context) {
@@ -18,19 +22,30 @@ final class ServiceRecovery {
     }
 
     static void schedule(Context context, long delayMs) {
+        scheduleAlarm(context, RETRY_REQUEST, delayMs);
+    }
+
+    /** A rolling alarm can recover a process death even when onDestroy was not delivered. */
+    static void scheduleWatchdog(Context context) {
+        scheduleAlarm(context, WATCHDOG_REQUEST, WATCHDOG_INTERVAL_MS);
+    }
+
+    private static void scheduleAlarm(Context context, int requestCode, long delayMs) {
         if (!shouldRun(context)) return;
         AlarmManager alarm = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarm == null) return;
         Intent intent = new Intent(context, ServiceRecoveryReceiver.class).setAction(ACTION_RESTORE);
-        PendingIntent pending = PendingIntent.getBroadcast(context, 8612, intent,
+        PendingIntent pending = PendingIntent.getBroadcast(context, requestCode, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        long delay = Math.max(3000L, delayMs);
         try {
             alarm.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + Math.max(3000L, delayMs), pending);
+                    SystemClock.elapsedRealtime() + delay, pending);
         } catch (RuntimeException ignored) {
-            try { alarm.set(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + Math.max(10000L, delayMs), pending); }
-            catch (RuntimeException ignoredAgain) { }
+            try {
+                alarm.set(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        SystemClock.elapsedRealtime() + Math.max(10000L, delay), pending);
+            } catch (RuntimeException ignoredAgain) { }
         }
     }
 
@@ -43,13 +58,27 @@ final class ServiceRecovery {
         android.content.SharedPreferences prefs = context.getSharedPreferences("turbo", Context.MODE_PRIVATE);
         int attempts = prefs.getInt("recovery_fail_count", 0) + 1;
         prefs.edit().putInt("recovery_fail_count", attempts).apply();
-        if (attempts <= 3) schedule(context, 12000L * attempts);
+        if (attempts <= 5) schedule(context, 12000L * attempts);
+        // The rolling watchdog remains scheduled separately for a later recovery opportunity.
     }
 
     static void cancel(Context context) {
+        cancelRequest(context, RETRY_REQUEST);
+    }
+
+    static void cancelWatchdog(Context context) {
+        cancelRequest(context, WATCHDOG_REQUEST);
+    }
+
+    static void cancelAll(Context context) {
+        cancel(context);
+        cancelWatchdog(context);
+    }
+
+    private static void cancelRequest(Context context, int requestCode) {
         AlarmManager alarm = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         Intent intent = new Intent(context, ServiceRecoveryReceiver.class).setAction(ACTION_RESTORE);
-        PendingIntent pending = PendingIntent.getBroadcast(context, 8612, intent,
+        PendingIntent pending = PendingIntent.getBroadcast(context, requestCode, intent,
                 PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
         if (pending != null) {
             if (alarm != null) alarm.cancel(pending);

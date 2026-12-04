@@ -73,6 +73,44 @@ final class ShizukuEngine {
         return execute(new String[]{"cmd", "game", "reset", pkg}, 10000);
     }
 
+    /**
+     * Best-effort game FPS estimate from Android HWUI frame stats. Many Vulkan/native games
+     * do not expose HWUI frames; those correctly return -1 instead of a guessed FPS value.
+     */
+    static int queryGameFps(String packageName) throws Exception {
+        String pkg = validatePackage(packageName);
+        Result result = execute(new String[]{"dumpsys", "gfxinfo", pkg, "framestats"}, 7000);
+        if (!result.isSuccess() || result.stdout.isEmpty()) return -1;
+        String[] lines = result.stdout.split("\\r?\\n");
+        int completedColumn = -1;
+        java.util.ArrayList<Long> completed = new java.util.ArrayList<>();
+        for (String line : lines) {
+            if (line.startsWith("Flags,") || line.contains("FrameCompleted")) {
+                String[] headers = line.split(",");
+                for (int i = 0; i < headers.length; i++) {
+                    if ("FrameCompleted".equals(headers[i].trim())) { completedColumn = i; break; }
+                }
+                continue;
+            }
+            if (completedColumn < 0 || line.isEmpty() || !Character.isDigit(line.charAt(0))) continue;
+            String[] values = line.split(",");
+            if (completedColumn >= values.length) continue;
+            try {
+                long timestamp = Long.parseLong(values[completedColumn].trim());
+                if (timestamp > 0L) completed.add(timestamp);
+            } catch (NumberFormatException ignored) { }
+        }
+        if (completed.size() < 5) return -1;
+        int startIndex = Math.max(0, completed.size() - 61);
+        long first = completed.get(startIndex);
+        long last = completed.get(completed.size() - 1);
+        long elapsed = last - first;
+        if (elapsed <= 0L) return -1;
+        int frames = completed.size() - startIndex - 1;
+        int fps = Math.round(frames * 1_000_000_000f / elapsed);
+        return fps >= 1 && fps <= 240 ? fps : -1;
+    }
+
     /** Add or remove one selected game from Android's persistent Doze allowlist. */
     static Result setDeviceIdleWhitelist(String packageName, boolean enabled) throws Exception {
         String pkg = validatePackage(packageName);
