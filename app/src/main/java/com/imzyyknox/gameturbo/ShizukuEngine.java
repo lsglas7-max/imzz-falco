@@ -258,6 +258,24 @@ final class ShizukuEngine {
         return new Result(done ? 0 : 1, r.stdout.replace("HARDEN_DONE", "").trim(), r.stderr);
     }
 
+    /** Read Android logical/physical display size through the Shizuku shell. */
+    static Result readDisplaySize() throws Exception {
+        return execute(new String[]{"wm", "size"}, 7000);
+    }
+
+    /** Apply a bounded logical display size. This affects the whole display, not one game's texture assets. */
+    static Result setDisplaySize(int width, int height) throws Exception {
+        if (width < 320 || width > 4320 || height < 480 || height > 7680) {
+            throw new IllegalArgumentException("Resolusi layar di luar batas aman");
+        }
+        return execute(new String[]{"wm", "size", width + "x" + height}, 9000);
+    }
+
+    /** Remove WindowManager's size override and return to the device's native display size. */
+    static Result resetDisplaySize() throws Exception {
+        return execute(new String[]{"wm", "size", "reset"}, 9000);
+    }
+
     /** Add or remove one selected game from Android's persistent Doze allowlist. */
     static Result setDeviceIdleWhitelist(String packageName, boolean enabled) throws Exception {
         String pkg = validatePackage(packageName);

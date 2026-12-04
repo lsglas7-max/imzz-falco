@@ -1,4 +1,22 @@
-# IMZYY KNOX GAME TURBO v9.1.2 — Tanpa Aksesibilitas, GPU Monitor, Anti Mati
+# IMZYY KNOX GAME TURBO v9.1.4 — POTATO RENDER
+
+## Graphic Pixel / Potato Render
+- Replaces the misleading decorative overlay as the primary control with a Shizuku-backed `wm size` logical display-resolution mode.
+- Presets: 90%, 80%, 67%, and 50%. The whole Android display is affected while the mode is active, not only one game.
+- Saves the physical native resolution and any pre-existing WindowManager override, and provides a restore action.
+- A secondary decorative ART overlay remains optional and is clearly labelled separately.
+- The preview compares a native scene against a true low-resolution nearest-neighbour pixel sample.
+- This mode makes the rendered game image visibly lower-resolution / potato-style; it does not replace texture assets or inject a shader into the game's internal renderer. Exact nearest-neighbour texture filtering inside a game still requires game/renderer-specific support.
+- Requires active Shizuku permission. Always use RESTORE NATIVE RESOLUTION after the gaming session. If the app is removed while a display override is active, the user may need to restore it from the app or Android shell.
+
+# Previous release: IMZYY KNOX GAME TURBO v9.1.3 — FX Manual Opt-In & Graphic Pixel Block Engine
+
+## Previous upgrade v9.1.3
+- **FX startup fixed:** first upgrade resets legacy auto-enabled FX preferences once. Floating-service startup no longer creates FX views. FX restoration by watchdog now requires the saved explicit user opt-in; TAMPILKAN FX is the only normal activation path and HIDE FX clears the opt-in.
+- **Graphic Pixel Block Engine:** adds adjustable block size, monochrome/galaxy/matrix/amber palette, intensity, block mosaic, grid outline, dither/checker, scanlines, and edge highlights. Settings update a live overlay without requiring Accessibility.
+- **Important graphics boundary:** Graphic Pixel is a translucent display overlay and preview, not a framebuffer shader. It does not rewrite Minecraft or another game's texture assets/render pipeline. True in-game texture pixelation requires game/renderer-specific support.
+- Existing Game Mode, GPU Monitor, Voice Studio, floating window, and Shizuku integrations are retained from v9.1.2.
+
 
 ## Upgrade v9.1.2
 - **Aksesibilitas dicopot total.** Layanan IMZYY Cleaner, izin BIND_ACCESSIBILITY_SERVICE, dan fitur Magnifier (yang memang butuh aksesibilitas) dihapus. App tidak lagi muncul di Pengaturan > Aksesibilitas.

@@ -77,7 +77,7 @@ import java.util.Map;
 import rikka.shizuku.Shizuku;
 
 /**
- * IMZYY KNOX Game Turbo v9.1 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
+ * IMZYY KNOX Game Turbo v9.1.4 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
  * Posisi bubble dan panel selalu sinkron dan tersimpan (tidak balik ke posisi lama),
  * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
  */
@@ -184,9 +184,14 @@ public class FloatingService extends Service {
             }
             try {
             if (sp.getBoolean("pixel_overlay", false) && (pixelOverlay == null || !pixelOverlay.isAttachedToWindow())) showPixelOverlay();
-            if (sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)
-                    && (arcadeFxBubble == null || !arcadeFxBubble.isAttachedToWindow())) showArcadeFxBubble();
-            if (sp.getBoolean("fx_whip_visible", false) && !sp.getBoolean("fx_hidden", false)
+            // FX is restored only after an explicit user action. Never create FX views
+            // simply because the floating service was started or recovered.
+            boolean fxUserEnabled = sp.getBoolean("fx_manual_opt_in", false)
+                    && sp.getBoolean("fx_enabled", false)
+                    && !sp.getBoolean("fx_hidden", true);
+            if (fxUserEnabled && (arcadeFxBubble == null || !arcadeFxBubble.isAttachedToWindow())) showArcadeFxBubble();
+            if (fxUserEnabled && sp.getBoolean("fx_whip_visible", false)
+                    && !sp.getBoolean("fx_whip_user_hidden", true)
                     && (arcadeFxWhip == null || !arcadeFxWhip.isAttachedToWindow()))
                 showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
             if (sp.getBoolean("monitor_overlay_enabled", false)
@@ -325,6 +330,20 @@ public class FloatingService extends Service {
         }, "knox-harden").start();
     }
 
+    /** One-time upgrade migration: legacy builds defaulted FX to enabled, which made
+     * the whip appear whenever the floating service started. New builds require opt-in. */
+    private void migrateFxToExplicitOptIn() {
+        if (sp == null || sp.getBoolean("fx_startup_opt_in_migrated_v1", false)) return;
+        sp.edit()
+                .putBoolean("fx_manual_opt_in", false)
+                .putBoolean("fx_enabled", false)
+                .putBoolean("fx_hidden", true)
+                .putBoolean("fx_whip_visible", false)
+                .putBoolean("fx_whip_user_hidden", true)
+                .putBoolean("fx_startup_opt_in_migrated_v1", true)
+                .apply();
+    }
+
     // ------------------------------------------------------------ lifecycle
     @Override public void onCreate() {
         super.onCreate();
@@ -351,11 +370,11 @@ public class FloatingService extends Service {
         if (sp.getBoolean("battery_profile", false)) ProfileEngine.batteryBalance(this, true);
         else if (sp.getBoolean("net_boost", false)) NetEngine.lockOn(this);
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
+        migrateFxToExplicitOptIn();
         if (sp.getBoolean("pixel_overlay", false)) showPixelOverlay();
         showBubble();
-        if (!sp.contains("fx_enabled")) sp.edit().putBoolean("fx_enabled", true).apply();
-        if (!sp.contains("fx_whip_user_hidden")) sp.edit().putBoolean("fx_whip_user_hidden", false).apply();
-        if (sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)) showArcadeFxBubble();
+        // FX is intentionally not started here. The user must tap TAMPILKAN FX.
+        // The watchdog only restores FX after that explicit opt-in has been saved.
         if (sp.getBoolean("monitor_overlay_enabled", false)) showPerformanceMonitorOverlay();
         ServiceRecovery.scheduleWatchdog(this);
         ui.postDelayed(overlayWatchdog, 4500);
@@ -1247,6 +1266,7 @@ public class FloatingService extends Service {
         if (wm == null || !Settings.canDrawOverlays(this)) { status("Izinkan overlay untuk Neon Spark", WARN); return; }
         boolean restoringAllFx = sp.getBoolean("fx_hidden", false);
         SharedPreferences.Editor fxEditor = sp.edit()
+                .putBoolean("fx_manual_opt_in", true)
                 .putBoolean("fx_enabled", true)
                 .putBoolean("fx_hidden", false);
         if (restoringAllFx) fxEditor.putBoolean("fx_whip_user_hidden", false);
@@ -1462,7 +1482,9 @@ public class FloatingService extends Service {
     }
 
     private void hideArcadeFxBubble() {
-        sp.edit().putBoolean("fx_hidden", true).putBoolean("fx_whip_visible", false).putBoolean("fx_whip_user_hidden", true).apply();
+        sp.edit().putBoolean("fx_manual_opt_in", false).putBoolean("fx_enabled", false)
+                .putBoolean("fx_hidden", true).putBoolean("fx_whip_visible", false)
+                .putBoolean("fx_whip_user_hidden", true).apply();
         removeArcadeFxMenu(); hideArcadeFxWhip();
         View old = arcadeFxBubble; arcadeFxBubble = null; fxParams = null;
         if (old != null) try { if (old.isAttachedToWindow()) wm.removeView(old); } catch (Throwable ignored) { }
@@ -1514,40 +1536,141 @@ public class FloatingService extends Service {
         c.addView(tr, mt(4));
         scanTouch(touchInfo);
 
-        c.addView(title("GRAPHIC PIXEL BY IMZYY"), mt(12));
-        c.addView(note("Perbandingan visual: kiri tampilan normal, kanan lapisan pixel-block. Overlay dapat tampil di atas aplikasi/game apa pun, tetapi bukan shader injector dan tidak mengubah tekstur internal game."), mt(3));
+        c.addView(title("GRAPHIC PIXEL BY IMZYY • POTATO RENDER"), mt(12));
+        c.addView(note("Mode render pixel menurunkan resolusi logis layar melalui Shizuku. Game benar-benar digambar pada resolusi lebih rendah lalu dibentangkan oleh sistem. Efek berlaku untuk SELURUH layar Android, bukan hanya satu game."), mt(3));
         GraphicPixelPreviewView preview = new GraphicPixelPreviewView(this);
-        LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(-1, dp(132)); pv.topMargin = dp(10);
+        LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(-1, dp(142)); pv.topMargin = dp(10);
         c.addView(preview, pv);
         LinearLayout labels = row();
-        TextView normal = txt("NORMAL", 8, MUTE, true); normal.setGravity(Gravity.CENTER);
-        TextView pixel = txt("PIXEL TEXTURE", 8, CY, true); pixel.setGravity(Gravity.CENTER);
+        TextView normal = txt("NATIVE RENDER", 8, MUTE, true); normal.setGravity(Gravity.CENTER);
+        TextView pixel = txt("POTATO PIXEL", 8, CY, true); pixel.setGravity(Gravity.CENTER);
         labels.addView(normal, w1(true)); labels.addView(pixel, w1(false)); c.addView(labels, mt(4));
-        final TextView state = txt(sp.getBoolean("pixel_overlay", false) ? "OVERLAY AKTIF • SEMUA APLIKASI" : "OVERLAY NONAKTIF", 9, sp.getBoolean("pixel_overlay", false) ? OK : MUTE, true);
-        c.addView(state, mt(8));
-        btn1(c, "AKTIFKAN GRAPHIC PIXEL", () -> {
+
+        final TextView renderState = txt(PixelRenderEngine.currentState(sp), 9, sp.getBoolean("pixel_render_original_saved", false) ? OK : MUTE, true);
+        c.addView(renderState, mt(8));
+        c.addView(title("RENDER SCALE • LOGICAL DISPLAY"), mt(10));
+        chips(c, "pixel_render_scale", new String[]{"90%", "80%", "67%", "50%"});
+        btn1(c, "APPLY POTATO RENDER", () -> applyPixelResolution(renderState));
+        btn1(c, "RESTORE NATIVE RESOLUTION", () -> restorePixelResolution(renderState));
+        c.addView(note("90% = ringan • 80% = seimbang • 67% = pixel terlihat • 50% = sangat potato. Perubahan resolusi memengaruhi seluruh UI dan aplikasi, bukan hanya tekstur game. Gunakan RESTORE setelah selesai bermain."), mt(5));
+
+        c.addView(title("PIXEL ACCENT OVERLAY • OPTIONAL"), mt(12));
+        final TextView artState = txt(sp.getBoolean("pixel_overlay", false) ? "ART OVERLAY AKTIF" : "ART OVERLAY NONAKTIF", 9, sp.getBoolean("pixel_overlay", false) ? OK : MUTE, true);
+        c.addView(artState, mt(4));
+        LinearLayout artButtons = row();
+        ibtn(artButtons, IconView.CHECK, "SHOW ART", true, () -> {
             sp.edit().putBoolean("pixel_overlay", true).apply();
             showPixelOverlay();
-            state.setText(pixelOverlay != null ? "OVERLAY AKTIF • SEMUA APLIKASI" : "IZIN OVERLAY DIPERLUKAN");
-            state.setTextColor(pixelOverlay != null ? OK : WARN);
+            artState.setText(pixelOverlay != null ? "ART OVERLAY AKTIF" : "OVERLAY PERLU IZIN TAMPIL DI ATAS APLIKASI");
+            artState.setTextColor(pixelOverlay != null ? OK : WARN);
         });
-        btn1(c, "HIDE GRAPHIC PIXEL", () -> {
+        ibtn(artButtons, IconView.CLOSE, "HIDE ART", false, () -> {
             sp.edit().putBoolean("pixel_overlay", false).apply();
-            hidePixelOverlay(); state.setText("OVERLAY NONAKTIF"); state.setTextColor(MUTE);
+            hidePixelOverlay(); artState.setText("ART OVERLAY NONAKTIF"); artState.setTextColor(MUTE);
         });
-        c.addView(title("PIXEL INTENSITY"), mt(10));
-        SeekBar intensity = new SeekBar(this); intensity.setMax(3); intensity.setProgress(Math.max(0, Math.min(3, sp.getInt("pixel_strength", 1))));
-        intensity.setProgressTintList(ColorStateList.valueOf(CY)); intensity.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
-        intensity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seek, int progress, boolean fromUser) {
-                sp.edit().putInt("pixel_strength", progress + 1).apply();
-                if (pixelOverlay instanceof PixelGridOverlayView) ((PixelGridOverlayView) pixelOverlay).setStrength(progress + 1);
+        c.addView(artButtons, mt(2));
+        c.addView(title("ART BLOCK SIZE"), mt(10));
+        chips(c, "pixel_block_size", new String[]{"SMALL", "MEDIUM", "LARGE", "XL"}, this::refreshPixelOverlayConfig);
+        c.addView(title("ART COLOR PROFILE"), mt(8));
+        chips(c, "pixel_palette", new String[]{"MONO", "GALAXY", "MATRIX", "AMBER"}, this::refreshPixelOverlayConfig);
+        c.addView(title("ART EFFECT TOGGLES"), mt(10));
+        pixelToggleRow(c, "pixel_mosaic", "BLOCK MOSAIC", true);
+        pixelToggleRow(c, "pixel_grid", "GRID OUTLINE", true);
+        pixelToggleRow(c, "pixel_dither", "DITHER / CHECKER", false);
+        pixelToggleRow(c, "pixel_scanlines", "SCANLINES", false);
+        pixelToggleRow(c, "pixel_edge_light", "EDGE HIGHLIGHT", false);
+        c.addView(note("ART OVERLAY hanya efek dekoratif tambahan. POTATO RENDER di atas adalah bagian yang menurunkan resolusi render sistem secara nyata."), mt(5));
+    }
+
+    private void applyPixelResolution(TextView stateView) {
+        if (!ShizukuEngine.isRunning()) {
+            status("Jalankan Shizuku dahulu untuk Potato Render", WARN);
+            requestShizukuPermission();
+            return;
+        }
+        if (!ShizukuEngine.hasPermission()) {
+            status("Izinkan Shizuku untuk mengubah resolusi render", WARN);
+            requestShizukuPermission();
+            return;
+        }
+        final int[] scales = {90, 80, 67, 50};
+        int idx = Math.max(0, Math.min(scales.length - 1, sp.getInt("pixel_render_scale", 0)));
+        int percent = scales[idx];
+        status("MENERAPKAN POTATO RENDER " + percent + "%…", WARN);
+        new Thread(() -> {
+            try {
+                String result = PixelRenderEngine.apply(sp, percent);
+                ui.post(() -> {
+                    if (stateView != null) { stateView.setText(PixelRenderEngine.currentState(sp)); stateView.setTextColor(OK); }
+                    status(result, OK);
+                });
+            } catch (Throwable error) {
+                ui.post(() -> status("POTATO RENDER GAGAL: " + safeMessage(error), WARN));
             }
-            @Override public void onStartTrackingTouch(SeekBar seek) { }
-            @Override public void onStopTrackingTouch(SeekBar seek) { }
+        }, "knox-pixel-render-apply").start();
+    }
+
+    private void restorePixelResolution(TextView stateView) {
+        if (!ShizukuEngine.isRunning() || !ShizukuEngine.hasPermission()) {
+            status("Shizuku diperlukan untuk mengembalikan resolusi asli", WARN);
+            requestShizukuPermission();
+            return;
+        }
+        status("MENGEMBALIKAN RESOLUSI ASLI…", WARN);
+        new Thread(() -> {
+            try {
+                String result = PixelRenderEngine.restore(sp);
+                ui.post(() -> {
+                    if (stateView != null) { stateView.setText(PixelRenderEngine.currentState(sp)); stateView.setTextColor(MUTE); }
+                    status(result, OK);
+                });
+            } catch (Throwable error) {
+                ui.post(() -> status("RESTORE GAGAL: " + safeMessage(error), WARN));
+            }
+        }, "knox-pixel-render-restore").start();
+    }
+
+    private String safeMessage(Throwable error) {
+        String message = error == null ? null : error.getMessage();
+        if (message == null || message.trim().isEmpty()) return error == null ? "error" : error.getClass().getSimpleName();
+        return message.length() > 180 ? message.substring(0, 180) : message;
+    }
+
+    private void pixelToggleRow(LinearLayout parent, String key, String label, boolean defaultValue) {
+        LinearLayout line = row();
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(9), dp(3), dp(8), dp(3));
+        line.setBackground(bg(0xFF1B1B1F, 0xFF101013, 10, 0x22FFFFFF));
+        TextView text = txt(label, 8, TXT, true);
+        line.addView(text, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(sp.getBoolean(key, defaultValue));
+        sw.setOnCheckedChangeListener((button, checked) -> {
+            sp.edit().putBoolean(key, checked).apply();
+            refreshPixelOverlayConfig();
         });
-        c.addView(intensity, mt(1));
-        c.addView(note("Batas teknis: Android tidak memberi aplikasi biasa akses untuk memproses framebuffer semua game. Graphic Pixel membuat estetika pixel-grid transparan di atas layar; tidak mengganti tekstur Minecraft atau game lain."), mt(5));
+        line.addView(sw, new LinearLayout.LayoutParams(-2, dp(42)));
+        parent.addView(line, mt(4));
+    }
+
+    private void configurePixelView(PixelGridOverlayView view) {
+        if (view == null || sp == null) return;
+        final int[] sizesDp = {12, 18, 24, 32};
+        int sizeIndex = Math.max(0, Math.min(sizesDp.length - 1, sp.getInt("pixel_block_size", 2)));
+        view.configure(
+                sp.getInt("pixel_strength", 2), sizesDp[sizeIndex],
+                sp.getInt("pixel_palette", 0),
+                sp.getBoolean("pixel_mosaic", true),
+                sp.getBoolean("pixel_grid", true),
+                sp.getBoolean("pixel_dither", false),
+                sp.getBoolean("pixel_scanlines", false),
+                sp.getBoolean("pixel_edge_light", false));
+    }
+
+    private void refreshPixelOverlayConfig() {
+        if (pixelOverlay instanceof PixelGridOverlayView) {
+            configurePixelView((PixelGridOverlayView) pixelOverlay);
+        }
     }
 
     private void showPixelOverlay() {
@@ -1557,7 +1680,7 @@ public class FloatingService extends Service {
         }
         if (pixelOverlay != null && pixelOverlay.isAttachedToWindow()) return;
         PixelGridOverlayView view = new PixelGridOverlayView(this);
-        view.setStrength(sp.getInt("pixel_strength", 2));
+        configurePixelView(view);
         WindowManager.LayoutParams p = lp(-1, -1);
         p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
         p.gravity = Gravity.TOP | Gravity.START;
@@ -1717,15 +1840,15 @@ public class FloatingService extends Service {
         c.addView(note("Galaxy Energy Ribbon: efek cahaya abstrak non-kontak. Swipe untuk menggerakkan gelombang dan suara; tahan lalu geser untuk memindahkan."), mt(3));
         c.addView(title("GRAPHIC PIXEL BY IMZYY"), mt(8));
         LinearLayout pixelRow = row();
-        ibtn(pixelRow, IconView.STYLE, "ATUR PIXEL", true, () -> showTab(2));
-        ibtn(pixelRow, IconView.CHECK, sp.getBoolean("pixel_overlay", false) ? "HIDE PIXEL" : "SHOW PIXEL", false, () -> {
+        ibtn(pixelRow, IconView.STYLE, "POTATO RENDER", true, () -> showTab(2));
+        ibtn(pixelRow, IconView.CHECK, sp.getBoolean("pixel_overlay", false) ? "HIDE ART" : "SHOW ART", false, () -> {
             boolean on = !sp.getBoolean("pixel_overlay", false);
             sp.edit().putBoolean("pixel_overlay", on).apply();
             if (on) showPixelOverlay(); else hidePixelOverlay();
             status(on ? "Graphic Pixel diaktifkan" : "Graphic Pixel disembunyikan", on ? OK : MUTE);
         });
         c.addView(pixelRow, mt(2));
-        c.addView(note("Pixel Grid adalah lapisan estetika di atas semua aplikasi, bukan pemrosesan tekstur internal game."), mt(3));
+        c.addView(note("Potato Render menurunkan resolusi render sistem; opsi visual tambahan tersedia di tab PIXEL."), mt(3));
         c.addView(title("JENDELA MENGAMBANG"), mt(4));
         LinearLayout f1 = row();
         ibtn(f1, IconView.FLOAT, "FLOAT GAME", true, () -> launchFloating(sp.getString("saved_game_package", ""), sp.getString("saved_game_name", ""), 0, true));
@@ -2392,7 +2515,7 @@ public class FloatingService extends Service {
         c.addView(n, mt(6));
         TextView by = txt("BY IMZYYKNOX", 11, CY, true); by.setGravity(Gravity.CENTER); by.setLetterSpacing(.22f);
         c.addView(by, mt(2));
-        TextView ver = txt("Galaxy Performance Suite • v9.1", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
+        TextView ver = txt("Galaxy Performance Suite • v9.1.4", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
         c.addView(ver, mt(4));
         c.addView(title("CREDIT"), mt(10));
         c.addView(txt("Game Turbo by ImzyyKnox\nDesain, kode & konsep: ImzyyKnox", 10, 0xFFC9C9CF, false), mt(0));
