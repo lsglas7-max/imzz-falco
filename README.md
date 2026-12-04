@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v9.1 — Galaxy Live Monitor
+# IMZYY KNOX GAME TURBO v9.1.1 — Galaxy Live Monitor
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -270,7 +270,7 @@ Build and real-device testing must still be run through GitHub Actions on the ta
 - Galaxy FX keeps the PNG art but animates it as a short, non-contact decorative energy-ribbon wave; it is not a physical whip simulation.
 
 
-## v9.1 — Live Galaxy Monitor & Gesture Ribbon
+## v9.1.1 — Live Galaxy Monitor & Gesture Ribbon
 
 - Energy Ribbon is visible automatically when FX is enabled, has continuous idle motion, and responds during swipe movement without requiring a separate click. A long hold (650 ms) plus drag moves its floating position; swipe plays a short non-contact light effect and selected sound.
 - Explicitly reopening the FX bubble after HIDE ALL now restores the ribbon; HIDE WHIP remains respected until the user explicitly restores all FX.
@@ -278,6 +278,15 @@ Build and real-device testing must still be run through GitHub Actions on the ta
 - Monitoring worker uses a bounded sampling cadence, resets FPS when the foreground package changes, skips expensive frame-stat queries during memory pressure, and always releases the busy state after read failures.
 - Memory pressure handling releases transient FX burst overlays, clears app-list snapshots, reduces monitor sampling and energy-animation rate. It does not kill other apps, clear game data, or promise to prevent the operating system from terminating a game.
 - Service restart remains best-effort: START_STICKY, foreground notification, bounded retry alarm, task-removed recovery, boot receiver, and a rolling watchdog. Android/OEM battery rules, Force Stop, revoked permissions, and background-start restrictions can still prevent restart.
-- Version: **9.1** (versionCode 29).
+- Version: **9.1.1** (versionCode 29).
 
 Build and device testing are still required. Game FPS can be unavailable for Vulkan/native renderers; GPU utilization and SoC temperature depend on readable vendor sysfs thermal/driver nodes.
+
+
+## v9.1.1 monitor/setup fixes
+
+- Live CPU monitor falls back to shell aggregate CPU via Shizuku, then clearly-labelled KNOX process CPU if aggregate access is unavailable.
+- GPU monitoring checks Mali/Adreno utilization sysfs nodes through app UID and Shizuku shell UID; inaccessible GPU counters are labelled with the reason instead of a fake percentage.
+- Game FPS sampling uses HWUI frame stats and falls back to per-layer SurfaceFlinger latency for native SurfaceView renderers.
+- Home monitor reports game-selection/permission/renderer state instead of the generic N/A label.
+- Monitor Setup is rendered inside the floating panel rather than showing an AlertDialog from a Service context.

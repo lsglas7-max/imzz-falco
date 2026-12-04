@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.hardware.display.DisplayManager;
 import android.os.PowerManager;
+import android.os.Process;
+import android.os.SystemClock;
 import android.view.Display;
 
 import java.io.BufferedReader;
@@ -20,6 +22,9 @@ final class SystemMonitorEngine {
         int cpuPercent = -1;
         int gpuPercent = -1;
         int batteryPercent = -1;
+        String cpuSource = "KNOX";
+        String gpuStatus = "DRIVER";
+        String gameFpsStatus = "PILIH GAME";
         float batteryTempC = Float.NaN;
         float socTempC = Float.NaN;
         int thermalStatus = -1;
@@ -29,11 +34,44 @@ final class SystemMonitorEngine {
 
     private long previousTotal = -1L;
     private long previousIdle = -1L;
+    private long previousAppCpuMs = -1L;
+    private long previousAppWallMs = -1L;
+    private long lastRemoteCpuAt;
+    private long lastRemoteGpuAt;
+    private int cachedRemoteCpu = -1;
+    private int cachedRemoteGpu = -1;
 
     synchronized Sample read(Context context) {
         Sample sample = new Sample();
         sample.cpuPercent = readCpuPercent();
+        sample.cpuSource = "SYSTEM";
+        if (sample.cpuPercent < 0 && ShizukuEngine.hasPermission()) {
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastRemoteCpuAt >= 2500L || lastRemoteCpuAt == 0L) {
+                lastRemoteCpuAt = now;
+                try { cachedRemoteCpu = ShizukuEngine.querySystemCpuPercent(); }
+                catch (Throwable ignored) { cachedRemoteCpu = -1; }
+            }
+            sample.cpuPercent = cachedRemoteCpu;
+        }
+        if (sample.cpuPercent < 0) {
+            sample.cpuPercent = readAppCpuPercent();
+            sample.cpuSource = "KNOX";
+        }
+
         sample.gpuPercent = readGpuPercent();
+        sample.gpuStatus = "SYSFS";
+        if (sample.gpuPercent < 0 && ShizukuEngine.hasPermission()) {
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastRemoteGpuAt >= 4000L || lastRemoteGpuAt == 0L) {
+                lastRemoteGpuAt = now;
+                try { cachedRemoteGpu = ShizukuEngine.queryGpuPercent(); }
+                catch (Throwable ignored) { cachedRemoteGpu = -1; }
+            }
+            sample.gpuPercent = cachedRemoteGpu;
+        }
+        if (sample.gpuPercent >= 0) sample.gpuStatus = "LIVE";
+        else sample.gpuStatus = ShizukuEngine.hasPermission() ? "DRIVER" : "IZIN";
         sample.socTempC = readSocTemperature();
         sample.displayHz = readDisplayHz(context);
 
@@ -82,10 +120,30 @@ final class SystemMonitorEngine {
         }
     }
 
+
+    /** App-process CPU fallback; explicitly labelled KNOX when aggregate system CPU is hidden. */
+    private int readAppCpuPercent() {
+        long nowWall = SystemClock.elapsedRealtime();
+        long nowCpu = Process.getElapsedCpuTime();
+        if (previousAppCpuMs < 0L || previousAppWallMs < 0L) {
+            previousAppCpuMs = nowCpu;
+            previousAppWallMs = nowWall;
+            return 0;
+        }
+        long deltaWall = nowWall - previousAppWallMs;
+        long deltaCpu = nowCpu - previousAppCpuMs;
+        previousAppCpuMs = nowCpu;
+        previousAppWallMs = nowWall;
+        if (deltaWall <= 0L || deltaCpu < 0L) return 0;
+        int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        return clamp(Math.round((deltaCpu * 100f) / (deltaWall * cores)), 0, 100);
+    }
+
     private int readGpuPercent() {
         String[] direct = {
                 "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
                 "/sys/class/misc/mali0/device/utilization",
+                "/sys/class/misc/mali0/device/utilisation",
                 "/sys/kernel/ged/hal/gpu_utilization",
                 "/sys/devices/platform/13000000.mali/utilization",
                 "/sys/devices/platform/soc/13000000.mali/utilization"
@@ -104,6 +162,8 @@ final class SystemMonitorEngine {
                 int value = readPercent(new File(node, "load").getAbsolutePath());
                 if (value >= 0) return value;
                 value = readPercent(new File(node, "utilization").getAbsolutePath());
+                if (value >= 0) return value;
+                value = readPercent(new File(node, "utilisation").getAbsolutePath());
                 if (value >= 0) return value;
             }
         }

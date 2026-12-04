@@ -74,13 +74,19 @@ final class ShizukuEngine {
     }
 
     /**
-     * Best-effort game FPS estimate from Android HWUI frame stats. Many Vulkan/native games
-     * do not expose HWUI frames; those correctly return -1 instead of a guessed FPS value.
+     * FPS is read from the selected app's HWUI frame stats first, then from its
+     * SurfaceFlinger layer. Display refresh rate is never substituted for game FPS.
      */
     static int queryGameFps(String packageName) throws Exception {
         String pkg = validatePackage(packageName);
         Result result = execute(new String[]{"dumpsys", "gfxinfo", pkg, "framestats"}, 7000);
-        if (!result.isSuccess() || result.stdout.isEmpty()) return -1;
+        int fps = parseGfxInfoFps(result);
+        if (fps > 0) return fps;
+        return querySurfaceFlingerFps(pkg);
+    }
+
+    private static int parseGfxInfoFps(Result result) {
+        if (result == null || !result.isSuccess() || result.stdout.isEmpty()) return -1;
         String[] lines = result.stdout.split("\\r?\\n");
         int completedColumn = -1;
         java.util.ArrayList<Long> completed = new java.util.ArrayList<>();
@@ -100,15 +106,91 @@ final class ShizukuEngine {
                 if (timestamp > 0L) completed.add(timestamp);
             } catch (NumberFormatException ignored) { }
         }
-        if (completed.size() < 5) return -1;
-        int startIndex = Math.max(0, completed.size() - 61);
-        long first = completed.get(startIndex);
-        long last = completed.get(completed.size() - 1);
+        return calculateFps(completed);
+    }
+
+    private static int querySurfaceFlingerFps(String packageName) throws Exception {
+        Result listed = execute(new String[]{"dumpsys", "SurfaceFlinger", "--list"}, 8000);
+        if (!listed.isSuccess() || listed.stdout.isEmpty()) return -1;
+        String chosen = null;
+        String[] layers = listed.stdout.split("\\r?\\n");
+        for (String layer : layers) {
+            if (!layer.contains(packageName)) continue;
+            if (chosen == null || layer.contains("SurfaceView") || layer.contains("BLAST")) chosen = layer.trim();
+            if (chosen != null && (chosen.contains("SurfaceView") || chosen.contains("BLAST"))) break;
+        }
+        if (chosen == null || chosen.isEmpty()) return -1;
+        Result latency = execute(new String[]{"dumpsys", "SurfaceFlinger", "--latency", chosen}, 8000);
+        if (!latency.isSuccess() || latency.stdout.isEmpty()) return -1;
+        java.util.ArrayList<Long> timestamps = new java.util.ArrayList<>();
+        String[] rows = latency.stdout.split("\\r?\\n");
+        for (int i = 1; i < rows.length; i++) {
+            String row = rows[i].trim();
+            if (row.isEmpty()) continue;
+            String[] values = row.split("\\s+");
+            if (values.length < 2) continue;
+            // SurfaceFlinger latency columns: desired, actual-present, frame-ready (ns).
+            try {
+                long actualPresent = Long.parseLong(values[1]);
+                if (actualPresent > 0L && actualPresent != Long.MAX_VALUE
+                        && (timestamps.isEmpty() || actualPresent > timestamps.get(timestamps.size() - 1))) {
+                    timestamps.add(actualPresent);
+                }
+            } catch (NumberFormatException ignored) { }
+        }
+        return calculateFps(timestamps);
+    }
+
+    private static int calculateFps(java.util.ArrayList<Long> timestamps) {
+        if (timestamps == null || timestamps.size() < 5) return -1;
+        int startIndex = Math.max(0, timestamps.size() - 61);
+        long first = timestamps.get(startIndex);
+        long last = timestamps.get(timestamps.size() - 1);
         long elapsed = last - first;
         if (elapsed <= 0L) return -1;
-        int frames = completed.size() - startIndex - 1;
+        int frames = timestamps.size() - startIndex - 1;
         int fps = Math.round(frames * 1_000_000_000f / elapsed);
         return fps >= 1 && fps <= 240 ? fps : -1;
+    }
+
+    /** Aggregate CPU usage fallback for builds that restrict app reads of /proc/stat. */
+    static int querySystemCpuPercent() throws Exception {
+        Result result = execute(new String[]{"dumpsys", "cpuinfo"}, 7000);
+        if (!result.isSuccess() || result.stdout.isEmpty()) return -1;
+        java.util.regex.Matcher total = java.util.regex.Pattern.compile(
+                "(?im)^\\s*TOTAL:\\s*([0-9]+(?:\\.[0-9]+)?)%\\s*user\\s*\\+\\s*([0-9]+(?:\\.[0-9]+)?)%\\s*kernel").matcher(result.stdout);
+        if (total.find()) {
+            float value = Float.parseFloat(total.group(1)) + Float.parseFloat(total.group(2));
+            return Math.max(0, Math.min(100, Math.round(value)));
+        }
+        return -1;
+    }
+
+    /** Read known GPU utilization nodes through shell UID; unknown remains explicitly unavailable. */
+    static int queryGpuPercent() throws Exception {
+        String script = "for f in "
+                + "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage "
+                + "/sys/class/misc/mali0/device/utilization "
+                + "/sys/class/misc/mali0/device/utilisation "
+                + "/sys/kernel/ged/hal/gpu_utilization "
+                + "/sys/devices/platform/13000000.mali/utilization "
+                + "/sys/devices/platform/soc/13000000.mali/utilization "
+                + "/sys/devices/platform/soc/13000000.mali/devfreq/13000000.mali/utilisation; do "
+                + "[ -r \"$f\" ] || continue; v=$(cat \"$f\" 2>/dev/null); "
+                + "case \"$v\" in *[0-9]*) echo \"GPUUTIL:$v\"; exit 0;; esac; done; "
+                + "for d in /sys/class/devfreq/* /sys/devices/platform/soc/*mali*/devfreq/* /sys/devices/platform/*mali*/devfreq/*; do n=${d##*/}; "
+                + "case \"$n\" in *gpu*|*GPU*|*mali*|*Mali*|*ged*|*mfg*) ;; *) continue;; esac; "
+                + "for f in \"$d/gpu_busy_percentage\" \"$d/load\" \"$d/utilization\" \"$d/utilisation\"; do [ -r \"$f\" ] || continue; "
+                + "v=$(cat \"$f\" 2>/dev/null); case \"$v\" in *[0-9]*) echo \"GPUUTIL:$v\"; exit 0;; esac; done; "
+                + "done; exit 1";
+        Result result = execute(new String[]{"sh", "-c", script}, 6000);
+        if (!result.isSuccess()) return -1;
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("GPUUTIL:\\s*(-?[0-9]+)").matcher(result.stdout);
+        if (!matcher.find()) return -1;
+        try {
+            int value = Integer.parseInt(matcher.group(1));
+            return value >= 0 && value <= 100 ? value : -1;
+        } catch (NumberFormatException ignored) { return -1; }
     }
 
     /** Add or remove one selected game from Android's persistent Doze allowlist. */

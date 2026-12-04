@@ -54,6 +54,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -117,6 +118,7 @@ public class FloatingService extends Service {
     private HomeSparklineView sparkCpu, sparkGpu;
     private PerformanceMonitorView performanceMonitor;
     private WindowManager.LayoutParams performanceMonitorParams;
+    private View monitorSetupOverlay;
     private final SystemMonitorEngine systemMonitor = new SystemMonitorEngine();
     private volatile boolean monitorSampleBusy;
     private volatile String lastDetectedGamePackage = "";
@@ -212,27 +214,41 @@ public class FloatingService extends Service {
                         lowMemoryMode = memory.lowMemory || memory.availMem < Math.max(96L * 1024L * 1024L, memory.threshold);
 
                         String pkg = lastDetectedGamePackage;
-                        if (pkg == null || pkg.isEmpty()) pkg = sp.getString("saved_game_package", "");
+                        boolean gameInForeground = pkg != null && !pkg.isEmpty();
+                        if (!gameInForeground) pkg = sp.getString("saved_game_package", "");
+                        if (pkg == null) pkg = "";
                         if (!pkg.equals(lastFpsPackage)) {
                             lastFpsPackage = pkg;
                             lastGameFps = -1;
                             lastGameFpsQueryAt = 0L;
                         }
                         long now = SystemClock.elapsedRealtime();
-                        // dumpsys is comparatively expensive: sample game frame stats less often,
-                        // and skip it while Android reports memory pressure.
-                        if (!lowMemoryMode && !pkg.isEmpty() && ShizukuEngine.hasPermission()
-                                && now - lastGameFpsQueryAt >= 5000L) {
-                            lastGameFpsQueryAt = now;
-                            try { lastGameFps = ShizukuEngine.queryGameFps(pkg); }
-                            catch (Throwable ignored) { lastGameFps = -1; }
-                        } else if (pkg.isEmpty() || !ShizukuEngine.hasPermission()) {
+                        // Sample only the recognized foreground game. A saved profile while HOME
+                        // is visible must not be mistaken for a live game frame stream.
+                        if (pkg.isEmpty()) {
                             lastGameFps = -1;
+                            sample.gameFpsStatus = "PILIH GAME";
+                        } else if (!gameInForeground) {
+                            lastGameFps = -1;
+                            sample.gameFpsStatus = "BUKA GAME";
+                        } else if (!ShizukuEngine.hasPermission()) {
+                            lastGameFps = -1;
+                            sample.gameFpsStatus = "IZIN SHIZUKU";
+                        } else if (lowMemoryMode) {
+                            sample.gameFpsStatus = "RAM GUARD";
+                        } else {
+                            if (now - lastGameFpsQueryAt >= 5000L) {
+                                lastGameFpsQueryAt = now;
+                                try { lastGameFps = ShizukuEngine.queryGameFps(pkg); }
+                                catch (Throwable ignored) { lastGameFps = -1; }
+                            }
+                            sample.gameFpsStatus = lastGameFps >= 0 ? "LIVE" : "RENDERER";
                         }
                         sample.gameFps = lastGameFps;
                     } catch (Throwable error) {
                         sample = new SystemMonitorEngine.Sample();
                         sample.gameFps = -1;
+                        sample.gameFpsStatus = "ERROR";
                     }
                     final SystemMonitorEngine.Sample result = sample;
                     ui.post(() -> {
@@ -992,6 +1008,7 @@ public class FloatingService extends Service {
         curTab = i;
         sp.edit().putInt("tab", i).apply();
         stopLive();
+        monitorSetupOverlay = null;
         content.removeAllViews();
         tRam = tBat = tTemp = tTherm = tHz = tCpu = tGpu = tGameFps = null;
         sparkCpu = sparkGpu = null;
@@ -1532,7 +1549,10 @@ public class FloatingService extends Service {
     }
 
     private void detectForegroundGame() {
-        if (!hasUsageAccess()) return;
+        if (!hasUsageAccess()) {
+            lastDetectedGamePackage = "";
+            return;
+        }
         try {
             long now = System.currentTimeMillis();
             UsageStatsManager manager = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
@@ -1546,17 +1566,24 @@ public class FloatingService extends Service {
                     if (event.getTimeStamp() >= newest) { newest = event.getTimeStamp(); foreground = event.getPackageName(); }
                 }
             }
-            if (foreground.isEmpty()) return;
+            if (foreground.isEmpty()) {
+                lastDetectedGamePackage = "";
+                return;
+            }
+            // Do not treat the launcher, settings, or KNOX itself as the active game.
+            // This prevents FPS sampling from querying the wrong foreground surface.
+            if (!GameDetector.isRecognized(this, foreground)) {
+                lastDetectedGamePackage = "";
+                return;
+            }
             if (!foreground.equals(lastDetectedGamePackage)) {
                 lastDetectedGamePackage = foreground;
-                if (GameDetector.isRecognized(this, foreground)) {
-                    showBottomBanner(GameDetector.labelFor(this, foreground));
-                    sp.edit().putString("saved_game_package", foreground)
-                            .putString("saved_game_name", GameDetector.labelFor(this, foreground)).apply();
-                    final String activePackage = foreground;
-                    new Thread(() -> GameProfileActivity.applyForLaunch(getApplicationContext(), activePackage),
-                            "knox-auto-game-profile").start();
-                }
+                showBottomBanner(GameDetector.labelFor(this, foreground));
+                sp.edit().putString("saved_game_package", foreground)
+                        .putString("saved_game_name", GameDetector.labelFor(this, foreground)).apply();
+                final String activePackage = foreground;
+                new Thread(() -> GameProfileActivity.applyForLaunch(getApplicationContext(), activePackage),
+                        "knox-auto-game-profile").start();
             }
         } catch (Throwable ignored) { }
     }
@@ -1780,6 +1807,7 @@ public class FloatingService extends Service {
     private void pageGamePicker() {
         if (content == null) return;
         stopLive();
+        monitorSetupOverlay = null;
         content.removeAllViews();
         LinearLayout c = newPage();
         LinearLayout head = row();
@@ -2489,6 +2517,7 @@ public class FloatingService extends Service {
     private void pageFloatPicker() {
         if (content == null) return;
         stopLive();
+        monitorSetupOverlay = null;
         content.removeAllViews();
         LinearLayout c = newPage();
         LinearLayout head = row();
@@ -3125,30 +3154,117 @@ public class FloatingService extends Service {
         };
     }
 
+    /**
+     * Render monitor setup inside the existing overlay panel. A Service has no normal
+     * Activity window token, so showing AlertDialog from it can throw BadTokenException.
+     */
     private void configurePerformanceMonitor() {
-        final String[] labels = {"Game FPS (bila tersedia)", "Refresh layar", "CPU", "GPU (jika sysfs terbaca)", "Baterai", "Suhu SoC (jika terbaca)", "Suhu baterai", "Status thermal"};
-        final String[] keys = {"monitor_fps", "monitor_display", "monitor_cpu", "monitor_gpu", "monitor_battery", "monitor_soc_temp", "monitor_temp", "monitor_thermal"};
+        if (content == null || !content.isAttachedToWindow()) {
+            if (status != null) status("Buka panel HOME untuk mengatur monitor", WARN);
+            return;
+        }
+        if (monitorSetupOverlay != null && monitorSetupOverlay.isAttachedToWindow()) return;
+
+        final String[] labels = {
+                "Game FPS", "Refresh layar", "CPU", "GPU", "Baterai",
+                "Suhu SoC", "Suhu baterai", "Status thermal"
+        };
+        final String[] keys = {
+                "monitor_fps", "monitor_display", "monitor_cpu", "monitor_gpu",
+                "monitor_battery", "monitor_soc_temp", "monitor_temp", "monitor_thermal"
+        };
         final boolean[] checked = readMonitorVisibility();
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("KNOX LIVE MONITOR")
-                .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton("SIMPAN", (dialog, which) -> {
-                    SharedPreferences.Editor editor = sp.edit();
-                    for (int i = 0; i < keys.length; i++) editor.putBoolean(keys[i], checked[i]);
-                    editor.apply();
-                    if (performanceMonitor != null) performanceMonitor.setVisibleMetrics(checked);
-                    status("Susunan monitor disimpan", OK);
-                })
-                .setNegativeButton("BATAL", null)
-                .show();
+
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(0xB8000000);
+        overlay.setClickable(true);
+        overlay.setOnClickListener(v -> closeMonitorSetup());
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(12), dp(12), dp(10));
+        card.setBackground(bg(0xFF202024, 0xFF09090B, 15, 0x66FFFFFF));
+        card.setElevation(dp(12));
+        card.setOnClickListener(v -> { /* consume taps inside the sheet */ });
+
+        TextView heading = txt("KNOX LIVE MONITOR", 12, 0xFFFFFFFF, true);
+        heading.setLetterSpacing(.08f);
+        card.addView(heading);
+        TextView subheading = txt("PILIH METRIK YANG INGIN DITAMPILKAN", 8, 0xFFBDBDC5, true);
+        subheading.setPadding(0, dp(3), 0, dp(8));
+        card.addView(subheading);
+
+        ScrollView optionsScroll = new ScrollView(this);
+        optionsScroll.setFillViewport(false);
+        optionsScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout options = new LinearLayout(this);
+        options.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            CheckBox check = new CheckBox(this);
+            check.setText(labels[i]);
+            check.setTextColor(0xFFF2F2F5);
+            check.setTextSize(10f);
+            check.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            check.setButtonTintList(new android.content.res.ColorStateList(
+                    new int[][]{{android.R.attr.state_checked}, {}},
+                    new int[]{0xFFFFFFFF, 0xFF777780}));
+            check.setMinHeight(dp(38));
+            check.setPadding(dp(4), 0, dp(4), 0);
+            check.setChecked(checked[index]);
+            check.setOnCheckedChangeListener((button, value) -> checked[index] = value);
+            options.addView(check, new LinearLayout.LayoutParams(-1, -2));
+            View separator = new View(this);
+            separator.setBackgroundColor(0x22FFFFFF);
+            options.addView(separator, new LinearLayout.LayoutParams(-1, dp(1)));
+        }
+        optionsScroll.addView(options, new ScrollView.LayoutParams(-1, -2));
+        card.addView(optionsScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout actions = row();
+        TextView cancel = txt("BATAL", 9, 0xFFE5E5EA, true);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(dp(8), dp(11), dp(8), dp(11));
+        cancel.setBackground(bg(0xFF29292E, 0xFF151518, 10, 0x33FFFFFF));
+        cancel.setOnClickListener(v -> closeMonitorSetup());
+        TextView save = txt("SIMPAN", 9, 0xFF08080A, true);
+        save.setGravity(Gravity.CENTER);
+        save.setPadding(dp(8), dp(11), dp(8), dp(11));
+        save.setBackground(bg(0xFFF1F1F4, 0xFFD5D5DB, 10, 0));
+        save.setOnClickListener(v -> {
+            SharedPreferences.Editor editor = sp.edit();
+            for (int i = 0; i < keys.length; i++) editor.putBoolean(keys[i], checked[i]);
+            editor.apply();
+            if (performanceMonitor != null) performanceMonitor.setVisibleMetrics(checked);
+            closeMonitorSetup();
+            if (status != null) status("Susunan monitor disimpan", OK);
+        });
+        actions.addView(cancel, w1(true));
+        actions.addView(save, w1(false));
+        card.addView(actions, mt(8));
+
+        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(-1, -1);
+        cardParams.setMargins(dp(5), dp(5), dp(5), dp(5));
+        overlay.addView(card, cardParams);
+        content.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        monitorSetupOverlay = overlay;
+    }
+
+    private void closeMonitorSetup() {
+        View old = monitorSetupOverlay;
+        monitorSetupOverlay = null;
+        if (old != null && old.getParent() instanceof FrameLayout) {
+            try { ((FrameLayout) old.getParent()).removeView(old); } catch (Throwable ignored) { }
+        }
     }
 
     private void applyPerformanceSample(SystemMonitorEngine.Sample sample) {
         lastMonitorSample = sample;
         if (performanceMonitor != null && performanceMonitor.isAttachedToWindow()) performanceMonitor.setMetrics(sample);
-        if (tCpu != null) tCpu.setText(sample.cpuPercent >= 0 ? sample.cpuPercent + "%" : "N/A");
-        if (tGpu != null) tGpu.setText(sample.gpuPercent >= 0 ? sample.gpuPercent + "%" : "N/A");
-        if (tGameFps != null) tGameFps.setText(sample.gameFps >= 0 ? sample.gameFps + " FPS" : "N/A");
+        if (tCpu != null) tCpu.setText(sample.cpuPercent >= 0
+                ? sample.cpuPercent + "%" + ("KNOX".equals(sample.cpuSource) ? " APP" : "") : "--");
+        if (tGpu != null) tGpu.setText(sample.gpuPercent >= 0 ? sample.gpuPercent + "%" : sample.gpuStatus);
+        if (tGameFps != null) tGameFps.setText(sample.gameFps >= 0 ? sample.gameFps + " FPS" : sample.gameFpsStatus);
         if (sparkCpu != null) sparkCpu.push(sample.cpuPercent);
         if (sparkGpu != null) sparkGpu.push(sample.gpuPercent);
         if (tBat != null && sample.batteryPercent >= 0) tBat.setText(sample.batteryPercent + "%");
