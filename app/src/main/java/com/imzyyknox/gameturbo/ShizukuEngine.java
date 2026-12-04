@@ -258,24 +258,6 @@ final class ShizukuEngine {
         return new Result(done ? 0 : 1, r.stdout.replace("HARDEN_DONE", "").trim(), r.stderr);
     }
 
-    /** Read Android logical/physical display size through the Shizuku shell. */
-    static Result readDisplaySize() throws Exception {
-        return execute(new String[]{"wm", "size"}, 7000);
-    }
-
-    /** Apply a bounded logical display size. This affects the whole display, not one game's texture assets. */
-    static Result setDisplaySize(int width, int height) throws Exception {
-        if (width < 320 || width > 4320 || height < 480 || height > 7680) {
-            throw new IllegalArgumentException("Resolusi layar di luar batas aman");
-        }
-        return execute(new String[]{"wm", "size", width + "x" + height}, 9000);
-    }
-
-    /** Remove WindowManager's size override and return to the device's native display size. */
-    static Result resetDisplaySize() throws Exception {
-        return execute(new String[]{"wm", "size", "reset"}, 9000);
-    }
-
     /** Add or remove one selected game from Android's persistent Doze allowlist. */
     static Result setDeviceIdleWhitelist(String packageName, boolean enabled) throws Exception {
         String pkg = validatePackage(packageName);
@@ -309,6 +291,41 @@ final class ShizukuEngine {
     static Result grantSecureSettings(String packageName) throws Exception {
         String pkg = validatePackage(packageName);
         return execute(new String[]{"pm", "grant", pkg, "android.permission.WRITE_SECURE_SETTINGS"}, 9000);
+    }
+
+    /** Read ANGLE's package/driver mapping. These commands run as the Shizuku shell user. */
+    static Result readAngleGlobalSetting(String key) throws Exception {
+        if (!("angle_gl_driver_selection_pkgs".equals(key)
+                || "angle_gl_driver_selection_values".equals(key))) {
+            throw new IllegalArgumentException("ANGLE setting tidak diizinkan");
+        }
+        return execute(new String[]{"settings", "get", "global", key}, 7000);
+    }
+
+    /** Write only the two documented per-package ANGLE selection settings. */
+    static Result writeAngleGlobalSetting(String key, String value) throws Exception {
+        if (!("angle_gl_driver_selection_pkgs".equals(key)
+                || "angle_gl_driver_selection_values".equals(key))) {
+            throw new IllegalArgumentException("ANGLE setting tidak diizinkan");
+        }
+        if (value == null || value.length() > 24000 || value.contains("\n") || value.contains("\r")) {
+            throw new IllegalArgumentException("Nilai ANGLE setting tidak valid");
+        }
+        return execute(new String[]{"settings", "put", "global", key, value}, 9000);
+    }
+
+    /** Set ANGLE's Vulkan texture-sampling feature overrides. They are read when ANGLE initializes. */
+    static Result setAngleTextureFeatureOverrides() throws Exception {
+        return execute(new String[]{"setprop", "debug.angle.feature_overrides_enabled",
+                "forceNearestFiltering:forceNearestMipFiltering:forceTextureLodOffset4"}, 7000);
+    }
+
+    static Result readAngleTextureFeatureOverrides() throws Exception {
+        return execute(new String[]{"getprop", "debug.angle.feature_overrides_enabled"}, 7000);
+    }
+
+    static Result readAngleSupportProperty() throws Exception {
+        return execute(new String[]{"getprop", "ro.gfx.angle.supported"}, 7000);
     }
 
     private static Process newRemoteProcess(String[] command) throws Exception {

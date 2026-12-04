@@ -77,7 +77,7 @@ import java.util.Map;
 import rikka.shizuku.Shizuku;
 
 /**
- * IMZYY KNOX Game Turbo v9.1.4 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
+ * IMZYY KNOX Game Turbo v9.1.6 - floating performance hub monokrom dengan navigasi vertikal. Semua fitur jalan langsung dari sini.
  * Posisi bubble dan panel selalu sinkron dan tersimpan (tidak balik ke posisi lama),
  * dan hub dibuat hemat RAM supaya tidak di-kill / reload.
  */
@@ -149,13 +149,18 @@ public class FloatingService extends Service {
     private boolean loadingApps = false;
     private boolean foregroundReady;
     private final ArrayList<AppRow> lastRows = new ArrayList<>();
-    private final Shizuku.OnBinderReceivedListener shizukuBinderReceived = () -> ui.post(() -> { refreshShizukuState(); hardenSelfAsync(false); });
+    private final Shizuku.OnBinderReceivedListener shizukuBinderReceived = () -> ui.post(() -> {
+        refreshShizukuState(); hardenSelfAsync(false); AngleEngine.scheduleAutoApply(FloatingService.this);
+    });
     private final Shizuku.OnBinderDeadListener shizukuBinderDead = () -> ui.post(this::refreshShizukuState);
     private final Shizuku.OnRequestPermissionResultListener shizukuPermissionListener = (requestCode, grantResult) -> ui.post(() -> {
         if (requestCode == ShizukuEngine.REQUEST_CODE) {
             refreshShizukuState();
             status(grantResult == PackageManager.PERMISSION_GRANTED ? "Shizuku diizinkan" : "Izin Shizuku ditolak", grantResult == PackageManager.PERMISSION_GRANTED ? OK : WARN);
-            if (grantResult == PackageManager.PERMISSION_GRANTED) hardenSelfAsync(false);
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                hardenSelfAsync(false);
+                AngleEngine.scheduleAutoApply(FloatingService.this);
+            }
         }
     });
 
@@ -379,6 +384,7 @@ public class FloatingService extends Service {
         ServiceRecovery.scheduleWatchdog(this);
         ui.postDelayed(overlayWatchdog, 4500);
         ui.postDelayed(() -> hardenSelfAsync(false), 3500);
+        ui.postDelayed(() -> AngleEngine.scheduleAutoApply(FloatingService.this), 4200);
         ui.postDelayed(foregroundGameMonitor, 2800);
         ui.post(performanceSampler);
         if (sp.getBoolean("panel_open", false) && Settings.canDrawOverlays(this)) ui.postDelayed(this::openPanel, 300);
@@ -1536,23 +1542,20 @@ public class FloatingService extends Service {
         c.addView(tr, mt(4));
         scanTouch(touchInfo);
 
-        c.addView(title("GRAPHIC PIXEL BY IMZYY • POTATO RENDER"), mt(12));
-        c.addView(note("Mode render pixel menurunkan resolusi logis layar melalui Shizuku. Game benar-benar digambar pada resolusi lebih rendah lalu dibentangkan oleh sistem. Efek berlaku untuk SELURUH layar Android, bukan hanya satu game."), mt(3));
+        c.addView(title("GRAPHIC PIXEL BY IMZYY • TEXTURE PACK STUDIO"), mt(12));
+        c.addView(note("Buat tekstur potato / block-pixel dari resource pack milikmu. Pilih pack Minecraft Java (.zip) atau Bedrock (.mcpack), lalu KNOX memproses PNG di folder textures/ tanpa mengubah resolusi atau rasio layar HP."), mt(3));
         GraphicPixelPreviewView preview = new GraphicPixelPreviewView(this);
         LinearLayout.LayoutParams pv = new LinearLayout.LayoutParams(-1, dp(142)); pv.topMargin = dp(10);
         c.addView(preview, pv);
         LinearLayout labels = row();
-        TextView normal = txt("NATIVE RENDER", 8, MUTE, true); normal.setGravity(Gravity.CENTER);
-        TextView pixel = txt("POTATO PIXEL", 8, CY, true); pixel.setGravity(Gravity.CENTER);
+        TextView normal = txt("SOURCE TEXTURE", 8, MUTE, true); normal.setGravity(Gravity.CENTER);
+        TextView pixel = txt("PIXELATED TEXTURE", 8, CY, true); pixel.setGravity(Gravity.CENTER);
         labels.addView(normal, w1(true)); labels.addView(pixel, w1(false)); c.addView(labels, mt(4));
-
-        final TextView renderState = txt(PixelRenderEngine.currentState(sp), 9, sp.getBoolean("pixel_render_original_saved", false) ? OK : MUTE, true);
-        c.addView(renderState, mt(8));
-        c.addView(title("RENDER SCALE • LOGICAL DISPLAY"), mt(10));
-        chips(c, "pixel_render_scale", new String[]{"90%", "80%", "67%", "50%"});
-        btn1(c, "APPLY POTATO RENDER", () -> applyPixelResolution(renderState));
-        btn1(c, "RESTORE NATIVE RESOLUTION", () -> restorePixelResolution(renderState));
-        c.addView(note("90% = ringan • 80% = seimbang • 67% = pixel terlihat • 50% = sangat potato. Perubahan resolusi memengaruhi seluruh UI dan aplikasi, bukan hanya tekstur game. Gunakan RESTORE setelah selesai bermain."), mt(5));
+        btn1(c, "OPEN PIXEL TEXTURE STUDIO", () -> {
+            try { startActivity(new Intent(this, TexturePackStudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+            catch (Throwable e) { status("PIXEL STUDIO TIDAK DAPAT DIBUKA", WARN); }
+        });
+        c.addView(note("JAVA: ekspor ZIP lalu pasang ke folder resourcepacks pada instance Zalith / Mojo / Pojav. BEDROCK: ekspor MCPACK lalu impor ke Minecraft. Game Android lain memerlukan dukungan GPU layer pada aplikasi dan sistem; tidak ada injeksi universal pada stock Android."), mt(5));
 
         c.addView(title("PIXEL ACCENT OVERLAY • OPTIONAL"), mt(12));
         final TextView artState = txt(sp.getBoolean("pixel_overlay", false) ? "ART OVERLAY AKTIF" : "ART OVERLAY NONAKTIF", 9, sp.getBoolean("pixel_overlay", false) ? OK : MUTE, true);
@@ -1579,61 +1582,7 @@ public class FloatingService extends Service {
         pixelToggleRow(c, "pixel_dither", "DITHER / CHECKER", false);
         pixelToggleRow(c, "pixel_scanlines", "SCANLINES", false);
         pixelToggleRow(c, "pixel_edge_light", "EDGE HIGHLIGHT", false);
-        c.addView(note("ART OVERLAY hanya efek dekoratif tambahan. POTATO RENDER di atas adalah bagian yang menurunkan resolusi render sistem secara nyata."), mt(5));
-    }
-
-    private void applyPixelResolution(TextView stateView) {
-        if (!ShizukuEngine.isRunning()) {
-            status("Jalankan Shizuku dahulu untuk Potato Render", WARN);
-            requestShizukuPermission();
-            return;
-        }
-        if (!ShizukuEngine.hasPermission()) {
-            status("Izinkan Shizuku untuk mengubah resolusi render", WARN);
-            requestShizukuPermission();
-            return;
-        }
-        final int[] scales = {90, 80, 67, 50};
-        int idx = Math.max(0, Math.min(scales.length - 1, sp.getInt("pixel_render_scale", 0)));
-        int percent = scales[idx];
-        status("MENERAPKAN POTATO RENDER " + percent + "%…", WARN);
-        new Thread(() -> {
-            try {
-                String result = PixelRenderEngine.apply(sp, percent);
-                ui.post(() -> {
-                    if (stateView != null) { stateView.setText(PixelRenderEngine.currentState(sp)); stateView.setTextColor(OK); }
-                    status(result, OK);
-                });
-            } catch (Throwable error) {
-                ui.post(() -> status("POTATO RENDER GAGAL: " + safeMessage(error), WARN));
-            }
-        }, "knox-pixel-render-apply").start();
-    }
-
-    private void restorePixelResolution(TextView stateView) {
-        if (!ShizukuEngine.isRunning() || !ShizukuEngine.hasPermission()) {
-            status("Shizuku diperlukan untuk mengembalikan resolusi asli", WARN);
-            requestShizukuPermission();
-            return;
-        }
-        status("MENGEMBALIKAN RESOLUSI ASLI…", WARN);
-        new Thread(() -> {
-            try {
-                String result = PixelRenderEngine.restore(sp);
-                ui.post(() -> {
-                    if (stateView != null) { stateView.setText(PixelRenderEngine.currentState(sp)); stateView.setTextColor(MUTE); }
-                    status(result, OK);
-                });
-            } catch (Throwable error) {
-                ui.post(() -> status("RESTORE GAGAL: " + safeMessage(error), WARN));
-            }
-        }, "knox-pixel-render-restore").start();
-    }
-
-    private String safeMessage(Throwable error) {
-        String message = error == null ? null : error.getMessage();
-        if (message == null || message.trim().isEmpty()) return error == null ? "error" : error.getClass().getSimpleName();
-        return message.length() > 180 ? message.substring(0, 180) : message;
+        c.addView(note("ART OVERLAY adalah dekorasi layar. Perubahan tekstur game dibuat melalui PIXEL TEXTURE STUDIO dari resource pack Java / Bedrock yang dipilih pengguna."), mt(5));
     }
 
     private void pixelToggleRow(LinearLayout parent, String key, String label, boolean defaultValue) {

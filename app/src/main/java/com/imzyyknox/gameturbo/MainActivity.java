@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
         permBox.setPadding(dp(6), dp(6), dp(6), dp(6));
         root.addView(permBox);
 
-        TextView foot = txt("IMZYY KNOX  •  v9.1.4  •  " + AndroidDeviceInfo.label().toUpperCase(Locale.ROOT), 10, 0xFF6E6E75, false);
+        TextView foot = txt("IMZYY KNOX  •  v9.1.6  •  " + AndroidDeviceInfo.label().toUpperCase(Locale.ROOT), 10, 0xFF6E6E75, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(26), 0, 0);
         root.addView(foot);
@@ -183,6 +183,7 @@ public class MainActivity extends Activity {
         galaxyBackground.post(() -> spinGalaxy(galaxyBackground));
         ArrayList<GameDetector.Game> detected = GameDetector.detect(this);
         GameDetector.mergeIntoGameList(this, detected);
+        AngleEngine.scheduleAutoApply(this);
         renderGames(); renderDetectedGames(); renderPerms();
     }
 
@@ -295,7 +296,11 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private void saveGames(List<String> l) { sp.edit().putString("game_pkgs", android.text.TextUtils.join(",", l)).putString("saved_game_package", l.isEmpty() ? "" : l.get(0)).apply(); }
+    private void saveGames(List<String> l) {
+        sp.edit().putString("game_pkgs", android.text.TextUtils.join(",", l))
+                .putString("saved_game_package", l.isEmpty() ? "" : l.get(0)).apply();
+        AngleEngine.scheduleAutoApply(this);
+    }
 
     private void renderGames() {
         if (gameBox == null) return;

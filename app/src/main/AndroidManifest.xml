@@ -23,7 +23,7 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:name=".App" android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.1.4" android:usesCleartextTraffic="false">
+    <application android:name=".App" android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.1.6" android:usesCleartextTraffic="false">
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -42,6 +42,15 @@
                 <action android:name="com.imzyyknox.gameturbo.RESTORE_FLOATING_SERVICE" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".PackageChangeReceiver" android:enabled="true" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_ADDED" />
+                <action android:name="android.intent.action.PACKAGE_REMOVED" />
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </receiver>
+        <activity android:name=".TexturePackStudioActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity android:name=".VoiceStudioActivity" android:exported="false"/>
         <activity android:name=".GameProfileActivity" android:exported="false"/>
         <activity android:name=".CacheControlActivity" android:exported="false"/>

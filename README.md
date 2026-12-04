@@ -1,13 +1,25 @@
-# IMZYY KNOX GAME TURBO v9.1.4 — POTATO RENDER
+# IMZYY KNOX GAME TURBO v9.1.6 — AUTO ANGLE GAME INTEGRATION
 
-## Graphic Pixel / Potato Render
-- Replaces the misleading decorative overlay as the primary control with a Shizuku-backed `wm size` logical display-resolution mode.
-- Presets: 90%, 80%, 67%, and 50%. The whole Android display is affected while the mode is active, not only one game.
-- Saves the physical native resolution and any pre-existing WindowManager override, and provides a restore action.
-- A secondary decorative ART overlay remains optional and is clearly labelled separately.
-- The preview compares a native scene against a true low-resolution nearest-neighbour pixel sample.
-- This mode makes the rendered game image visibly lower-resolution / potato-style; it does not replace texture assets or inject a shader into the game's internal renderer. Exact nearest-neighbour texture filtering inside a game still requires game/renderer-specific support.
-- Requires active Shizuku permission. Always use RESTORE NATIVE RESOLUTION after the gaming session. If the app is removed while a display override is active, the user may need to restore it from the app or Android shell.
+## Graphic Pixel by Imzyy
+- Removes the old `wm size` Potato Render control. KNOX no longer changes the phone's logical display resolution or aspect ratio for this feature.
+- Adds a local SAF-based Pixel Texture Studio for user-selected Minecraft Java `.zip` resource packs / version `client.jar` archives and Minecraft Bedrock `.mcpack` resource packs.
+- Converts PNG textures inside `textures/` paths using nearest-neighbor downscale/upscale, preserving each texture's original dimensions and alpha channel. The source archive is never modified.
+- Java output keeps `pack.mcmeta` and only exports resource-pack content (`assets/`, `overlays/`, `pack.mcmeta`, optional `pack.png`). A selected version `client.jar` can therefore be converted without copying Java classes or META-INF files. Output can be copied through SAF to the selected instance `resourcepacks` folder used by Zalith / Mojo / Pojav. The user still activates the pack inside Minecraft.
+- Bedrock output keeps `manifest.json`, regenerates pack/module UUIDs to avoid colliding with the source pack, and exports `.mcpack` for import into the official Bedrock app.
+- Pixel block strengths: 2x, 3x, 4x, 6x, and 8x.
+- TGA and non-PNG formats are preserved unchanged. Only PNG texture files from the user-supplied pack are transformed. For a full vanilla conversion, the user must select a full texture/resource pack containing those vanilla textures; KNOX does not extract proprietary assets from the game APK.
+- The studio does not inject a post-processing shader into arbitrary Minecraft/game processes. Java resource packs replace texture assets; they do not pixelate every rendered frame or UI element.
+
+## Launcher and platform support
+- Java launcher targets: Zalith Launcher 2, legacy Zalith Launcher, MojoLauncher / MJLauncher, and Pojav-compatible launchers. The output pack is launcher-instance-compatible when imported into the selected instance's `resourcepacks` folder.
+- Bedrock target: official Minecraft Bedrock Android via `.mcpack` import. The pack uses Bedrock `manifest.json` structure.
+- Other Android games: universal GPU post-processing is not promised on stock Android. External GLES layers require the target app to opt in through its manifest, be debuggable, or run on a userdebug/root-enabled system. A normal Game Turbo app cannot add the target app's manifest opt-in. Unsupported games are not shown as pixel-render active.
+- No display-wide `wm size`, no fake shader status, and no Accessibility dependency are used by Pixel Texture Studio.
+
+## Source pack formats
+- Java Edition resource packs are ZIP archives identified by `pack.mcmeta` and contain textures under `assets/<namespace>/textures/`.
+- Bedrock Edition resource packs use `manifest.json` and texture files under `textures/`. The two pack layouts are different and are processed as separate formats.
+- Always keep the original resource pack as a backup. Activate the exported pack manually in the target Minecraft profile/world.
 
 # Previous release: IMZYY KNOX GAME TURBO v9.1.3 — FX Manual Opt-In & Graphic Pixel Block Engine
 
@@ -324,3 +336,8 @@ Build and device testing are still required. Game FPS can be unavailable for Vul
 - Game FPS sampling uses HWUI frame stats and falls back to per-layer SurfaceFlinger latency for native SurfaceView renderers.
 - Home monitor reports game-selection/permission/renderer state instead of the generic N/A label.
 - Monitor Setup is rendered inside the floating panel rather than showing an AlertDialog from a Service context.
+
+
+## v9.1.6 Automatic ANGLE Game Integration
+
+KNOX silently auto-detects Android game-category packages and configures the documented per-package ANGLE driver selection when Shizuku shell permission is available. It also applies the requested ANGLE Vulkan texture feature overrides. See `ANGLE_AUTO_GAME_INTEGRATION.md` for limitations and recovery notes. Native Vulkan applications do not pass through ANGLE.
