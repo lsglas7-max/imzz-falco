@@ -125,6 +125,8 @@ public class FloatingService extends Service {
     private volatile String lastFpsPackage = "";
     private volatile int lastGameFps = -1;
     private volatile boolean lowMemoryMode;
+    // FX overlays are session-opt-in: they must not pop up when the main Game Turbo panel starts.
+    private volatile boolean fxSessionActivated;
     private volatile long lastGameFpsQueryAt;
     private SystemMonitorEngine.Sample lastMonitorSample;
     private View barFill, barRest;
@@ -173,9 +175,9 @@ public class FloatingService extends Service {
                 return;
             }
             if (sp.getBoolean("pixel_overlay", false) && (pixelOverlay == null || !pixelOverlay.isAttachedToWindow())) showPixelOverlay();
-            if (sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)
+            if (fxSessionActivated && sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)
                     && (arcadeFxBubble == null || !arcadeFxBubble.isAttachedToWindow())) showArcadeFxBubble();
-            if (sp.getBoolean("fx_whip_visible", false) && !sp.getBoolean("fx_hidden", false)
+            if (fxSessionActivated && sp.getBoolean("fx_whip_visible", false) && !sp.getBoolean("fx_hidden", false)
                     && (arcadeFxWhip == null || !arcadeFxWhip.isAttachedToWindow()))
                 showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
             if (sp.getBoolean("monitor_overlay_enabled", false)
@@ -298,9 +300,12 @@ public class FloatingService extends Service {
         if (sp.getBoolean("pixel_overlay", false)) showPixelOverlay();
         showBubble();
         if (sp.getBoolean("magnifier_active", false)) showMagnifierHideControl();
-        if (!sp.contains("fx_enabled")) sp.edit().putBoolean("fx_enabled", true).apply();
-        if (!sp.contains("fx_whip_user_hidden")) sp.edit().putBoolean("fx_whip_user_hidden", false).apply();
-        if (sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)) showArcadeFxBubble();
+        // FX is deliberately not spawned during the first floating-window startup.
+        // Users activate it from TOOLS > TAMPILKAN FX; the watchdog only restores it
+        // after an unexpected detach during this same active session.
+        if (!sp.contains("fx_enabled")) sp.edit().putBoolean("fx_enabled", false).apply();
+        if (!sp.contains("fx_whip_user_hidden")) sp.edit().putBoolean("fx_whip_user_hidden", true).apply();
+        fxSessionActivated = false;
         if (sp.getBoolean("monitor_overlay_enabled", false)) showPerformanceMonitorOverlay();
         ServiceRecovery.scheduleWatchdog(this);
         ui.postDelayed(overlayWatchdog, 4500);
@@ -389,6 +394,7 @@ public class FloatingService extends Service {
         ui.removeCallbacks(recoveryHealthy);
         ui.removeCallbacks(foregroundGameMonitor);
         ui.removeCallbacks(performanceSampler);
+        fxSessionActivated = false;
         removePerformanceMonitorOverlay(false);
         removePixelOverlay();
         removeActivationBanner();
@@ -1182,7 +1188,8 @@ public class FloatingService extends Service {
     }
 
     private void showArcadeFxBubble() {
-        if (wm == null || !Settings.canDrawOverlays(this)) { status("Izinkan overlay untuk Neon Spark", WARN); return; }
+        if (wm == null || !Settings.canDrawOverlays(this)) { status("Izinkan overlay untuk Galaxy FX", WARN); return; }
+        fxSessionActivated = true;
         boolean restoringAllFx = sp.getBoolean("fx_hidden", false);
         SharedPreferences.Editor fxEditor = sp.edit()
                 .putBoolean("fx_enabled", true)
@@ -1236,7 +1243,7 @@ public class FloatingService extends Service {
         box.setElevation(dp(12));
         TextView head = txt("GALAXY FX  /  SKIN", 9, 0xFFFFFFFF, true);
         box.addView(head);
-        box.addView(txt("SWIPE UNTUK MAIN  •  TAHAN 650MS + GESER = PINDAH", 7, MUTE, false), mt(2));
+        box.addView(txt("SWIPE UNTUK MAIN  •  TAHAN DIAM 650MS, LALU GESER = PINDAH", 7, MUTE, false), mt(2));
         String[] skins = {"GALAXY • SWOOSH", "GOLD • SWOOSH", "ICE • SWOOSH", "SHADOW • SWOOSH"};
         for (int i = 0; i < skins.length; i++) {
             final int skin = i;
@@ -1293,16 +1300,25 @@ public class FloatingService extends Service {
         whip.setOnTouchListener(new View.OnTouchListener() {
             int startX, startY;
             float downX, downY, lastX, lastY, velocityX, velocityY;
-            long downAt, lastAt;
-            boolean reposition, swiping;
+            long lastAt;
+            boolean pointerDown, repositionArmed, reposition, swiping;
+            final Runnable armReposition = () -> {
+                // A deliberate stationary hold arms moving the overlay. A normal swipe,
+                // even a slow one, remains an animation gesture rather than a move gesture.
+                if (pointerDown && !swiping) repositionArmed = true;
+            };
             @Override public boolean onTouch(View v, MotionEvent e) {
                 EnergyRibbonView ribbon = (EnergyRibbonView) v;
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        pointerDown = true;
                         startX = fxWhipParams.x; startY = fxWhipParams.y;
                         downX = lastX = e.getRawX(); downY = lastY = e.getRawY();
-                        downAt = lastAt = e.getEventTime();
-                        velocityX = velocityY = 0f; reposition = false; swiping = false;
+                        lastAt = e.getEventTime();
+                        velocityX = velocityY = 0f;
+                        repositionArmed = reposition = swiping = false;
+                        ui.removeCallbacks(armReposition);
+                        ui.postDelayed(armReposition, 650L);
                         return true;
                     case MotionEvent.ACTION_MOVE: {
                         float rawX = e.getRawX(), rawY = e.getRawY();
@@ -1312,15 +1328,14 @@ public class FloatingService extends Service {
                         velocityX = stepX * 1000f / dt;
                         velocityY = stepY * 1000f / dt;
                         float travel = (float) Math.hypot(dx, dy);
-                        if (!reposition && e.getEventTime() - downAt >= 650L && travel > dp(14)) reposition = true;
+                        if (!reposition && repositionArmed && travel > dp(14)) reposition = true;
                         if (reposition) {
                             fxWhipParams.x = clamp(startX + (int) dx, 0, Math.max(0, sw() - dp(232)));
                             fxWhipParams.y = clamp(startY + (int) dy, 0, Math.max(0, sh() - dp(164)));
                             try { wm.updateViewLayout(arcadeFxWhip, fxWhipParams); } catch (Throwable ignored) { }
-                            ribbon.updateGesture(dx, dy, velocityX, velocityY);
-                        } else if (travel > dp(5)) {
-                            // The ribbon reacts during the swipe. No separate tap/click is required.
+                        } else if (travel > dp(4)) {
                             swiping = true;
+                            ui.removeCallbacks(armReposition);
                             ribbon.updateGesture(dx, dy, velocityX, velocityY);
                         }
                         lastX = rawX; lastY = rawY; lastAt = e.getEventTime();
@@ -1328,12 +1343,14 @@ public class FloatingService extends Service {
                     }
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
+                        ui.removeCallbacks(armReposition);
+                        pointerDown = false;
                         if (reposition) {
                             sp.edit().putInt("fx_whip_x", fxWhipParams.x)
                                     .putInt("fx_whip_y", fxWhipParams.y).apply();
                             ribbon.releaseGesture(velocityX, velocityY);
-                        } else if (e.getActionMasked() == MotionEvent.ACTION_UP && swiping
-                                && Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > dp(13)) {
+                        } else if (e.getActionMasked() == MotionEvent.ACTION_UP && swiping) {
+                            ribbon.releaseGesture(velocityX, velocityY);
                             swingArcadeFxWhip(sp.getInt("fx_skin", selectedSkin), velocityX, velocityY);
                         } else {
                             ribbon.releaseGesture(0f, 0f);
@@ -1400,6 +1417,7 @@ public class FloatingService extends Service {
     }
 
     private void hideArcadeFxBubble() {
+        fxSessionActivated = false;
         sp.edit().putBoolean("fx_hidden", true).putBoolean("fx_whip_visible", false).putBoolean("fx_whip_user_hidden", true).apply();
         removeArcadeFxMenu(); hideArcadeFxWhip();
         View old = arcadeFxBubble; arcadeFxBubble = null; fxParams = null;

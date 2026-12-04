@@ -290,3 +290,12 @@ Build and device testing are still required. Game FPS can be unavailable for Vul
 - Game FPS sampling uses HWUI frame stats and falls back to per-layer SurfaceFlinger latency for native SurfaceView renderers.
 - Home monitor reports game-selection/permission/renderer state instead of the generic N/A label.
 - Monitor Setup is rendered inside the floating panel rather than showing an AlertDialog from a Service context.
+
+
+## v9.1.2 — FX Gesture / Startup Fix
+- FX overlays no longer spawn automatically when the main floating service starts. Users explicitly enable Galaxy FX from the Tools panel.
+- FX watchdog recovery is scoped to the current service session, so it restores an unexpectedly detached FX view without causing FX to pop up on a fresh floating-window startup.
+- Swipe input now always drives the ribbon animation during movement. Repositioning is separated into a stationary 650 ms hold followed by a drag, avoiding the old behavior that misclassified slow/long swipes as window movement.
+- EnergyRibbonView now uses a denser bitmap mesh, a responsive animated light trail, travelling sparks, skin-specific colors, and display-vsync invalidation for smoother motion. Low-memory mode uses a reduced frame cadence.
+- The visual remains a stylized, non-contact galaxy energy effect; it does not model a physical whip.
+- Version bumped to 9.1.2 (versionCode 31). Source-level update; compile and device testing are still required.
