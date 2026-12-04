@@ -17,10 +17,8 @@ public class BootReceiver extends BroadcastReceiver {
         if (!Settings.canDrawOverlays(context)) return;
         Intent service = new Intent(context, FloatingService.class).setAction("RESTORE_AFTER_BOOT");
         try {
-            ServiceRecovery.schedule(context, 25000L);
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service);
             else context.startService(service);
-            ServiceRecovery.scheduleWatchdog(context);
         } catch (RuntimeException e) {
             // A bounded alarm retry may recover from a temporary OEM boot/background restriction.
             ServiceRecovery.scheduleRetryAfterFailure(context);

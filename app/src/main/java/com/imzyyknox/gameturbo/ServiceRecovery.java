@@ -12,30 +12,13 @@ final class ServiceRecovery {
     static final String ACTION_RESTORE = "com.imzyyknox.gameturbo.RESTORE_FLOATING_SERVICE";
     private static final int RETRY_REQUEST = 8612;
     private static final int WATCHDOG_REQUEST = 8613;
-    private static final long WATCHDOG_INTERVAL_MS = 60L * 1000L;
-    private static final long HEARTBEAT_STALE_MS = 35L * 1000L;
-    private static final String HEARTBEAT_KEY = "service_heartbeat_wall_ms";
+    private static final long WATCHDOG_INTERVAL_MS = 10L * 60L * 1000L;
 
     private ServiceRecovery() { }
 
     static boolean shouldRun(Context context) {
         return context.getSharedPreferences("turbo", Context.MODE_PRIVATE).getBoolean("service_enabled", false)
                 && Settings.canDrawOverlays(context);
-    }
-
-    static void touchHeartbeat(Context context) {
-        context.getSharedPreferences("turbo", Context.MODE_PRIVATE).edit()
-                .putLong(HEARTBEAT_KEY, System.currentTimeMillis()).apply();
-    }
-
-    static boolean heartbeatFresh(Context context) {
-        long last = context.getSharedPreferences("turbo", Context.MODE_PRIVATE).getLong(HEARTBEAT_KEY, 0L);
-        long now = System.currentTimeMillis();
-        return last > 0L && now >= last && now - last <= HEARTBEAT_STALE_MS;
-    }
-
-    static void clearHeartbeat(Context context) {
-        context.getSharedPreferences("turbo", Context.MODE_PRIVATE).edit().remove(HEARTBEAT_KEY).apply();
     }
 
     static void schedule(Context context, long delayMs) {

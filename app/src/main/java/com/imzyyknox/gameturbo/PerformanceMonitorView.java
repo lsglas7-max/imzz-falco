@@ -21,8 +21,9 @@ final class PerformanceMonitorView extends View {
     private final int[] historyCpu = new int[18];
     private final int[] historyGpu = new int[18];
     private int historyIndex;
-    private int cpu = -1, gpu = -1, gpuFrequencyMhz = -1, fps = -1, displayHz = -1, battery = -1, thermal = -1;
-    private String cpuSource = "KNOX", gpuStatus = "DRIVER", gpuRenderer = "", fpsStatus = "PILIH GAME";
+    private int cpu = -1, gpu = -1, fps = -1, displayHz = -1, battery = -1, thermal = -1;
+    private String cpuSource = "KNOX", gpuStatus = "SHIZUKU", fpsStatus = "PILIH GAME", gpuName = "";
+    private boolean gpuClockBased;
     private float batteryTemp = Float.NaN, socTemp = Float.NaN;
     private final boolean[] visible = {true, true, true, true, true, true, true, true};
 
@@ -44,8 +45,6 @@ final class PerformanceMonitorView extends View {
         if (sample == null) return;
         cpu = sample.cpuPercent;
         gpu = sample.gpuPercent;
-        gpuFrequencyMhz = sample.gpuFrequencyMhz;
-        gpuRenderer = sample.gpuRenderer == null ? "" : sample.gpuRenderer;
         fps = sample.gameFps;
         displayHz = sample.displayHz;
         battery = sample.batteryPercent;
@@ -54,6 +53,8 @@ final class PerformanceMonitorView extends View {
         thermal = sample.thermalStatus;
         cpuSource = sample.cpuSource;
         gpuStatus = sample.gpuStatus;
+        gpuName = sample.gpuName == null ? "" : sample.gpuName;
+        gpuClockBased = sample.gpuClockBased;
         fpsStatus = sample.gameFpsStatus;
         historyCpu[historyIndex] = cpu;
         historyGpu[historyIndex] = gpu;
@@ -100,14 +101,12 @@ final class PerformanceMonitorView extends View {
         paint.setColor(0x448B8B96);
         canvas.drawRect(9f * d, 28f * d, w - 9f * d, 29f * d, paint);
 
-        String[] labels = {"GAME FPS", "DISPLAY", "SYSTEM CPU",
-                gpu >= 0 ? "GPU LOAD" : gpuFrequencyMhz > 0 ? "GPU CLOCK" : "GPU MODEL",
-                "BATTERY", "SOC TEMP", "BAT TEMP", "THERMAL"};
+        String[] labels = {"GAME FPS", "DISPLAY", "SYSTEM CPU", gpuClockBased ? "GPU CLOCK" : "GPU LOAD", "BATTERY", "SOC TEMP", "BAT TEMP", "THERMAL"};
         String[] values = {
                 fps >= 0 ? fps + " FPS" : fpsStatus,
                 displayHz >= 0 ? displayHz + " Hz" : "--",
                 cpu >= 0 ? cpu + "%" : "--",
-                gpu >= 0 ? gpu + "%" : gpuFrequencyMhz > 0 ? gpuFrequencyMhz + " MHz" : gpuRendererLabel(),
+                gpu >= 0 ? gpu + "%" : !gpuName.isEmpty() ? gpuName : gpuStatus,
                 battery >= 0 ? battery + "%" : "--",
                 !Float.isNaN(socTemp) ? String.format(java.util.Locale.US, "%.1f°C", socTemp) : "SENSOR",
                 !Float.isNaN(batteryTemp) ? String.format(java.util.Locale.US, "%.1f°C", batteryTemp) : "SENSOR",
@@ -133,19 +132,22 @@ final class PerformanceMonitorView extends View {
             String label = labels[i];
             if (i == 2 && "KNOX".equals(cpuSource)) label = "KNOX CPU";
             text(canvas, label, left + 2f * d, top + 9f * d, 6.4f * d, MUTED, true);
-            text(canvas, values[i], left + 2f * d, top + 23f * d, 10f * d, metricColor(i), true);
+            fitText(canvas, values[i], left + 2f * d, top + 23f * d, 10f * d, cellW - 4f * d, metricColor(i));
             if (i == 2 || i == 3) drawMiniBars(canvas, left + 2f * d, top + 27f * d, cellW - 12f * d, 7f * d, i == 2 ? historyCpu : historyGpu, d);
         }
         if (isAttachedToWindow()) postInvalidateDelayed(420L);
     }
 
-    private String gpuRendererLabel() {
-        if (gpuRenderer != null && !gpuRenderer.isEmpty()) {
-            String value = gpuRenderer.replace("ANGLE", "").trim();
-            if (value.length() > 15) value = value.substring(0, 15);
-            return value;
+    /** Teks nilai mengecil sampai muat di selnya, supaya tidak menimpa kolom di sebelahnya. */
+    private void fitText(Canvas canvas, String value, float x, float baseline, float maxSize, float maxWidth, int color) {
+        float size = maxSize;
+        paint.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
+        paint.setTextSize(size);
+        while (size > 5.5f * getResources().getDisplayMetrics().density && paint.measureText(value) > maxWidth) {
+            size -= 0.5f * getResources().getDisplayMetrics().density;
+            paint.setTextSize(size);
         }
-        return gpuStatus == null || gpuStatus.isEmpty() ? "DRIVER" : gpuStatus;
+        text(canvas, value, x, baseline, size, color, true);
     }
 
     private int visibleIndex(int current) {

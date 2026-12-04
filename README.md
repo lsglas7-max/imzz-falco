@@ -1,4 +1,20 @@
-# IMZYY KNOX GAME TURBO v9.2.2 — Legacy Accessibility Build Fix
+# IMZYY KNOX GAME TURBO v9.1.2 — Tanpa Aksesibilitas, GPU Monitor, Anti Mati
+
+## Upgrade v9.1.2
+- **Aksesibilitas dicopot total.** Layanan IMZYY Cleaner, izin BIND_ACCESSIBILITY_SERVICE, dan fitur Magnifier (yang memang butuh aksesibilitas) dihapus. App tidak lagi muncul di Pengaturan > Aksesibilitas.
+- **Clear cache / Force Stop per aplikasi lewat Shizuku** (`pm clear --cache-only`, `am force-stop`), jalan di latar belakang tanpa membuka halaman Info Aplikasi. Tombol PER APP membersihkan semua aplikasi bercache satu per satu dengan progres di LOG dan tombol BATAL. Tanpa Shizuku, tahan ikon sapu membuka Info Aplikasi untuk hapus manual; BERSIHKAN TUNTAS memakai dialog resmi Android (tekan Hapus sekali).
+- **GPU monitor diperbaiki.** Pembacaan bertingkat: (1) beban GPU dari sysfs yang boleh dibaca aplikasi, (2) beban GPU lewat Shizuku (Adreno `gpu_busy_percentage` dan `gpubusy`, Exynos/Mali `gpu_busy`, `utilization`, devfreq `load`), (3) bila beban terkunci firmware, tampil clock GPU saat ini dibanding maksimum dengan label `GPU CLOCK` / `CLK`, (4) bila tidak ada sama sekali, tampil nama GPU (mis. ADRENO 830), bukan lagi tulisan IZIN. Tile GPU di HOME bisa diketuk untuk meminta izin Shizuku.
+- **CPU sistem sungguhan** lewat satu proses shell (`/proc/stat`) bersama GPU, tiap 2,5 detik, lebih ringan daripada `dumpsys cpuinfo`. Tanpa Shizuku tetap tampil CPU milik app dengan label KNOX CPU.
+- Teks nilai di monitor mengecil otomatis supaya tidak menimpa kolom sebelahnya.
+- **Floating lebih tahan mati.**
+  - Pembacaan sensor hanya jalan saat monitor tampil atau panel HOME terbuka, dan berhenti saat layar mati. Sebelumnya terus jalan di latar belakang.
+  - Error di tugas terjadwal dicatat dan ditahan, tidak lagi mematikan seluruh proses; semua loop pemantau tetap menjadwalkan ulang dirinya.
+  - **KUNCI ANTI-MATI** (SYSTEM): lewat Shizuku, KNOX masuk Doze allowlist, RUN_IN_BACKGROUND diizinkan, dan bucket standby diset aktif. Otomatis tiap 6 jam saat Shizuku aktif.
+  - **KENAPA FLOATING MATI?** (SYSTEM): riwayat penyebab proses mati dari Android (crash, RAM habis, dibunuh sinyal, izin diubah, dll.) plus error terakhir, dengan tombol SALIN LAPORAN.
+
+### Batasan jujur
+Beban GPU dikunci Android 10+ untuk aplikasi biasa; tanpa Shizuku atau adb nilainya tidak bisa dibaca. Nama sensor berbeda tiap chip (Adreno/Exynos/Mali); bila node tidak ada di firmware tertentu, yang tampil adalah clock atau nama GPU.
+
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -290,31 +306,3 @@ Build and device testing are still required. Game FPS can be unavailable for Vul
 - Game FPS sampling uses HWUI frame stats and falls back to per-layer SurfaceFlinger latency for native SurfaceView renderers.
 - Home monitor reports game-selection/permission/renderer state instead of the generic N/A label.
 - Monitor Setup is rendered inside the floating panel rather than showing an AlertDialog from a Service context.
-
-
-## v9.1.2 — FX Gesture / Startup Fix
-- FX overlays no longer spawn automatically when the main floating service starts. Users explicitly enable Galaxy FX from the Tools panel.
-- FX watchdog recovery is scoped to the current service session, so it restores an unexpectedly detached FX view without causing FX to pop up on a fresh floating-window startup.
-- Swipe input now always drives the ribbon animation during movement. Repositioning is separated into a stationary 650 ms hold followed by a drag, avoiding the old behavior that misclassified slow/long swipes as window movement.
-- EnergyRibbonView now uses a denser bitmap mesh, a responsive animated light trail, travelling sparks, skin-specific colors, and display-vsync invalidation for smoother motion. Low-memory mode uses a reduced frame cadence.
-- The visual remains a stylized, non-contact galaxy energy effect; it does not model a physical whip.
-- Version bumped to 9.1.2 (versionCode 31). Source-level update; compile and device testing are still required.
-
-
-## v9.2.1 — Accessibility-free GPU telemetry and floating recovery
-- Removed the AccessibilityService component from the manifest and the app no longer requests Accessibility access. Zoom/magnification controls do not use an AccessibilityService.
-- GPU status now prefers a real GPU utilization counter when readable, then reports GPU clock in MHz, then reports the detected renderer/model. The monitor no longer labels unavailable GPU telemetry as an Accessibility permission problem.
-- Added MediaTek GED and `gpufreq_var_dump` paths for Mali/MTK systems, including Shizuku-shell fallbacks for GPU utilization and frequency when the user has separately enabled Shizuku.
-- For recognized Samsung SM-A075F/SM-A075M and MT6789 identity, the monitor can display the Mali-G57 MC2 hardware model; this is model identity, not live utilization.
-- Hardened EGL renderer discovery and overlay watchdog view attachment so a failed `WindowManager.addView` attempt is logged and retried instead of escaping the watchdog callback.
-- Recovery retries remain armed until the service has entered foreground successfully; a recovery receiver no longer writes a false healthy heartbeat before service creation. Watchdog interval is 60 seconds and heartbeat staleness threshold is 35 seconds, subject to Android alarm/Doze scheduling limits.
-- Explicit STOP remains respected. `START_STICKY`, foreground notification, boot restore, and best-effort recovery are retained. Android Force Stop, OEM battery restrictions, or severe system limits can still prevent restart.
-- Source update. APK compilation and device-specific GPU utilization have not been verified in this environment.
-
-
-## v9.2.2 — Legacy Accessibility resource cleanup
-- Fixed upgrades from older repository copies that retained `app/src/main/res/xml/accessibility_config.xml` after the AccessibilityService was removed.
-- GitHub Actions now removes that obsolete XML before resource processing, preventing AAPT2 from failing on the deleted `@string/cleaner_desc` reference.
-- Added `scripts/cleanup_legacy_accessibility.sh` for local/Termux upgrades; run it after copying the new project over an existing checkout.
-- Confirmed the current manifest has no AccessibilityService declaration or metadata reference. Accessibility remains removed.
-- Version bumped to 9.2.2 (versionCode 35). This is a targeted build-migration fix; other v9.2.1 features are preserved.

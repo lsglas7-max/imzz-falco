@@ -21,11 +21,11 @@ final class SystemMonitorEngine {
     static final class Sample {
         int cpuPercent = -1;
         int gpuPercent = -1;
-        int gpuFrequencyMhz = -1;
-        String gpuRenderer = "";
         int batteryPercent = -1;
         String cpuSource = "KNOX";
-        String gpuStatus = "DRIVER";
+        String gpuStatus = "SHIZUKU";
+        boolean gpuClockBased;
+        String gpuName = "";
         String gameFpsStatus = "PILIH GAME";
         float batteryTempC = Float.NaN;
         float socTempC = Float.NaN;
@@ -38,49 +38,73 @@ final class SystemMonitorEngine {
     private long previousIdle = -1L;
     private long previousAppCpuMs = -1L;
     private long previousAppWallMs = -1L;
-    private long lastRemoteCpuAt;
-    private long lastRemoteGpuAt;
+    private long lastRemoteAt;
+    private long lastDumpsysCpuAt;
+    private long remotePrevTotal = -1L;
+    private long remotePrevIdle = -1L;
     private int cachedRemoteCpu = -1;
-    private int cachedRemoteGpu = -1;
+    private int cachedRemoteGpuLoad = -1;
+    private int cachedRemoteGpuClock = -1;
+    private String gpuNameCache;
 
     synchronized Sample read(Context context) {
         Sample sample = new Sample();
+        boolean shizuku = ShizukuEngine.hasPermission();
         sample.cpuPercent = readCpuPercent();
         sample.cpuSource = "SYSTEM";
-        if (sample.cpuPercent < 0 && ShizukuEngine.hasPermission()) {
+        int gpuLoad = readGpuPercent();
+        int gpuClock = -1;
+
+        // Android 10+ menutup /proc/stat dan sysfs GPU untuk aplikasi biasa, tapi shell (Shizuku) boleh membacanya.
+        // Satu proses shell membaca CPU dan GPU sekaligus, paling cepat tiap 2,5 detik.
+        if (shizuku && (sample.cpuPercent < 0 || gpuLoad < 0)) {
             long now = SystemClock.elapsedRealtime();
-            if (now - lastRemoteCpuAt >= 2500L || lastRemoteCpuAt == 0L) {
-                lastRemoteCpuAt = now;
-                try { cachedRemoteCpu = ShizukuEngine.querySystemCpuPercent(); }
-                catch (Throwable ignored) { cachedRemoteCpu = -1; }
+            if (lastRemoteAt == 0L || now - lastRemoteAt >= 2500L) {
+                lastRemoteAt = now;
+                try {
+                    ShizukuEngine.Stats stats = ShizukuEngine.queryStats();
+                    int cpu = remoteCpuPercent(stats);
+                    if (cpu >= 0) cachedRemoteCpu = cpu;
+                    else if (stats.cpuTotal < 0 && now - lastDumpsysCpuAt >= 5000L) {
+                        lastDumpsysCpuAt = now;
+                        try { cachedRemoteCpu = ShizukuEngine.querySystemCpuPercent(); }
+                        catch (Throwable ignored) { cachedRemoteCpu = -1; }
+                    }
+                    cachedRemoteGpuLoad = stats.gpuLoad;
+                    cachedRemoteGpuClock = stats.gpuClockPct;
+                } catch (Throwable ignored) {
+                    cachedRemoteGpuLoad = -1;
+                    cachedRemoteGpuClock = -1;
+                }
             }
-            sample.cpuPercent = cachedRemoteCpu;
+            if (sample.cpuPercent < 0) sample.cpuPercent = cachedRemoteCpu;
+            if (gpuLoad < 0) gpuLoad = cachedRemoteGpuLoad;
+            gpuClock = cachedRemoteGpuClock;
+        } else if (!shizuku) {
+            remotePrevTotal = -1L;
+            remotePrevIdle = -1L;
+            cachedRemoteCpu = -1;
+            cachedRemoteGpuLoad = -1;
+            cachedRemoteGpuClock = -1;
         }
         if (sample.cpuPercent < 0) {
             sample.cpuPercent = readAppCpuPercent();
             sample.cpuSource = "KNOX";
         }
 
-        sample.gpuRenderer = readGpuRenderer();
-        sample.gpuPercent = readGpuPercent();
-        if (sample.gpuPercent < 0 && ShizukuEngine.hasPermission()) {
-            long now = SystemClock.elapsedRealtime();
-            if (now - lastRemoteGpuAt >= 4000L || lastRemoteGpuAt == 0L) {
-                lastRemoteGpuAt = now;
-                try { cachedRemoteGpu = ShizukuEngine.queryGpuPercent(); }
-                catch (Throwable ignored) { cachedRemoteGpu = -1; }
-            }
-            sample.gpuPercent = cachedRemoteGpu;
+        if (gpuLoad < 0 && gpuClock < 0) gpuClock = readGpuClockPercent();
+        if (gpuLoad >= 0) {
+            sample.gpuPercent = gpuLoad;
+            sample.gpuStatus = "LIVE";
+        } else if (gpuClock >= 0) {
+            // Beban GPU terkunci firmware; clock GPU saat ini dibanding clock maksimum tetap data nyata.
+            sample.gpuPercent = gpuClock;
+            sample.gpuClockBased = true;
+            sample.gpuStatus = "CLOCK";
+        } else {
+            sample.gpuStatus = shizuku ? "TERKUNCI" : "SHIZUKU";
         }
-        sample.gpuFrequencyMhz = readGpuFrequencyMhz();
-        if (sample.gpuFrequencyMhz < 0 && ShizukuEngine.hasPermission()) {
-            try { sample.gpuFrequencyMhz = ShizukuEngine.queryGpuFrequencyMhz(); }
-            catch (Throwable ignored) { sample.gpuFrequencyMhz = -1; }
-        }
-        if (sample.gpuPercent >= 0) sample.gpuStatus = "LIVE";
-        else if (sample.gpuFrequencyMhz > 0) sample.gpuStatus = "FREQ";
-        else if (sample.gpuRenderer != null && !sample.gpuRenderer.isEmpty()) sample.gpuStatus = "MODEL";
-        else sample.gpuStatus = "DRIVER";
+        sample.gpuName = gpuName();
         sample.socTempC = readSocTemperature();
         sample.displayHz = readDisplayHz(context);
 
@@ -100,6 +124,67 @@ final class SystemMonitorEngine {
             if (pm != null && android.os.Build.VERSION.SDK_INT >= 29) sample.thermalStatus = pm.getCurrentThermalStatus();
         } catch (Throwable ignored) { }
         return sample;
+    }
+
+    private int remoteCpuPercent(ShizukuEngine.Stats stats) {
+        if (stats == null || stats.cpuTotal < 0L) return -1;
+        long prevTotal = remotePrevTotal, prevIdle = remotePrevIdle;
+        remotePrevTotal = stats.cpuTotal;
+        remotePrevIdle = stats.cpuIdle;
+        if (prevTotal < 0L) return -1;
+        long deltaTotal = stats.cpuTotal - prevTotal;
+        long deltaIdle = stats.cpuIdle - prevIdle;
+        if (deltaTotal <= 0L) return -1;
+        return clamp(Math.round((1f - (deltaIdle / (float) deltaTotal)) * 100f), 0, 100);
+    }
+
+    /** Nama GPU pendek dari EGL (mis. ADRENO 830), dipakai bila beban GPU tidak bisa dibaca. */
+    private String gpuName() {
+        if (gpuNameCache != null) return gpuNameCache;
+        String name = "";
+        try {
+            String renderer = GpuEngine.info()[0];
+            if (renderer != null && !renderer.startsWith("GPU tidak")) {
+                name = renderer.replace("(TM)", "").replace("Qualcomm", "").replace("ARM", "")
+                        .replace("Samsung", "").replace("Xclipse", "XCLIPSE").trim().toUpperCase(Locale.ROOT);
+                if (name.length() > 14) name = name.substring(0, 14).trim();
+            }
+        } catch (Throwable ignored) { }
+        gpuNameCache = name;
+        return name;
+    }
+
+    /** Clock GPU sekarang dibanding maksimum (persen) dari node yang boleh dibaca aplikasi; -1 bila terkunci. */
+    private int readGpuClockPercent() {
+        int value = readFreqPair("/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq", "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq");
+        if (value >= 0) return value;
+        value = readFreqPair("/sys/class/kgsl/kgsl-3d0/gpuclk", "/sys/class/kgsl/kgsl-3d0/max_gpuclk");
+        if (value >= 0) return value;
+        value = readFreqPair("/sys/kernel/gpu/gpu_clock", "/sys/kernel/gpu/gpu_max_clock");
+        if (value >= 0) return value;
+        File[] nodes = new File("/sys/class/devfreq").listFiles();
+        if (nodes != null) {
+            for (File node : nodes) {
+                String name = node.getName().toLowerCase(Locale.ROOT);
+                if (!name.contains("gpu") && !name.contains("mali") && !name.contains("kgsl") && !name.contains("ged")) continue;
+                value = readFreqPair(new File(node, "cur_freq").getAbsolutePath(), new File(node, "max_freq").getAbsolutePath());
+                if (value >= 0) return value;
+            }
+        }
+        return -1;
+    }
+
+    private int readFreqPair(String curPath, String maxPath) {
+        long cur = readLong(curPath), max = readLong(maxPath);
+        if (cur <= 0L || max <= 0L) return -1;
+        return clamp(Math.round(cur * 100f / max), 0, 100);
+    }
+
+    private long readLong(String path) {
+        String line = readFirstLine(new File(path));
+        if (line == null) return -1L;
+        try { return Long.parseLong(line.trim().split("\\s+")[0]); }
+        catch (Throwable ignored) { return -1L; }
     }
 
     private int readCpuPercent() {
@@ -151,16 +236,37 @@ final class SystemMonitorEngine {
     private int readGpuPercent() {
         String[] direct = {
                 "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+                "/sys/kernel/gpu/gpu_busy",
+                "/sys/kernel/gpu/gpu_load",
                 "/sys/class/misc/mali0/device/utilization",
                 "/sys/class/misc/mali0/device/utilisation",
                 "/sys/kernel/ged/hal/gpu_utilization",
-                "/sys/kernel/ged/hal/gpu_loading",
                 "/sys/devices/platform/13000000.mali/utilization",
                 "/sys/devices/platform/soc/13000000.mali/utilization"
         };
         for (String path : direct) {
             int value = readPercent(path);
             if (value >= 0) return value;
+        }
+
+        // Adreno: gpubusy berisi "busy total" selama interval terakhir.
+        String busy = readFirstLine(new File("/sys/class/kgsl/kgsl-3d0/gpubusy"));
+        if (busy != null) {
+            try {
+                String[] f = busy.trim().split("\\s+");
+                if (f.length >= 2) {
+                    long b = Long.parseLong(f[0]), t = Long.parseLong(f[1]);
+                    if (t > 0L && b >= 0L) return clamp(Math.round(b * 100f / t), 0, 100);
+                }
+            } catch (Throwable ignored) { }
+        }
+        File[] platform = new File("/sys/devices/platform").listFiles();
+        if (platform != null) {
+            for (File node : platform) {
+                if (!node.getName().toLowerCase(Locale.ROOT).contains("mali")) continue;
+                int value = readPercent(new File(node, "utilization").getAbsolutePath());
+                if (value >= 0) return value;
+            }
         }
 
         File devfreq = new File("/sys/class/devfreq");
@@ -184,103 +290,13 @@ final class SystemMonitorEngine {
         try (BufferedReader reader = new BufferedReader(new FileReader(path))) {
             String line = reader.readLine();
             if (line == null) return -1;
-            Matcher ratio = Pattern.compile("(\\d+)\\s*/\\s*(\\d+)").matcher(line);
-            if (ratio.find()) {
-                long current = Long.parseLong(ratio.group(1));
-                long maximum = Long.parseLong(ratio.group(2));
-                if (maximum > 0L && current >= 0L && current <= maximum) {
-                    return clamp(Math.round(current * 100f / maximum), 0, 100);
-                }
-            }
-            Matcher percent = Pattern.compile("(-?\\d+)\\s*%").matcher(line);
-            if (percent.find()) return clamp(Integer.parseInt(percent.group(1)), 0, 100);
-            Matcher number = Pattern.compile("(-?\\d+)").matcher(line);
-            if (!number.find()) return -1;
-            int value = Integer.parseInt(number.group(1));
-            if (value >= 0 && value <= 100) return value;
-            // Some MediaTek GED nodes use tenths of a percent (e.g. 635 == 63.5%).
-            if (value > 100 && value <= 1000) return clamp(Math.round(value / 10f), 0, 100);
-            return -1;
+            Matcher matcher = Pattern.compile("(-?\\d+)").matcher(line);
+            if (!matcher.find()) return -1;
+            int value = Integer.parseInt(matcher.group(1));
+            return value >= 0 && value <= 100 ? value : -1;
         } catch (Throwable ignored) {
             return -1;
         }
-    }
-
-    private String readGpuRenderer() {
-        try {
-            String[] info = GpuEngine.info();
-            if (info != null && info.length > 0 && info[0] != null) {
-                String value = info[0].trim();
-                if (!value.isEmpty() && !value.equalsIgnoreCase("null")
-                        && !value.toLowerCase(Locale.ROOT).contains("tidak terbaca")) return value;
-            }
-        } catch (Throwable ignored) { }
-        String deviceIdentity = (android.os.Build.MODEL + " " + android.os.Build.PRODUCT + " "
-                + android.os.Build.HARDWARE).toLowerCase(Locale.ROOT);
-        if (deviceIdentity.contains("sm-a075f") || deviceIdentity.contains("sm-a075m")
-                || deviceIdentity.contains("a07xx") || deviceIdentity.contains("mt6789")) {
-            return "Mali-G57 MC2";
-        }
-        return "";
-    }
-
-    /** GPU frequency is a useful non-privileged fallback when load counters are permission-protected. */
-    private int readGpuFrequencyMhz() {
-        String[] direct = {
-                "/sys/class/devfreq/13000000.mali/cur_freq",
-                "/sys/devices/platform/soc/13000000.mali/devfreq/13000000.mali/cur_freq",
-                "/sys/kernel/ged/hal/current_freqency",
-                "/sys/kernel/ged/hal/current_frequency",
-                "/sys/kernel/ged/hal/gpu_cur_freq",
-                "/sys/kernel/ged/hal/gpu_clock",
-                "/sys/class/misc/mali0/device/cur_freq",
-                "/sys/class/misc/mali0/device/clock"
-        };
-        for (String path : direct) {
-            String raw = readFirstLine(new File(path));
-            int value = parseFrequencyMhz(raw);
-            if (value > 0) return value;
-        }
-        String dump = readAll(new File("/proc/gpufreq/gpufreq_var_dump"));
-        if (dump != null) {
-            Matcher current = Pattern.compile("(?i)g_cur_opp_freq\\s*[:=]\\s*(\\d+)").matcher(dump);
-            if (current.find()) {
-                try {
-                    long raw = Long.parseLong(current.group(1));
-                    long mhz = raw >= 100000000L ? raw / 1000000L : raw >= 10000L ? raw / 1000L : raw;
-                    if (mhz >= 50L && mhz <= 3000L) return (int) mhz;
-                } catch (NumberFormatException ignored) { }
-            }
-        }
-        File root = new File("/sys/class/devfreq");
-        File[] nodes = root.listFiles();
-        if (nodes != null) {
-            for (File node : nodes) {
-                String name = node.getName().toLowerCase(Locale.ROOT);
-                if (!name.contains("gpu") && !name.contains("mali") && !name.contains("ged")
-                        && !name.contains("mtk")) continue;
-                String[] files = {"cur_freq", "current_freq", "frequency", "clock"};
-                for (String file : files) {
-                    int value = parseFrequencyMhz(readFirstLine(new File(node, file)));
-                    if (value > 0) return value;
-                }
-            }
-        }
-        return -1;
-    }
-
-    private int parseFrequencyMhz(String raw) {
-        if (raw == null) return -1;
-        Matcher matcher = Pattern.compile("(\\d+)").matcher(raw);
-        if (!matcher.find()) return -1;
-        try {
-            long value = Long.parseLong(matcher.group(1));
-            long mhz;
-            if (value >= 10_000_000L) mhz = value / 1_000_000L;
-            else if (value >= 10_000L) mhz = value / 1_000L;
-            else mhz = value;
-            return mhz >= 50L && mhz <= 3000L ? (int) mhz : -1;
-        } catch (NumberFormatException ignored) { return -1; }
     }
 
 
@@ -320,15 +336,6 @@ final class SystemMonitorEngine {
         } catch (Throwable ignored) {
             return null;
         }
-    }
-
-    private String readAll(File file) {
-        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
-            StringBuilder out = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null && out.length() < 8192) out.append(line).append('\n');
-            return out.toString();
-        } catch (Throwable ignored) { return null; }
     }
 
     private static int readDisplayHz(Context context) {

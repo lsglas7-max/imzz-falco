@@ -166,67 +166,96 @@ final class ShizukuEngine {
         return -1;
     }
 
-    /** Read known GPU utilization nodes through Shizuku shell UID. */
-    static int queryGpuPercent() throws Exception {
-        String script = "for f in "
-                + "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage "
-                + "/sys/class/misc/mali0/device/utilization "
-                + "/sys/class/misc/mali0/device/utilisation "
-                + "/sys/kernel/ged/hal/gpu_utilization "
-                + "/sys/kernel/ged/hal/gpu_loading "
-                + "/sys/devices/platform/13000000.mali/utilization "
-                + "/sys/devices/platform/soc/13000000.mali/utilization "
-                + "/sys/devices/platform/soc/13000000.mali/devfreq/13000000.mali/utilisation; do "
-                + "[ -r \"$f\" ] || continue; v=$(cat \"$f\" 2>/dev/null); "
-                + "case \"$v\" in *[0-9]*) echo \"GPUUTIL:$v\"; exit 0;; esac; done; "
-                + "for d in /sys/class/devfreq/* /sys/devices/platform/soc/*mali*/devfreq/* /sys/devices/platform/*mali*/devfreq/*; do n=${d##*/}; "
-                + "case \"$n\" in *gpu*|*GPU*|*mali*|*Mali*|*ged*|*mfg*) ;; *) continue;; esac; "
-                + "for f in \"$d/gpu_busy_percentage\" \"$d/load\" \"$d/utilization\" \"$d/utilisation\"; do [ -r \"$f\" ] || continue; "
-                + "v=$(cat \"$f\" 2>/dev/null); case \"$v\" in *[0-9]*) echo \"GPUUTIL:$v\"; exit 0;; esac; done; "
-                + "done; exit 1";
-        Result result = execute(new String[]{"sh", "-c", script}, 6000);
-        if (!result.isSuccess()) return -1;
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("GPUUTIL:\\s*(-?[0-9]+)").matcher(result.stdout);
-        if (!matcher.find()) return -1;
-        try {
-            int value = Integer.parseInt(matcher.group(1));
-            if (value > 100 && value <= 1000) value = Math.round(value / 10f); // MTK GED may report tenths.
-            return value >= 0 && value <= 100 ? value : -1;
-        } catch (NumberFormatException ignored) { return -1; }
+    /** Hasil satu kali baca CPU (/proc/stat) dan GPU lewat shell. Nilai -1 berarti tidak tersedia. */
+    static final class Stats {
+        long cpuTotal = -1L, cpuIdle = -1L;
+        int gpuLoad = -1;       // beban GPU sebenarnya (0-100)
+        int gpuClockPct = -1;   // clock GPU saat ini dibanding clock maksimum (0-100), cadangan bila beban terkunci
     }
 
-    /** Read Mali/MediaTek GPU clock. This is a real clock metric, not a fabricated load percentage. */
-    static int queryGpuFrequencyMhz() throws Exception {
-        String script = "for f in "
-                + "/sys/kernel/ged/hal/current_freqency "
-                + "/sys/kernel/ged/hal/current_frequency "
-                + "/sys/kernel/ged/hal/gpu_cur_freq "
-                + "/sys/class/devfreq/13000000.mali/cur_freq "
-                + "/sys/class/misc/mali0/device/cur_freq "
-                + "/proc/gpufreq/gpufreq_var_dump; do "
-                + "[ -r \"$f\" ] || continue; v=$(cat \"$f\" 2>/dev/null); "
-                + "case \"$f\" in *gpufreq_var_dump) echo \"GPUFREQDUMP:$v\"; exit 0;; esac; "
-                + "case \"$v\" in *[0-9]*) echo \"GPUFREQ:$v\"; exit 0;; esac; done; "
-                + "for d in /sys/class/devfreq/* /sys/devices/platform/soc/*mali*/devfreq/*; do n=${d##*/}; "
-                + "case \"$n\" in *gpu*|*GPU*|*mali*|*Mali*|*ged*|*mfg*) ;; *) continue;; esac; "
-                + "for f in \"$d/cur_freq\" \"$d/current_freq\" \"$d/frequency\"; do [ -r \"$f\" ] || continue; v=$(cat \"$f\" 2>/dev/null); "
-                + "case \"$v\" in *[0-9]*) echo \"GPUFREQ:$v\"; exit 0;; esac; done; done; exit 1";
-        Result result = execute(new String[]{"sh", "-c", script}, 6000);
-        if (!result.isSuccess()) return -1;
-        java.util.regex.Matcher opp = java.util.regex.Pattern.compile(
-                "(?im)g_cur_opp_freq\\s*[:=]\\s*([0-9]+)").matcher(result.stdout);
-        if (opp.find()) return frequencyToMhz(opp.group(1));
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("GPUFREQ:\\s*([0-9]+)").matcher(result.stdout);
-        if (!matcher.find()) return -1;
-        return frequencyToMhz(matcher.group(1));
+    private static final String STATS_SCRIPT =
+            "head -n1 /proc/stat 2>/dev/null | sed 's/^/STAT:/'; "
+            + "for f in /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage /sys/kernel/gpu/gpu_busy /sys/kernel/gpu/gpu_load "
+            + "/sys/class/misc/mali0/device/utilization /sys/class/misc/mali0/device/utilisation "
+            + "/sys/kernel/ged/hal/gpu_utilization /sys/devices/platform/*mali*/utilization "
+            + "/sys/devices/platform/*/*mali*/utilization /sys/devices/platform/*mali*/devfreq/*/utilisation; do "
+            + "[ -r \"$f\" ] || continue; v=$(head -n1 \"$f\" 2>/dev/null); "
+            + "case \"$v\" in *[0-9]*) echo \"GPUUTIL:$v\"; break;; esac; done; "
+            + "[ -r /sys/class/kgsl/kgsl-3d0/gpubusy ] && echo \"GPUBUSY:$(head -n1 /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null)\"; "
+            + "for d in /sys/class/kgsl/kgsl-3d0/devfreq /sys/class/devfreq/* /sys/devices/platform/*mali*/devfreq/* "
+            + "/sys/devices/platform/*/*mali*/devfreq/*; do "
+            + "case \"${d##*/}\" in *gpu*|*GPU*|*mali*|*Mali*|*kgsl*|*ged*|*mfg*|devfreq) ;; *) continue;; esac; "
+            + "for f in \"$d/gpu_load\" \"$d/load\" \"$d/utilization\"; do [ -r \"$f\" ] || continue; "
+            + "v=$(head -n1 \"$f\" 2>/dev/null); case \"$v\" in *[0-9]*) echo \"GPUUTIL:$v\"; break 2;; esac; done; done; "
+            + "for d in /sys/class/kgsl/kgsl-3d0/devfreq /sys/class/devfreq/* /sys/devices/platform/*mali*/devfreq/* "
+            + "/sys/devices/platform/*/*mali*/devfreq/*; do "
+            + "case \"${d##*/}\" in *gpu*|*GPU*|*mali*|*Mali*|*kgsl*|*ged*|*mfg*|devfreq) ;; *) continue;; esac; "
+            + "[ -r \"$d/cur_freq\" ] && [ -r \"$d/max_freq\" ] || continue; "
+            + "echo \"GPUCLK:$(head -n1 \"$d/cur_freq\") $(head -n1 \"$d/max_freq\")\"; break; done; "
+            + "echo \"GPUCLK:$(head -n1 /sys/class/kgsl/kgsl-3d0/gpuclk 2>/dev/null) $(head -n1 /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)\"; "
+            + "echo \"GPUCLK:$(head -n1 /sys/kernel/gpu/gpu_clock 2>/dev/null) $(head -n1 /sys/kernel/gpu/gpu_max_clock 2>/dev/null)\"; "
+            + "exit 0";
+
+    /** Satu proses shell untuk CPU dan GPU sekaligus (lebih hemat daripada dua perintah terpisah). */
+    static Stats queryStats() throws Exception {
+        Result result = execute(new String[]{"sh", "-c", STATS_SCRIPT}, 6000);
+        return parseStats(result.stdout);
     }
 
-    private static int frequencyToMhz(String raw) {
-        try {
-            long value = Long.parseLong(raw);
-            long mhz = value >= 100000000L ? value / 1000000L : value >= 10000L ? value / 1000L : value;
-            return mhz >= 50L && mhz <= 3000L ? (int) mhz : -1;
-        } catch (NumberFormatException ignored) { return -1; }
+    static Stats parseStats(String stdout) {
+        Stats stats = new Stats();
+        if (stdout == null || stdout.isEmpty()) return stats;
+        for (String raw : stdout.split("\\r?\\n")) {
+            String line = raw.trim();
+            try {
+                if (line.startsWith("STAT:")) {
+                    String[] f = line.substring(5).trim().split("\\s+");
+                    if (f.length >= 6 && f[0].equals("cpu")) {
+                        long total = 0L;
+                        for (int i = 1; i < f.length; i++) total += Long.parseLong(f[i]);
+                        stats.cpuTotal = total;
+                        stats.cpuIdle = Long.parseLong(f[4]) + Long.parseLong(f[5]);
+                    }
+                } else if (line.startsWith("GPUUTIL:") && stats.gpuLoad < 0) {
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("(-?\\d+)").matcher(line.substring(8));
+                    if (m.find()) {
+                        int v = Integer.parseInt(m.group(1));
+                        if (v >= 0 && v <= 100) stats.gpuLoad = v;
+                    }
+                } else if (line.startsWith("GPUBUSY:") && stats.gpuLoad < 0) {
+                    String[] f = line.substring(8).trim().split("\\s+");
+                    if (f.length >= 2) {
+                        long busy = Long.parseLong(f[0]);
+                        long total = Long.parseLong(f[1]);
+                        if (total > 0L && busy >= 0L) stats.gpuLoad = (int) Math.max(0L, Math.min(100L, busy * 100L / total));
+                    }
+                } else if (line.startsWith("GPUCLK:") && stats.gpuClockPct < 0) {
+                    String[] f = line.substring(7).trim().split("\\s+");
+                    if (f.length >= 2) {
+                        long cur = Long.parseLong(f[0]);
+                        long max = Long.parseLong(f[1]);
+                        if (cur > 0L && max > 0L) stats.gpuClockPct = (int) Math.max(0L, Math.min(100L, cur * 100L / max));
+                    }
+                }
+            } catch (NumberFormatException ignored) { }
+        }
+        return stats;
+    }
+
+    /**
+     * Anti-mati: bebaskan KNOX dari pembatasan baterai/background supaya floating tidak dibunuh sistem.
+     * Perintah tetap dan hanya menyentuh paket KNOX sendiri.
+     */
+    static Result hardenSelf(String packageName) throws Exception {
+        String pkg = validatePackage(packageName);
+        String script = "cmd deviceidle whitelist +" + pkg + " 2>&1; "
+                + "cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow 2>&1; "
+                + "cmd appops set " + pkg + " RUN_IN_BACKGROUND allow 2>&1; "
+                + "am set-standby-bucket " + pkg + " active 2>&1; "
+                + "echo HARDEN_DONE";
+        Result r = execute(new String[]{"sh", "-c", script}, 15000);
+        boolean done = r.stdout.contains("HARDEN_DONE");
+        return new Result(done ? 0 : 1, r.stdout.replace("HARDEN_DONE", "").trim(), r.stderr);
     }
 
     /** Add or remove one selected game from Android's persistent Doze allowlist. */

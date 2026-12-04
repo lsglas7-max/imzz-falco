@@ -6,8 +6,8 @@ import android.os.Bundle;
 import android.os.storage.StorageManager;
 
 /**
- * Activity transparan: memicu dialog resmi Android "bersihkan cache semua aplikasi" (butuh Akses semua file),
- * lalu pengguna mengonfirmasi dialog Android secara langsung. Tidak ada Accessibility automation.
+ * Activity transparan: memicu dialog resmi Android "bersihkan cache semua aplikasi" (butuh Akses semua file).
+ * Pengguna cukup menekan tombol Hapus di dialog itu sekali. Tidak ada halaman Info Aplikasi yang dibuka.
  * Hasilnya dilaporkan balik ke floating window.
  */
 public class CacheClearActivity extends Activity {

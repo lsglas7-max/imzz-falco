@@ -512,7 +512,6 @@ public class MainActivity extends Activity {
             if (on) startHub(false); else {
                 sp.edit().putBoolean("service_enabled", false).apply();
                 ServiceRecovery.cancelAll(this);
-                ServiceRecovery.clearHeartbeat(this);
                 stopService(new Intent(this, FloatingService.class));
             }
         });
@@ -532,12 +531,7 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
             else startService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
         } catch (RuntimeException e) {
-            sp.edit().putBoolean("service_enabled", false).apply();
-            ServiceRecovery.cancelAll(this);
-            ServiceRecovery.clearHeartbeat(this);
-            Toast.makeText(this, "Game Booster tidak dapat dimulai. Periksa izin overlay, notifikasi, dan pembatasan baterai.", Toast.LENGTH_LONG).show();
-            renderHubSwitch();
-            return;
+            Toast.makeText(this, "Game Booster tidak dapat dimulai. Periksa izin notifikasi dan baterai.", Toast.LENGTH_LONG).show();
         }
         Toast.makeText(this, openPanel ? "Membuka panel…" : "Panel aktif. Tap bubble logo", Toast.LENGTH_LONG).show();
         moveTaskToBack(true);
@@ -667,7 +661,7 @@ public class MainActivity extends Activity {
         perm("Jangan ganggu", "DND saat bermain", nm.isNotificationPolicyAccessGranted(), () -> go(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
         perm("Akses semua file", "Bersihkan cache tuntas (dialog sistem)", wizGranted("allfiles"), () -> wizLaunch("allfiles"));
         perm("Mikrofon", "Voice changer", checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED, () -> requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 2));
-        perm("Shizuku Advanced Mode (opsional)", "Cleaner per aplikasi dan kontrol sistem lanjutan", ShizukuEngine.hasPermission(), () -> { sp.edit().putInt("tab", 9).apply(); startHub(true); });
+        perm("Shizuku Advanced Mode", "Android Game Mode dan kontrol yang diizinkan shell", ShizukuEngine.hasPermission(), () -> { sp.edit().putInt("tab", 9).apply(); startHub(true); });
         perm("Tanpa batasan baterai", "Panel tidak mudah dimatikan sistem", pm.isIgnoringBatteryOptimizations(getPackageName()), () -> go(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
     }
 
@@ -713,7 +707,7 @@ public class MainActivity extends Activity {
         }
         liveHz.setText(Math.round(FpsEngine.current(this)) + " Hz");
         long last = sp.getLong("last_opt", 0);
-        if (CleanerService.pending() > 0 || optimizing) return;
+        if (optimizing) return;
         if (last == 0) {
             optTitle.setText("Ponsel belum di-boost"); optSub.setText("KNOX SIAP DIAKTIFKAN");
             optIcon.setColor(WARN, false);
