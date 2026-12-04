@@ -21,8 +21,8 @@ final class PerformanceMonitorView extends View {
     private final int[] historyCpu = new int[18];
     private final int[] historyGpu = new int[18];
     private int historyIndex;
-    private int cpu = -1, gpu = -1, fps = -1, displayHz = -1, battery = -1, thermal = -1;
-    private String cpuSource = "KNOX", gpuStatus = "DRIVER", fpsStatus = "PILIH GAME";
+    private int cpu = -1, gpu = -1, gpuFrequencyMhz = -1, fps = -1, displayHz = -1, battery = -1, thermal = -1;
+    private String cpuSource = "KNOX", gpuStatus = "DRIVER", gpuRenderer = "", fpsStatus = "PILIH GAME";
     private float batteryTemp = Float.NaN, socTemp = Float.NaN;
     private final boolean[] visible = {true, true, true, true, true, true, true, true};
 
@@ -44,6 +44,8 @@ final class PerformanceMonitorView extends View {
         if (sample == null) return;
         cpu = sample.cpuPercent;
         gpu = sample.gpuPercent;
+        gpuFrequencyMhz = sample.gpuFrequencyMhz;
+        gpuRenderer = sample.gpuRenderer == null ? "" : sample.gpuRenderer;
         fps = sample.gameFps;
         displayHz = sample.displayHz;
         battery = sample.batteryPercent;
@@ -98,12 +100,14 @@ final class PerformanceMonitorView extends View {
         paint.setColor(0x448B8B96);
         canvas.drawRect(9f * d, 28f * d, w - 9f * d, 29f * d, paint);
 
-        String[] labels = {"GAME FPS", "DISPLAY", "SYSTEM CPU", "GPU LOAD", "BATTERY", "SOC TEMP", "BAT TEMP", "THERMAL"};
+        String[] labels = {"GAME FPS", "DISPLAY", "SYSTEM CPU",
+                gpu >= 0 ? "GPU LOAD" : gpuFrequencyMhz > 0 ? "GPU CLOCK" : "GPU MODEL",
+                "BATTERY", "SOC TEMP", "BAT TEMP", "THERMAL"};
         String[] values = {
                 fps >= 0 ? fps + " FPS" : fpsStatus,
                 displayHz >= 0 ? displayHz + " Hz" : "--",
                 cpu >= 0 ? cpu + "%" : "--",
-                gpu >= 0 ? gpu + "%" : gpuStatus,
+                gpu >= 0 ? gpu + "%" : gpuFrequencyMhz > 0 ? gpuFrequencyMhz + " MHz" : gpuRendererLabel(),
                 battery >= 0 ? battery + "%" : "--",
                 !Float.isNaN(socTemp) ? String.format(java.util.Locale.US, "%.1f°C", socTemp) : "SENSOR",
                 !Float.isNaN(batteryTemp) ? String.format(java.util.Locale.US, "%.1f°C", batteryTemp) : "SENSOR",
@@ -133,6 +137,15 @@ final class PerformanceMonitorView extends View {
             if (i == 2 || i == 3) drawMiniBars(canvas, left + 2f * d, top + 27f * d, cellW - 12f * d, 7f * d, i == 2 ? historyCpu : historyGpu, d);
         }
         if (isAttachedToWindow()) postInvalidateDelayed(420L);
+    }
+
+    private String gpuRendererLabel() {
+        if (gpuRenderer != null && !gpuRenderer.isEmpty()) {
+            String value = gpuRenderer.replace("ANGLE", "").trim();
+            if (value.length() > 15) value = value.substring(0, 15);
+            return value;
+        }
+        return gpuStatus == null || gpuStatus.isEmpty() ? "DRIVER" : gpuStatus;
     }
 
     private int visibleIndex(int current) {

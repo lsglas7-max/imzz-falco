@@ -1,4 +1,4 @@
-# IMZYY KNOX GAME TURBO v9.1.1 — Galaxy Live Monitor
+# IMZYY KNOX GAME TURBO v9.2.1 — No Accessibility + GPU Monitor + Floating Recovery
 
 ## Upgrade v4.0
 - Refined dark premium interface and typography.
@@ -299,3 +299,14 @@ Build and device testing are still required. Game FPS can be unavailable for Vul
 - EnergyRibbonView now uses a denser bitmap mesh, a responsive animated light trail, travelling sparks, skin-specific colors, and display-vsync invalidation for smoother motion. Low-memory mode uses a reduced frame cadence.
 - The visual remains a stylized, non-contact galaxy energy effect; it does not model a physical whip.
 - Version bumped to 9.1.2 (versionCode 31). Source-level update; compile and device testing are still required.
+
+
+## v9.2.1 — Accessibility-free GPU telemetry and floating recovery
+- Removed the AccessibilityService component from the manifest and the app no longer requests Accessibility access. Zoom/magnification controls do not use an AccessibilityService.
+- GPU status now prefers a real GPU utilization counter when readable, then reports GPU clock in MHz, then reports the detected renderer/model. The monitor no longer labels unavailable GPU telemetry as an Accessibility permission problem.
+- Added MediaTek GED and `gpufreq_var_dump` paths for Mali/MTK systems, including Shizuku-shell fallbacks for GPU utilization and frequency when the user has separately enabled Shizuku.
+- For recognized Samsung SM-A075F/SM-A075M and MT6789 identity, the monitor can display the Mali-G57 MC2 hardware model; this is model identity, not live utilization.
+- Hardened EGL renderer discovery and overlay watchdog view attachment so a failed `WindowManager.addView` attempt is logged and retried instead of escaping the watchdog callback.
+- Recovery retries remain armed until the service has entered foreground successfully; a recovery receiver no longer writes a false healthy heartbeat before service creation. Watchdog interval is 60 seconds and heartbeat staleness threshold is 35 seconds, subject to Android alarm/Doze scheduling limits.
+- Explicit STOP remains respected. `START_STICKY`, foreground notification, boot restore, and best-effort recovery are retained. Android Force Stop, OEM battery restrictions, or severe system limits can still prevent restart.
+- Source update. APK compilation and device-specific GPU utilization have not been verified in this environment.

@@ -23,7 +23,7 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.1" android:usesCleartextTraffic="false">
+    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="IMZYY KNOX Game Turbo v9.2.1" android:usesCleartextTraffic="false">
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -54,12 +54,6 @@
             android:foregroundServiceType="specialUse|microphone"
             android:stopWithTask="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-invoked floating game tools panel"/>
-        </service>
-        <service android:name=".CleanerService" android:exported="true"
-            android:label="@string/cleaner_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
-            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_config"/>
         </service>
     </application>
 </manifest>

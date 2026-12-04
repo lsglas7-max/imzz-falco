@@ -512,6 +512,7 @@ public class MainActivity extends Activity {
             if (on) startHub(false); else {
                 sp.edit().putBoolean("service_enabled", false).apply();
                 ServiceRecovery.cancelAll(this);
+                ServiceRecovery.clearHeartbeat(this);
                 stopService(new Intent(this, FloatingService.class));
             }
         });
@@ -531,7 +532,12 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
             else startService(new Intent(this, FloatingService.class).putExtra("open", openPanel));
         } catch (RuntimeException e) {
-            Toast.makeText(this, "Game Booster tidak dapat dimulai. Periksa izin notifikasi dan baterai.", Toast.LENGTH_LONG).show();
+            sp.edit().putBoolean("service_enabled", false).apply();
+            ServiceRecovery.cancelAll(this);
+            ServiceRecovery.clearHeartbeat(this);
+            Toast.makeText(this, "Game Booster tidak dapat dimulai. Periksa izin overlay, notifikasi, dan pembatasan baterai.", Toast.LENGTH_LONG).show();
+            renderHubSwitch();
+            return;
         }
         Toast.makeText(this, openPanel ? "Membuka panel…" : "Panel aktif. Tap bubble logo", Toast.LENGTH_LONG).show();
         moveTaskToBack(true);
@@ -582,7 +588,7 @@ public class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- wizard izin: sekali jalan, masing-masing sekali
-    private static final String[] WIZ = {"overlay", "write", "usage", "allfiles", "cleaner", "dnd", "battery", "mic", "notif"};
+    private static final String[] WIZ = {"overlay", "write", "usage", "allfiles", "dnd", "battery", "mic", "notif"};
 
     private boolean wizGranted(String k) {
         switch (k) {
@@ -590,7 +596,6 @@ public class MainActivity extends Activity {
             case "write": return Settings.System.canWrite(this);
             case "usage": return hasUsage();
             case "allfiles": return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
-            case "cleaner": return CleanerService.enabled();
             case "dnd": return ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).isNotificationPolicyAccessGranted();
             case "battery": return ((PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName());
             case "mic": return checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED;
@@ -606,10 +611,6 @@ public class MainActivity extends Activity {
             case "write": go(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, pkg)); break;
             case "usage": go(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); break;
             case "allfiles": go(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg)); break;
-            case "cleaner":
-                if (CleanerService.enableViaSecure(this)) ui.postDelayed(this::wizardNext, 900);
-                else go(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                break;
             case "dnd": go(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)); break;
             case "battery": go(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg)); break;
             case "mic": requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 2); break;
@@ -663,11 +664,10 @@ public class MainActivity extends Activity {
         perm("Tampil di atas aplikasi lain", "Panel mengambang", Settings.canDrawOverlays(this), () -> go(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         perm("Ubah setelan sistem", "Kunci refresh rate layar", Settings.System.canWrite(this), () -> go(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()))));
         perm("Akses penggunaan (pemindaian)", "Daftar aplikasi aktif dan ukuran cache", hasUsage(), () -> go(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
-        perm("IMZYY Cleaner (Aksesibilitas)", "Clear cache dan force stop per aplikasi", CleanerService.enabled(), () -> go(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         perm("Jangan ganggu", "DND saat bermain", nm.isNotificationPolicyAccessGranted(), () -> go(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
         perm("Akses semua file", "Bersihkan cache tuntas (dialog sistem)", wizGranted("allfiles"), () -> wizLaunch("allfiles"));
         perm("Mikrofon", "Voice changer", checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED, () -> requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 2));
-        perm("Shizuku Advanced Mode", "Android Game Mode dan kontrol yang diizinkan shell", ShizukuEngine.hasPermission(), () -> { sp.edit().putInt("tab", 9).apply(); startHub(true); });
+        perm("Shizuku Advanced Mode (opsional)", "Cleaner per aplikasi dan kontrol sistem lanjutan", ShizukuEngine.hasPermission(), () -> { sp.edit().putInt("tab", 9).apply(); startHub(true); });
         perm("Tanpa batasan baterai", "Panel tidak mudah dimatikan sistem", pm.isIgnoringBatteryOptimizations(getPackageName()), () -> go(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))));
     }
 

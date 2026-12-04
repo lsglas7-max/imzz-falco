@@ -166,13 +166,14 @@ final class ShizukuEngine {
         return -1;
     }
 
-    /** Read known GPU utilization nodes through shell UID; unknown remains explicitly unavailable. */
+    /** Read known GPU utilization nodes through Shizuku shell UID. */
     static int queryGpuPercent() throws Exception {
         String script = "for f in "
                 + "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage "
                 + "/sys/class/misc/mali0/device/utilization "
                 + "/sys/class/misc/mali0/device/utilisation "
                 + "/sys/kernel/ged/hal/gpu_utilization "
+                + "/sys/kernel/ged/hal/gpu_loading "
                 + "/sys/devices/platform/13000000.mali/utilization "
                 + "/sys/devices/platform/soc/13000000.mali/utilization "
                 + "/sys/devices/platform/soc/13000000.mali/devfreq/13000000.mali/utilisation; do "
@@ -189,7 +190,42 @@ final class ShizukuEngine {
         if (!matcher.find()) return -1;
         try {
             int value = Integer.parseInt(matcher.group(1));
+            if (value > 100 && value <= 1000) value = Math.round(value / 10f); // MTK GED may report tenths.
             return value >= 0 && value <= 100 ? value : -1;
+        } catch (NumberFormatException ignored) { return -1; }
+    }
+
+    /** Read Mali/MediaTek GPU clock. This is a real clock metric, not a fabricated load percentage. */
+    static int queryGpuFrequencyMhz() throws Exception {
+        String script = "for f in "
+                + "/sys/kernel/ged/hal/current_freqency "
+                + "/sys/kernel/ged/hal/current_frequency "
+                + "/sys/kernel/ged/hal/gpu_cur_freq "
+                + "/sys/class/devfreq/13000000.mali/cur_freq "
+                + "/sys/class/misc/mali0/device/cur_freq "
+                + "/proc/gpufreq/gpufreq_var_dump; do "
+                + "[ -r \"$f\" ] || continue; v=$(cat \"$f\" 2>/dev/null); "
+                + "case \"$f\" in *gpufreq_var_dump) echo \"GPUFREQDUMP:$v\"; exit 0;; esac; "
+                + "case \"$v\" in *[0-9]*) echo \"GPUFREQ:$v\"; exit 0;; esac; done; "
+                + "for d in /sys/class/devfreq/* /sys/devices/platform/soc/*mali*/devfreq/*; do n=${d##*/}; "
+                + "case \"$n\" in *gpu*|*GPU*|*mali*|*Mali*|*ged*|*mfg*) ;; *) continue;; esac; "
+                + "for f in \"$d/cur_freq\" \"$d/current_freq\" \"$d/frequency\"; do [ -r \"$f\" ] || continue; v=$(cat \"$f\" 2>/dev/null); "
+                + "case \"$v\" in *[0-9]*) echo \"GPUFREQ:$v\"; exit 0;; esac; done; done; exit 1";
+        Result result = execute(new String[]{"sh", "-c", script}, 6000);
+        if (!result.isSuccess()) return -1;
+        java.util.regex.Matcher opp = java.util.regex.Pattern.compile(
+                "(?im)g_cur_opp_freq\\s*[:=]\\s*([0-9]+)").matcher(result.stdout);
+        if (opp.find()) return frequencyToMhz(opp.group(1));
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("GPUFREQ:\\s*([0-9]+)").matcher(result.stdout);
+        if (!matcher.find()) return -1;
+        return frequencyToMhz(matcher.group(1));
+    }
+
+    private static int frequencyToMhz(String raw) {
+        try {
+            long value = Long.parseLong(raw);
+            long mhz = value >= 100000000L ? value / 1000000L : value >= 10000L ? value / 1000L : value;
+            return mhz >= 50L && mhz <= 3000L ? (int) mhz : -1;
         } catch (NumberFormatException ignored) { return -1; }
     }
 

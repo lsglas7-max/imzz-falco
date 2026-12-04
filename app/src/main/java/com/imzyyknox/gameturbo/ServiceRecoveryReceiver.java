@@ -12,12 +12,15 @@ public class ServiceRecoveryReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         if (intent == null || !ServiceRecovery.ACTION_RESTORE.equals(intent.getAction())) return;
         if (!ServiceRecovery.shouldRun(context) || !Settings.canDrawOverlays(context)) return;
-        if (FloatingService.running) {
+        if (FloatingService.running && ServiceRecovery.heartbeatFresh(context)) {
             ServiceRecovery.scheduleWatchdog(context);
             return;
         }
         Intent service = new Intent(context, FloatingService.class).setAction("RECOVER_SERVICE");
         try {
+            // Keep a short retry alarm armed until FloatingService successfully enters
+            // foreground and cancels it. A successful start request alone is not health.
+            ServiceRecovery.schedule(context, 20000L);
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service);
             else context.startService(service);
             ServiceRecovery.scheduleWatchdog(context);

@@ -160,44 +160,58 @@ public class FloatingService extends Service {
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            tickCount++;
-            refresh();
-            refreshWritePermissionBanner();
-            if ((curTab == TAB_APPS || curTab == TAB_CACHE) && tickCount % 10 == 0 && CleanerService.pending() == 0) reloadApps();
-            ui.postDelayed(this, 2000);
+            try {
+                tickCount++;
+                refresh();
+                refreshWritePermissionBanner();
+                if ((curTab == TAB_APPS || curTab == TAB_CACHE) && tickCount % 10 == 0 && CleanerService.pending() == 0) reloadApps();
+            } catch (Throwable error) {
+                Log.w("KnoxTurbo", "Panel refresh skipped after a transient error", error);
+            } finally {
+                if (running && panel != null) ui.postDelayed(this, 2000L);
+            }
         }
     };
     private final Runnable overlayWatchdog = new Runnable() {
         @Override public void run() {
             if (!running) return;
-            if (!Settings.canDrawOverlays(FloatingService.this)) {
-                ui.postDelayed(this, 8000);
-                return;
+            try {
+                if (!Settings.canDrawOverlays(FloatingService.this)) {
+                    sp.edit().putBoolean("service_enabled", false).apply();
+                    ServiceRecovery.cancelAll(FloatingService.this);
+                    ServiceRecovery.clearHeartbeat(FloatingService.this);
+                    stopSelf();
+                    return;
+                }
+                if (sp.getBoolean("pixel_overlay", false) && (pixelOverlay == null || !pixelOverlay.isAttachedToWindow())) showPixelOverlay();
+                if (fxSessionActivated && sp.getBoolean("fx_enabled", false) && !sp.getBoolean("fx_hidden", false)
+                        && (arcadeFxBubble == null || !arcadeFxBubble.isAttachedToWindow())) showArcadeFxBubble();
+                if (fxSessionActivated && sp.getBoolean("fx_whip_visible", false) && !sp.getBoolean("fx_hidden", false)
+                        && (arcadeFxWhip == null || !arcadeFxWhip.isAttachedToWindow()))
+                    showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
+                if (sp.getBoolean("monitor_overlay_enabled", false)
+                        && (performanceMonitor == null || !performanceMonitor.isAttachedToWindow())) showPerformanceMonitorOverlay();
+                if (panel != null && !panel.isAttachedToWindow()) {
+                    panel = null; pp = null; content = null; status = null;
+                    navItems.clear();
+                    showBubble();
+                    if (sp.getBoolean("panel_open", false)) ui.postDelayed(FloatingService.this::openPanel, 350);
+                } else if (panel == null && (bubble == null || !bubble.isAttachedToWindow())) {
+                    showBubble();
+                }
+            } catch (Throwable error) {
+                Log.w("KnoxTurbo", "Overlay watchdog recovered from a view attachment failure", error);
+            } finally {
+                if (running) ui.postDelayed(this, 4500L);
             }
-            if (sp.getBoolean("pixel_overlay", false) && (pixelOverlay == null || !pixelOverlay.isAttachedToWindow())) showPixelOverlay();
-            if (fxSessionActivated && sp.getBoolean("fx_enabled", true) && !sp.getBoolean("fx_hidden", false)
-                    && (arcadeFxBubble == null || !arcadeFxBubble.isAttachedToWindow())) showArcadeFxBubble();
-            if (fxSessionActivated && sp.getBoolean("fx_whip_visible", false) && !sp.getBoolean("fx_hidden", false)
-                    && (arcadeFxWhip == null || !arcadeFxWhip.isAttachedToWindow()))
-                showArcadeFxWhip(sp.getInt("fx_skin", 0), false);
-            if (sp.getBoolean("monitor_overlay_enabled", false)
-                    && (performanceMonitor == null || !performanceMonitor.isAttachedToWindow())) showPerformanceMonitorOverlay();
-            if (panel != null && !panel.isAttachedToWindow()) {
-                panel = null; pp = null; content = null; status = null;
-                navItems.clear();
-                showBubble();
-                if (sp.getBoolean("panel_open", false)) ui.postDelayed(FloatingService.this::openPanel, 350);
-            } else if (panel == null && (bubble == null || !bubble.isAttachedToWindow())) {
-                showBubble();
-            }
-            ui.postDelayed(this, 4500);
         }
     };
     private final Runnable foregroundGameMonitor = new Runnable() {
         @Override public void run() {
             if (!running) return;
-            detectForegroundGame();
-            ui.postDelayed(this, 2800);
+            try { detectForegroundGame(); }
+            catch (Throwable error) { Log.w("KnoxTurbo", "Foreground game scan skipped", error); }
+            finally { if (running) ui.postDelayed(this, 3500L); }
         }
     };
 
@@ -275,31 +289,55 @@ public class FloatingService extends Service {
         super.onCreate();
         running = true; inst = this;
         sp = getSharedPreferences("turbo", MODE_PRIVATE);
-        ServiceRecovery.cancel(this);
         curTab = sp.getInt("tab", 0);
+        if (!Settings.canDrawOverlays(this)) {
+            sp.edit().putBoolean("service_enabled", false).apply();
+            ServiceRecovery.cancelAll(this);
+            ServiceRecovery.clearHeartbeat(this);
+            running = false; inst = null;
+            stopSelf();
+            return;
+        }
         // Service overlay tidak meminta tipe microphone sampai pengguna menekan LIVE/REC.
         // Ini membuat pemulihan setelah boot tidak melanggar aturan microphone foreground-service.
         if (!foreground(false)) {
             Log.e("KnoxTurbo", "Unable to enter foreground state; overlay startup aborted");
             ServiceRecovery.scheduleRetryAfterFailure(this);
+            running = false; inst = null;
             stopSelf();
             return;
         }
+        // The foreground notification is now confirmed. Only now cancel the retry backstop.
+        ServiceRecovery.cancel(this);
+        ServiceRecovery.touchHeartbeat(this);
+        ServiceRecovery.scheduleWatchdog(this);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
-        Shizuku.addBinderReceivedListener(shizukuBinderReceived);
-        Shizuku.addBinderDeadListener(shizukuBinderDead);
+        try { Shizuku.addRequestPermissionResultListener(shizukuPermissionListener); } catch (Throwable e) { Log.w("KnoxTurbo", "Shizuku listener unavailable", e); }
+        try { Shizuku.addBinderReceivedListener(shizukuBinderReceived); } catch (Throwable e) { Log.w("KnoxTurbo", "Shizuku binder listener unavailable", e); }
+        try { Shizuku.addBinderDeadListener(shizukuBinderDead); } catch (Throwable e) { Log.w("KnoxTurbo", "Shizuku binder listener unavailable", e); }
         try { arcadeSounds = new ArcadeSoundEngine(this); } catch (Throwable ignored) { arcadeSounds = null; }
-        IntentFilter cfg = new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(orientationReceiver, cfg, Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(orientationReceiver, cfg);
+        try {
+            IntentFilter cfg = new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(orientationReceiver, cfg, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(orientationReceiver, cfg);
+        } catch (Throwable error) { Log.w("KnoxTurbo", "Orientation listener unavailable", error); }
         CleanerService.listener = this::onCleaner;
-        if (sp.getBoolean("battery_profile", false)) ProfileEngine.batteryBalance(this, true);
-        else if (sp.getBoolean("net_boost", false)) NetEngine.lockOn(this);
-        if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
-        if (sp.getBoolean("pixel_overlay", false)) showPixelOverlay();
-        showBubble();
-        if (sp.getBoolean("magnifier_active", false)) showMagnifierHideControl();
+        try {
+            if (sp.getBoolean("battery_profile", false)) ProfileEngine.batteryBalance(this, true);
+            else if (sp.getBoolean("net_boost", false)) NetEngine.lockOn(this);
+        } catch (Throwable error) { Log.w("KnoxTurbo", "Optional startup profile skipped", error); }
+        if (!Settings.canDrawOverlays(this)) {
+            sp.edit().putBoolean("service_enabled", false).apply();
+            ServiceRecovery.cancelAll(this);
+            ServiceRecovery.clearHeartbeat(this);
+            running = false; inst = null;
+            stopSelf(); return;
+        }
+        try { if (sp.getBoolean("pixel_overlay", false)) showPixelOverlay(); }
+        catch (Throwable error) { Log.w("KnoxTurbo", "Pixel overlay startup skipped", error); }
+        try { showBubble(); }
+        catch (Throwable error) { Log.w("KnoxTurbo", "Bubble startup failed; watchdog will retry", error); }
+        if (sp.getBoolean("magnifier_active", false)) sp.edit().putBoolean("magnifier_active", false).apply();
         // FX is deliberately not spawned during the first floating-window startup.
         // Users activate it from TOOLS > TAMPILKAN FX; the watchdog only restores it
         // after an unexpected detach during this same active session.
@@ -308,9 +346,7 @@ public class FloatingService extends Service {
         fxSessionActivated = false;
         if (sp.getBoolean("monitor_overlay_enabled", false)) showPerformanceMonitorOverlay();
         ServiceRecovery.scheduleWatchdog(this);
-        ui.postDelayed(overlayWatchdog, 4500);
-        ui.postDelayed(foregroundGameMonitor, 2800);
-        ui.post(performanceSampler);
+        restartRuntimeLoops();
         if (sp.getBoolean("panel_open", false) && Settings.canDrawOverlays(this)) ui.postDelayed(this::openPanel, 300);
     }
 
@@ -318,19 +354,29 @@ public class FloatingService extends Service {
         if (i != null && "STOP".equals(i.getAction())) {
             sp.edit().putBoolean("panel_open", false).putBoolean("service_enabled", false).apply();
             ServiceRecovery.cancelAll(this);
+            ServiceRecovery.clearHeartbeat(this);
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY; }
+        if (!Settings.canDrawOverlays(this)) {
+            sp.edit().putBoolean("service_enabled", false).apply();
+            ServiceRecovery.cancelAll(this);
+            ServiceRecovery.clearHeartbeat(this);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         sp.edit().putBoolean("service_enabled", true).apply();
         ServiceRecovery.scheduleWatchdog(this);
         if (!foregroundReady && !foreground(false)) {
             ServiceRecovery.scheduleRetryAfterFailure(this);
             return START_NOT_STICKY;
         }
+        ServiceRecovery.cancel(this);
+        ServiceRecovery.touchHeartbeat(this);
         // Reset a prior recovery failure only after the service has stayed healthy for a while.
         ui.removeCallbacks(recoveryHealthy);
         ui.postDelayed(recoveryHealthy, 60000L);
+        restartRuntimeLoops();
         if (bubble == null || !bubble.isAttachedToWindow()) ui.post(this::showBubble);
         // Apply the selected game's local profile even when this service already existed.
         ui.post(this::applyAwake);
@@ -347,11 +393,30 @@ public class FloatingService extends Service {
     }
 
     private final Runnable recoveryHealthy = () -> ServiceRecovery.resetFailures(FloatingService.this);
+    private final Runnable serviceHeartbeat = new Runnable() {
+        @Override public void run() {
+            if (!running || sp == null || !sp.getBoolean("service_enabled", false)) return;
+            try { ServiceRecovery.touchHeartbeat(FloatingService.this); }
+            catch (Throwable error) { Log.w("KnoxTurbo", "Service heartbeat write failed", error); }
+            if (running && sp != null && sp.getBoolean("service_enabled", false)) ui.postDelayed(this, 15000L);
+        }
+    };
+
+    private void restartRuntimeLoops() {
+        ui.removeCallbacks(serviceHeartbeat);
+        ui.post(serviceHeartbeat);
+        ui.removeCallbacks(overlayWatchdog);
+        ui.postDelayed(overlayWatchdog, 2500L);
+        ui.removeCallbacks(foregroundGameMonitor);
+        ui.postDelayed(foregroundGameMonitor, 1800L);
+        ui.removeCallbacks(performanceSampler);
+        ui.post(performanceSampler);
+    }
 
     @Override public void onTaskRemoved(Intent rootIntent) {
         // A foreground service should outlive the launcher task. This alarm is a fallback
         // for OEMs that tear the service down when the task is swiped away.
-        ServiceRecovery.schedule(this, 6000L);
+        ServiceRecovery.schedule(this, 4000L);
         super.onTaskRemoved(rootIntent);
     }
 
@@ -389,6 +454,7 @@ public class FloatingService extends Service {
     }
 
     @Override public void onDestroy() {
+        ServiceRecovery.clearHeartbeat(this);
         if (foregroundReady && ServiceRecovery.shouldRun(this)) ServiceRecovery.scheduleRetryAfterFailure(this);
         running = false; inst = null;
         ui.removeCallbacks(recoveryHealthy);
@@ -426,9 +492,10 @@ public class FloatingService extends Service {
                 int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                         | (mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
                 startForeground(7, notification(), t);
-            } else if (Build.VERSION.SDK_INT >= 30) {
-                startForeground(7, notification(), mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
+            } else if (mic && Build.VERSION.SDK_INT >= 29) {
+                startForeground(7, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
             } else {
+                // Two-argument overload uses the service's manifest-declared type set.
                 startForeground(7, notification());
             }
             foregroundReady = true;
@@ -437,13 +504,22 @@ public class FloatingService extends Service {
             Log.e("KnoxTurbo", "Foreground service start/update failed (mic=" + mic + ")", e);
             // If enabling microphone capture is rejected by Android's background rules,
             // keep the normal overlay service alive without microphone access.
-            if (mic && Build.VERSION.SDK_INT >= 34) {
+            if (mic) {
                 try {
-                    startForeground(7, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                    if (Build.VERSION.SDK_INT >= 34) startForeground(7, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                    else startForeground(7, notification());
                     foregroundReady = true;
                     return false;
                 } catch (Throwable fallback) {
-                    Log.e("KnoxTurbo", "Special-use foreground fallback failed", fallback);
+                    Log.e("KnoxTurbo", "Non-microphone foreground fallback failed", fallback);
+                }
+            } else {
+                try {
+                    startForeground(7, notification());
+                    foregroundReady = true;
+                    return true;
+                } catch (Throwable fallback) {
+                    Log.e("KnoxTurbo", "Manifest-type foreground fallback failed", fallback);
                 }
             }
             foregroundReady = false;
@@ -819,9 +895,10 @@ public class FloatingService extends Service {
         });
         try {
             wm.addView(bubble, bp);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             bubble = null;
-            // Keep the foreground service alive; the watchdog retries when WindowManager recovers.
+            if (galaxyBubbleRotation != null) { galaxyBubbleRotation.cancel(); galaxyBubbleRotation = null; }
+            Log.w("KnoxTurbo", "Bubble could not be attached; watchdog will retry", e);
         }
     }
 
@@ -968,9 +1045,15 @@ public class FloatingService extends Service {
         }
         box.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(220).start();
         sp.edit().putBoolean("panel_open", true).apply();
-        showTab(curTab);
-        ui.removeCallbacks(tick);
-        ui.post(tick);
+        try {
+            showTab(curTab);
+            ui.removeCallbacks(tick);
+            ui.post(tick);
+        } catch (Throwable error) {
+            Log.e("KnoxTurbo", "Panel page creation failed", error);
+            closePanel();
+            status("Halaman panel gagal dibuka; coba lagi", WARN);
+        }
     }
 
     private void closePanel() {
@@ -1693,13 +1776,13 @@ public class FloatingService extends Service {
         permRow(c, "Ubah setelan sistem", Settings.System.canWrite(this), this::openWriteSettings);
         permRow(c, "Izin adb (touch, animasi, jendela)", GpuEngine.canSecure(this), this::copyAdb);
         permRow(c, "Usage Access", hasUsageAccess(), () -> open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
-        permRow(c, "IMZYY Cleaner", CleanerService.enabled(), () -> enableCleaner(true));
+        permRow(c, "Shizuku Cleaner (opsional)", CleanerService.enabled(), () -> enableCleaner(true));
         permRow(c, "Akses semua file (bersihkan tuntas)", hasAllFiles(), () -> open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName()))));
         permRow(c, "Mikrofon (voice changer)", hasMic(), () -> launchMicPermission(0));
         LinearLayout pr = row();
         ibtn(pr, IconView.PLAY, "REFRESH IZIN", true, () -> { Perm.resetAll(this); showTab(3); status("Izin dicek ulang • yang kurang bisa diminta sekali lagi", OK); });
         c.addView(pr, mt(4));
-        c.addView(note("Izin hanya diminta SEKALI. Kalau tadi kamu tolak, tap barisnya atau REFRESH IZIN. Izin adb sekali: tap barisnya untuk menyalin perintah, jalankan lewat debugging nirkabel. Setelah itu Touch, SETUP, animasi, DNS, dan Cleaner aktif otomatis dari sini."), mt(4));
+        c.addView(note("Izin hanya diminta SEKALI. Kalau tadi kamu tolak, tap barisnya atau REFRESH IZIN. Izin adb sekali: tap barisnya untuk menyalin perintah, jalankan lewat debugging nirkabel. Setelah itu Touch, SETUP, animasi, DNS, dan fitur lokal KNOX aktif sesuai dukungan perangkat."), mt(4));
         c.addView(title("SHORTCUT"), mt(4));
         LinearLayout s1 = row();
         ibtn(s1, IconView.STYLE, "DISPLAY", true, () -> open(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
@@ -1733,16 +1816,16 @@ public class FloatingService extends Service {
         } catch (Exception e) { status("Gagal menyalin. Perintah ada di tab GPU.", WARN); }
     }
 
-    /** Aktifkan IMZYY Cleaner: langsung bila izin adb ada, kalau tidak buka Aksesibilitas (sekali). */
+    /** Per-app cache/force-stop now uses optional Shizuku shell; no Accessibility service is requested. */
     private void enableCleaner() { enableCleaner(false); }
 
-    /** force = tap manual pengguna pada baris izin. Pemanggilan otomatis hanya membuka Aksesibilitas sekali. */
     private void enableCleaner(boolean force) {
-        if (CleanerService.enableViaSecure(this)) { status("IMZYY Cleaner diaktifkan langsung • tap aksinya lagi", OK); return; }
-        if (force || Perm.first(this, "cleaner")) {
-            open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            status("Cari 'IMZYY Cleaner' lalu aktifkan (sekali saja)", WARN);
-        } else status("IMZYY Cleaner belum aktif • aktifkan di TOOLS > IZIN", WARN);
+        if (ShizukuEngine.hasPermission()) {
+            status("Shizuku Cleaner siap", OK);
+            return;
+        }
+        if (force) requestShizukuPermission();
+        else status("Pembersihan/STOP per aplikasi memerlukan Shizuku opsional", WARN);
     }
 
     /** Jendela bentuk bebas + paksa resizable: ditulis langsung bila izin adb ada, kalau tidak buka Opsi Pengembang. */
@@ -2129,17 +2212,6 @@ public class FloatingService extends Service {
         c.addView(render2, mt(4));
         btn1(c, "RESET RENDER OVERRIDE", this::resetGameRender);
 
-        c.addView(title("VISION • KACA PEMBESAR"), mt(12));
-        c.addView(txt("Gunakan magnifier sistem Android. Aktifkan layanan IMZYY Cleaner di Aksesibilitas satu kali; mode jendela dipakai bila perangkat mendukung, selain itu memakai pembesaran layar penuh.", 8, MUTE, false), mt(2));
-        LinearLayout mag = row();
-        btn(mag, "ZOOM 2X", true, () -> setGameMagnifier(2.0f));
-        btn(mag, "ZOOM 3X", false, () -> setGameMagnifier(3.0f));
-        c.addView(mag, mt(5));
-        LinearLayout mag2 = row();
-        btn(mag2, "ZOOM 4X", true, () -> setGameMagnifier(4.0f));
-        btn(mag2, "HIDE / NORMAL", false, this::hideGameMagnifier);
-        c.addView(mag2, mt(5));
-
         c.addView(title("RECOVERY"), mt(12));
         LinearLayout auto = row();
         auto.setPadding(dp(10), dp(10), dp(8), dp(10));
@@ -2219,20 +2291,6 @@ public class FloatingService extends Service {
         }, "knox-game-render-reset").start();
     }
 
-    private void setGameMagnifier(float scale) {
-        if (!CleanerService.enabled()) {
-            status("Aktifkan IMZYY Cleaner di Aksesibilitas untuk memakai magnifier", WARN);
-            open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            return;
-        }
-        boolean ok = CleanerService.magnify(scale);
-        if (ok) {
-            sp.edit().putBoolean("magnifier_active", true).apply();
-            showMagnifierHideControl();
-        }
-        status(ok ? "Magnifier " + scale + "x aktif" : "Magnifier gagal dibuka • periksa IMZYY Cleaner", ok ? OK : WARN);
-    }
-
     private void showMagnifierHideControl() {
         if (wm == null) return;
         if (magnifierControl != null && magnifierControl.isAttachedToWindow()) {
@@ -2259,16 +2317,9 @@ public class FloatingService extends Service {
     }
 
     private void hideGameMagnifier() {
-        boolean ok = CleanerService.hideMagnifier();
-        if (ok) {
-            sp.edit().putBoolean("magnifier_active", false).apply();
-            removeMagnifierControl();
-        } else if (CleanerService.enabled()) {
-            status("Zoom belum bisa direset • tekan HIDE ZOOM lagi", WARN);
-        } else {
-            status("Aktifkan kembali IMZYY Cleaner untuk menutup zoom", WARN);
-        }
-        if (ok) status("Magnifier disembunyikan", OK);
+        sp.edit().putBoolean("magnifier_active", false).apply();
+        removeMagnifierControl();
+        status("Kontrol zoom KNOX disembunyikan", OK);
     }
 
     private String selectedGamePackage() {
@@ -2406,12 +2457,12 @@ public class FloatingService extends Service {
         c.addView(n, mt(6));
         TextView by = txt("BY IMZYYKNOX", 11, CY, true); by.setGravity(Gravity.CENTER); by.setLetterSpacing(.22f);
         c.addView(by, mt(2));
-        TextView ver = txt("Galaxy Performance Suite • v9.1", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
+        TextView ver = txt("Galaxy Performance Suite • v9.2", 8, MUTE, false); ver.setGravity(Gravity.CENTER);
         c.addView(ver, mt(4));
         c.addView(title("CREDIT"), mt(10));
         c.addView(txt("Game Turbo by ImzyyKnox\nDesain, kode & konsep: ImzyyKnox", 10, 0xFFC9C9CF, false), mt(0));
         c.addView(title("CATATAN"), mt(6));
-        c.addView(note("• Bubble dan panel memiliki posisi tersimpan serta dipulihkan setelah reboot jika Auto Recovery aktif.\n• Shizuku hanya diperlukan untuk fitur GameManager/render override sistem; KNOX local game modes tetap berjalan tanpanya.\n• Refresh rate layar: nyata, via izin Ubah setelan sistem.\n• Optimalkan Ponsel, Touch boost, FPS, GPU, Voice: jalan langsung dari floating window.\n• Touch boost mencari key Touch sensitivity Samsung sendiri, tanpa buka Setelan.\n• Clear cache & Force Stop per aplikasi: lewat IMZYY Cleaner (Aksesibilitas), progres tampil di LOG.\n• Jendela mengambang antar aplikasi: perlu opsi jendela bentuk bebas di Opsi Pengembang (sekali saja).\n• Daftar app aktif memakai Usage Access (aplikasi yang dipakai ≤ 2 jam terakhir).\n• Graphic Pixel adalah lapisan tampilan transparan untuk semua aplikasi, bukan shader atau pengganti tekstur internal game."), mt(0));
+        c.addView(note("• Bubble dan panel memiliki posisi tersimpan serta dipulihkan setelah reboot jika Auto Recovery aktif.\n• Shizuku hanya diperlukan untuk fitur GameManager/render override sistem; KNOX local game modes tetap berjalan tanpanya.\n• Refresh rate layar: nyata, via izin Ubah setelan sistem.\n• Optimalkan Ponsel, Touch boost, FPS, GPU, Voice: jalan langsung dari floating window.\n• Touch boost mencari key Touch sensitivity Samsung sendiri, tanpa buka Setelan.\n• Clear cache & Force Stop per aplikasi: lewat Shizuku opsional.\n• Jendela mengambang antar aplikasi: perlu opsi jendela bentuk bebas di Opsi Pengembang (sekali saja).\n• Daftar app aktif memakai Usage Access (aplikasi yang dipakai ≤ 2 jam terakhir).\n• Graphic Pixel adalah lapisan tampilan transparan untuk semua aplikasi, bukan shader atau pengganti tekstur internal game."), mt(0));
     }
 
     // ------------------------------------------------------------ apps / cache pages
@@ -2450,9 +2501,9 @@ public class FloatingService extends Service {
     private void pageApps(final boolean runningMode) {
         LinearLayout c = newPage();
         if (CleanerService.enabled()) {
-            c.addView(txt("IMZYY Cleaner aktif • CLEAR/STOP otomatis", 8, OK, true), mt(0));
+            c.addView(txt("Shizuku aktif • CLEAR/STOP per aplikasi", 8, OK, true), mt(0));
         } else {
-            TextView warn = txt("Aktifkan IMZYY Cleaner (Aksesibilitas) agar CLEAR/STOP berjalan otomatis. Ketuk di sini.", 8, TXT, true);
+            TextView warn = txt("Shizuku opsional untuk CLEAR CACHE / FORCE STOP per aplikasi. Ketuk untuk izin lanjutan.", 8, TXT, true);
             warn.setPadding(dp(8), dp(6), dp(8), dp(6));
             warn.setBackground(bg(0xFF2A2A2D, 0xFF1A1A1C, 10, 0x66FFFFFF));
             warn.setOnClickListener(v -> enableCleaner(true));
@@ -2487,7 +2538,7 @@ public class FloatingService extends Service {
             c.addView(title("BERSIHKAN CACHE • TANPA BUKA APLIKASI"), mt(2));
             bigButton(c, IconView.CACHE, "CLEAR CACHE SEKARANG", this::clearAllCache, true);
             bigButton(c, IconView.SHIELD, "BERSIHKAN TUNTAS (SISTEM)", this::systemClean, false);
-            c.addView(note("CLEAR CACHE SEKARANG: langsung di sini, tanpa dialog, tanpa membuka aplikasi. Android sendiri yang melepas cache aplikasi lain, jadi sebagian cache yang masih dalam kuota bisa tertahan. BERSIHKAN TUNTAS: dialog resmi Android dikonfirmasi otomatis oleh IMZYY Cleaner, sekali tekan untuk semua aplikasi (butuh Akses semua file sekali)."), mt(4));
+            c.addView(note("CLEAR CACHE SEKARANG: langsung di sini, tanpa dialog, tanpa membuka aplikasi. Android sendiri yang melepas cache aplikasi lain, jadi sebagian cache yang masih dalam kuota bisa tertahan. BERSIHKAN TUNTAS: dialog resmi Android memerlukan konfirmasi pengguna (butuh Akses semua file sekali)."), mt(4));
             c.addView(title("SEMUA APLIKASI BERCACHE • TAP SAPU = BERSIHKAN"), mt(4));
         }
         LinearLayout acts = row();
@@ -2856,18 +2907,18 @@ public class FloatingService extends Service {
         } else if (CleanerService.enabled()) {
             CleanerService.enqueue(pkg, CleanerService.FORCE_STOP, label);
             addLog("Antri Force Stop: " + label);
-            status("STOP " + label + " • diproses IMZYY Cleaner", WARN);
+            status("STOP " + label + " • diproses Shizuku", WARN);
         } else {
             try {
                 open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
-                status("Aktifkan IMZYY Cleaner atau Shizuku untuk Force Stop", WARN);
+                status("Aktifkan Shizuku opsional untuk Force Stop", WARN);
             } catch (Throwable ignored) {
-                status("Force Stop memerlukan Cleaner atau Shizuku", WARN);
+                status("Force Stop memerlukan Shizuku opsional", WARN);
             }
         }
     }
 
-    /** Tahan ikon sapu: bersihkan cache aplikasi ini lewat Info Aplikasi (Cleaner). Membuka halaman Info Aplikasi sebentar. */
+    /** Tahan ikon sapu: bersihkan cache aplikasi terpilih melalui Shizuku bila tersedia. */
     private void clearCachePerApp(String pkg, String label) {
         if (CleanerService.enabled()) {
             CleanerService.enqueue(pkg, CleanerService.CLEAR_CACHE, label);
@@ -2885,11 +2936,11 @@ public class FloatingService extends Service {
         if (!ShizukuEngine.hasPermission()) {
             if (CleanerService.enabled()) {
                 CleanerService.enqueue(pkg, CleanerService.CLEAR_CACHE, label);
-                status("CLEAR CACHE " + label + " • diproses IMZYY Cleaner", WARN);
+                status("CLEAR CACHE " + label + " • diproses Shizuku", WARN);
             } else {
                 try { open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))); }
                 catch (Throwable ignored) { }
-                status("Cache aplikasi lain perlu Shizuku atau IMZYY Cleaner", WARN);
+                status("Cache aplikasi lain memerlukan Shizuku opsional", WARN);
             }
             return;
         }
@@ -2983,8 +3034,8 @@ public class FloatingService extends Service {
     }
 
     /**
-     * BERSIHKAN TUNTAS: dialog resmi Android "bersihkan cache semua aplikasi", dikonfirmasi otomatis oleh Cleaner.
-     * Satu dialog untuk semua aplikasi, tidak ada halaman Info Aplikasi. Butuh Android 11+ dan Akses semua file (sekali).
+     * BERSIHKAN TUNTAS: dialog resmi Android "bersihkan cache semua aplikasi".
+     * Konfirmasi dilakukan langsung oleh pengguna; KNOX tidak memakai Accessibility untuk menekan tombol sistem.
      */
     private void systemClean() {
         if (Build.VERSION.SDK_INT < 30) { status("Bersihkan tuntas butuh Android 11+ • pakai CLEAR CACHE SEKARANG", WARN); return; }
@@ -2997,7 +3048,7 @@ public class FloatingService extends Service {
         }
         if (sysCleaning) { status("Sedang berjalan…", WARN); return; }
         sysCleaning = true;
-        status(CleanerService.enabled() ? "Membersihkan tuntas… dikonfirmasi otomatis" : "Dialog sistem muncul • tap Hapus/Clear (aktifkan IMZYY Cleaner agar otomatis)", WARN);
+        status("Dialog cache Android muncul • konfirmasi dilakukan langsung oleh pengguna", WARN);
         addLog("Bersihkan tuntas (dialog sistem)");
         new Thread(() -> {
             sysBefore = totalCacheNow();
@@ -3281,7 +3332,13 @@ public class FloatingService extends Service {
         if (performanceMonitor != null && performanceMonitor.isAttachedToWindow()) performanceMonitor.setMetrics(sample);
         if (tCpu != null) tCpu.setText(sample.cpuPercent >= 0
                 ? sample.cpuPercent + "%" + ("KNOX".equals(sample.cpuSource) ? " APP" : "") : "--");
-        if (tGpu != null) tGpu.setText(sample.gpuPercent >= 0 ? sample.gpuPercent + "%" : sample.gpuStatus);
+        if (tGpu != null) {
+            String gpuValue = sample.gpuPercent >= 0 ? sample.gpuPercent + "%"
+                    : sample.gpuFrequencyMhz > 0 ? sample.gpuFrequencyMhz + " MHz"
+                    : (sample.gpuRenderer == null || sample.gpuRenderer.isEmpty() ? "GPU READY" : sample.gpuRenderer);
+            if (gpuValue.length() > 18) gpuValue = gpuValue.substring(0, 18);
+            tGpu.setText(gpuValue);
+        }
         if (tGameFps != null) tGameFps.setText(sample.gameFps >= 0 ? sample.gameFps + " FPS" : sample.gameFpsStatus);
         if (sparkCpu != null) sparkCpu.push(sample.cpuPercent);
         if (sparkGpu != null) sparkGpu.push(sample.gpuPercent);
