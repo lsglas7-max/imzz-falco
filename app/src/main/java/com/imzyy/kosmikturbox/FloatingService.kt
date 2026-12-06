@@ -118,11 +118,18 @@ class FloatingService : Service() {
     private var scrollSectionAction: ((String) -> Unit)? = null
     private var toneGenerator: ToneGenerator? = null
     private val h = Handler(Looper.getMainLooper())
+    private var builtWide: Boolean? = null
     private val displayManager by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
-        override fun onDisplayChanged(displayId: Int) { h.postDelayed({ repositionFloatingControls() }, 140) }
+        override fun onDisplayChanged(displayId: Int) {
+            h.postDelayed({
+                repositionFloatingControls()
+                val wideNow = wm.currentWindowMetrics.bounds.width() / resources.displayMetrics.density >= 600f
+                if (builtWide != null && builtWide != wideNow && bubble != null) rebuildUi()
+            }, 140)
+        }
     }
     private val pointerRestore = Runnable {
         pointerLp?.let { p ->
@@ -1028,6 +1035,57 @@ class FloatingService : Service() {
         syncCursorPosition()
     }
 
+    private var touchFollower: TouchFollower? = null
+    private var followTx = 0
+    private var followTy = 0
+    private var followTicking = false
+    private val followTick = object : Runnable {
+        override fun run() {
+            val dx = followTx - mouseX; val dy = followTy - mouseY
+            if (abs(dx) <= 1 && abs(dy) <= 1) {
+                mouseX = followTx; mouseY = followTy; syncCursorPosition(); followTicking = false; return
+            }
+            val stepX = (dx * 0.6f).roundToInt().let { if (it == 0) (if (dx > 0) 1 else -1) else it }
+            val stepY = (dy * 0.6f).roundToInt().let { if (it == 0) (if (dy > 0) 1 else -1) else it }
+            mouseX += stepX; mouseY += stepY
+            syncCursorPosition()
+            h.postDelayed(this, 16)
+        }
+    }
+
+    private fun onFollowPoint(nx: Float, ny: Float) {
+        val b = wm.currentWindowMetrics.bounds
+        val w = b.width().toFloat(); val hh = b.height().toFloat()
+        val rot = try { displayManager.getDisplay(Display.DEFAULT_DISPLAY).rotation } catch (_: Throwable) { Surface.ROTATION_0 }
+        val (sx, sy) = when (rot) {
+            Surface.ROTATION_90 -> (ny * w) to ((1f - nx) * hh)
+            Surface.ROTATION_180 -> ((1f - nx) * w) to ((1f - ny) * hh)
+            Surface.ROTATION_270 -> ((1f - ny) * w) to (nx * hh)
+            else -> (nx * w) to (ny * hh)
+        }
+        followTx = sx.roundToInt().coerceIn(0, b.width() - 1)
+        followTy = sy.roundToInt().coerceIn(0, b.height() - 1)
+        if (!followTicking) { followTicking = true; h.post(followTick) }
+    }
+
+    private fun startTouchFollow() {
+        if (touchFollower != null) return
+        if (!Engine.ready()) { Engine.say("Shizuku belum aktif • Cursor ikut jari butuh Shizuku"); return }
+        val f = TouchFollower { nx, ny -> h.post { onFollowPoint(nx, ny) } }
+        touchFollower = f
+        f.start { msg -> h.post { Engine.say(msg); if (touchFollower === f) touchFollower = null } }
+    }
+
+    private fun stopTouchFollow() {
+        touchFollower?.stop(); touchFollower = null
+        h.removeCallbacks(followTick); followTicking = false
+    }
+
+    private fun refreshTouchFollow() {
+        if (on.contains("cursor") && Engine.prefs(this).getBoolean("cursor_follow_touch", false)) startTouchFollow()
+        else stopTouchFollow()
+    }
+
     private fun removePointer() {
         h.removeCallbacks(pointerRestore)
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
@@ -1680,7 +1738,9 @@ class FloatingService : Service() {
 
     private fun cell(id: String, label: String, toggle: Boolean, onLong: (() -> Unit)? = null, f: (Boolean) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(4) }
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(4); leftMargin = dp(2); rightMargin = dp(2) }
+        background = grad(13, 0x2E2C313A, 0x1A14161B).apply { setStroke(dp(1), 0x1FFFFFFF) }
+        setPadding(0, dp(5), 0, dp(4))
         val c = IkonView(this@FloatingService, id).apply {
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
             setOnClickListener { v ->
@@ -1697,7 +1757,9 @@ class FloatingService : Service() {
 
     private fun chipCell(label: String, awal: String, tap: (TextView) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6); leftMargin = dp(2); rightMargin = dp(2) }
+        background = grad(13, 0x2E2C313A, 0x1A14161B).apply { setStroke(dp(1), 0x1FFFFFFF) }
+        setPadding(0, dp(5), 0, dp(4))
         val t = txt(awal, 11f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
             background = grad(12, 0x1AFFFFFF, 0x0DFFFFFF).apply { setStroke(dp(1), 0x44FFFFFF) }
@@ -1706,7 +1768,55 @@ class FloatingService : Service() {
         addView(t); addView(txt(label, 8.5f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
     }
 
-    private fun sec(s: String) = txt(s, 7.5f, DIM, true).apply { setPadding(dp(2), dp(6), 0, 0); letterSpacing = 0.12f }
+    private fun sec(s: String) = txt("▍ $s", 8f, SILV, true).apply { setPadding(dp(2), dp(9), 0, dp(2)); letterSpacing = 0.12f }
+
+    /** Kartu CARA PAKAI yang bisa dibuka/ditutup: langkah singkat per menu. */
+    private fun howTo(title: String, steps: List<String>): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3); bottomMargin = dp(3) }
+        background = grad(12, 0x2A2C313A, 0x1A14161B).apply { setStroke(dp(1), 0x33FFFFFF) }
+        setPadding(dp(9), dp(6), dp(9), dp(6))
+        val head = txt("❓ CARA PAKAI • $title   ▾", 8f, LIGHT, true)
+        val bodyBox = LinearLayout(this@FloatingService).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE; setPadding(0, dp(5), 0, 0)
+            steps.forEachIndexed { i, st ->
+                addView(txt("${i + 1}. $st", 8f, SILV).apply { maxLines = 6; setPadding(0, 0, 0, dp(3)) })
+            }
+        }
+        head.setOnClickListener {
+            val show = bodyBox.visibility != View.VISIBLE
+            bodyBox.visibility = if (show) View.VISIBLE else View.GONE
+            head.text = "❓ CARA PAKAI • $title   " + (if (show) "▴" else "▾")
+        }
+        addView(head); addView(bodyBox)
+    }
+
+    /** Gauge cincin ala dashboard game; angka di tengah tetap lewat tv[id] seperti stat biasa. */
+    private fun gauge(id: String, label: String, maxVal: Float, col: Int): View {
+        val ring = GaugeRingView(this).apply { layoutParams = FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER) }
+        val value = txt("--", 10.5f, col, true).also { tv[id] = it }
+        value.gravity = Gravity.CENTER
+        value.layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
+        value.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val n = Regex("-?\\d+(\\.\\d+)?").find(s?.toString().orEmpty())?.value?.toFloatOrNull()
+                ring.progress = if (n == null) 0f else n / maxVal
+            }
+        })
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(2); rightMargin = dp(2) }
+            background = grad(14, 0x332C313A, 0x2214161B).apply { setStroke(dp(1), 0x22FFFFFF) }
+            setPadding(dp(2), dp(5), dp(2), dp(4))
+            addView(FrameLayout(this@FloatingService).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+                addView(ring); addView(value)
+            })
+            addView(txt(label, 7f, DIM).apply { gravity = Gravity.CENTER })
+        }
+    }
 
     private fun row(vararg v: View) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; v.forEach { addView(it) }
@@ -1724,7 +1834,9 @@ class FloatingService : Service() {
         fun screen() = wm.currentWindowMetrics.bounds
         val density = resources.displayMetrics.density
         val availableDp = (screen().width() / density).roundToInt()
-        val wantedWidth = Engine.prefs(this).getInt("panel_width_dp", 248).coerceIn(240, 256)
+        val wide = availableDp >= 600
+        builtWide = wide
+        val wantedWidth = if (wide) minOf((availableDp * 0.7f).roundToInt(), 620) else Engine.prefs(this).getInt("panel_width_dp", 248).coerceIn(240, 256)
         val PW = dp(minOf(wantedWidth, (availableDp - 36).coerceAtLeast(232)))
         val HW = dp(Engine.prefs(this).getInt("handle_width_dp", 32).coerceIn(24, 48))
         val HH = dp(104)
@@ -1816,8 +1928,22 @@ class FloatingService : Service() {
                     Engine.prefs(me).edit().putBoolean("cursor_enabled", enabled).apply()
                     if (enabled) { ensureCursor(); syncCursorPosition(); Engine.say("Cursor aktif • mengikuti touchpad di menu MOUSE") }
                     else { removeCursor(); Engine.say("Cursor disembunyikan") }
+                    refreshTouchFollow()
+                },
+                chipCell("Ikut jari", if (Engine.prefs(me).getBoolean("cursor_follow_touch", false)) "ON" else "OFF") { t ->
+                    val next = !Engine.prefs(me).getBoolean("cursor_follow_touch", false)
+                    Engine.prefs(me).edit().putBoolean("cursor_follow_touch", next).apply()
+                    t.text = if (next) "ON" else "OFF"
+                    Engine.say(if (!next) "Cursor ikut jari dimatikan" else if (on.contains("cursor")) "Cursor ikut jari aktif • panah mengikuti sentuhanmu" else "Nyalakan ikon Cursor dulu supaya panahnya muncul")
+                    refreshTouchFollow()
                 }))
-            addView(txt("Dari Imzyy: Cursor mengikuti gerakan touchpad atau ikon Virtual Mouse. Android tidak memberi overlay biasa akses untuk membaca semua sentuhan jari di dalam game/aplikasi lain. Jadi arahkan cursor lewat touchpad ini atau seret ikon Mouse.", 7f, DIM).apply { maxLines = 3; setPadding(dp(2), dp(3), 0, 0) })
+            addView(howTo("CURSOR", listOf(
+                "Nyalakan ikon Cursor → panah putih muncul di layar.",
+                "Nyalakan Ikut jari → panah mengikuti jarimu di layar mana pun, termasuk di dalam game. Butuh Shizuku aktif.",
+                "Jari diangkat, panah tetap di titik terakhir. Tombol klik di bawah mengklik di titik itu.",
+                "Mau manual? Matikan Ikut jari, lalu gerakkan lewat kotak GERAKKAN CURSOR atau seret ikon Virtual Mouse."
+            )))
+            addView(txt("Dari Imzyy: Ikut jari membaca posisi sentuhan layar lewat Shizuku, jadi panah bisa mengikuti jarimu di game tanpa menghalangi sentuhan. Tanpa Ikut jari, pakai touchpad di bawah atau seret ikon Mouse.", 7f, DIM).apply { maxLines = 3; setPadding(dp(2), dp(3), 0, 0) })
             val pad = FrameLayout(me).apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(56), 1.25f).apply { topMargin = dp(4); rightMargin = dp(5) }
                 background = grad(14, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x66FFFFFF) }
@@ -1891,6 +2017,13 @@ class FloatingService : Service() {
                     Engine.say(when (next) { 0 -> "Keyboard fisik: OFF"; 1 -> "Keyboard fisik: hanya mapping terikat game"; else -> "Keyboard fisik: semua mapping aktif di app mana pun" })
                 }))
             addView(anchoredSection("keys", "PC KEYS • CUSTOM GAME CONTROL"))
+            addView(howTo("PC KEYS", listOf(
+                "Isi NAMA tombol dan KODE key. Contoh: SPACE, C+V, W.",
+                "Pilih metode: KEYBOARD EVENT (game yang menerima keyboard), TOUCH TAP, TOUCH HOLD, JOYSTICK HOLD (WASD), atau TOUCH SWIPE.",
+                "Mode TOUCH / JOYSTICK: nyalakan TOUCH ENGINE (izin Aksesibilitas), tekan ◎ PILIH TITIK DI LAYAR GAME, lalu ketuk posisi tombol di game.",
+                "SIMPAN, lalu tekan ＋ LUAR supaya tombolnya muncul di layar game. Pilih GAME INI SAJA kalau mau per game.",
+                "Punya keyboard fisik? Colok, set chip Keyboard fisik = GAME. Tombol yang sudah kamu mapping langsung jalan, W/A/S/D jadi joystick."
+            )))
             addView(sec("1 • NAMA TOMBOL & KODE KEY"))
             val keyNameField = EditText(me).apply {
                 hint = "Nama tombol • contoh: Lompat"; setSingleLine(true); textSize = 9f
@@ -2520,6 +2653,13 @@ class FloatingService : Service() {
             addView(externalCard)
 
             addView(anchoredSection("macro", "MAKRO • SLOT & RACIKAN"))
+            addView(howTo("MAKRO", listOf(
+                "Pilih slot S1 / S2 / S3. Angka di sebelahnya = jumlah langkah yang tersimpan.",
+                "Slot masih kosong? Racik dulu di MAKRO BANTU (menu di bawah), lalu SIMPAN.",
+                "Atur ULANG (berapa putaran) dan SPEED (kecepatan).",
+                "Nyalakan ikon Makro → sidebar menutup dan makro jalan. Matikan lagi untuk STOP.",
+                "Mau tombol langsung di layar game? Pilih target, tekan ＋ SLOT AKTIF KE LAYAR."
+            )))
             var refreshMacroRows: (() -> Unit)? = null
             addView(txt("Dari Imzyy: pilih S1, S2, atau S3 dulu. Setelah itu masuk ke MAKRO BANTU untuk menyusun urutan aksi. Tiap slot punya racikan sendiri. SIMPAN setelah selesai, lalu pilih slot itu dan tekan MAKRO untuk menjalankan. ULANG mengatur jumlah putaran, SPEED mengatur jeda/kecepatan, dan STOP langsung menghentikan rangkaian. Slot kosong memang tidak menjalankan apa-apa.", 7f, DIM).apply { maxLines = 6; setPadding(dp(2), dp(2), dp(2), dp(3)) })
             val macroSlotsRow = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL }
@@ -2630,6 +2770,14 @@ class FloatingService : Service() {
             addView(addTrigger)
 
             addView(anchoredSection("bantu", "MAKRO BANTU • EDITOR RACIKAN DI SIDEBAR"))
+            addView(howTo("MAKRO BANTU", listOf(
+                "Pilih slot S1 / S2 / S3 dulu (di menu Makro).",
+                "Buka game sampai terlihat, tekan SHOT untuk mengambil gambar layar.",
+                "Pilih jenis aksi: TAP, DOUBLE, MULTI, SPAM, TAHAN, GESER, atau TUNGGU.",
+                "Ketuk titik di gambar untuk mengisi koordinat. GESER butuh titik awal lalu titik akhir. Atur durasi atau jumlah.",
+                "Tekan TAMBAH. Urutkan dengan ↑ ↓, duplikat dengan ⧉, hapus dengan ×. Selesai → SIMPAN.",
+                "Jalankan dengan ▶ JALANKAN RACIKAN, atau pasang tombol BANTU Sx di layar lewat ＋ RACIKAN KE LAYAR."
+            )))
             val macroEditor = LinearLayout(me).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(7), dp(6), dp(7), dp(7))
@@ -3082,13 +3230,18 @@ class FloatingService : Service() {
         scrollMacroAction = { sc.post { macroEditorCard?.let { sc.smoothScrollTo(0, it.top) } } }
         scrollSectionAction = { key -> sectionAnchors[key]?.let { anchor -> sc.post { sc.smoothScrollTo(0, anchor.top.coerceAtLeast(0)) } } }
 
-        val cosmicNav = HorizontalScrollView(this).apply {
+        val cosmicNav: ViewGroup = if (wide) ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(dp(60), -1)
+            background = grad(14, 0x33292D34, 0x2214161B)
+        } else HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            layoutParams = LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) }
-            background = grad(12, 0x33292D34, 0x2214161B)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(5) }
+            background = grad(14, 0x33292D34, 0x2214161B)
         }
-        val cosmicNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(3), dp(2), dp(3), dp(2)) }
+        val cosmicNavRow = LinearLayout(this).apply { orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL; setPadding(dp(3), dp(3), dp(3), dp(3)) }
         val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "⌖ MOUSE" to "mouse", "⌘ PC KEYS" to "keys", "▤ QUICK" to "floating", "▣ MACRO" to "macro", "✧ BUILDER" to "bantu", "◎ TRIGGER" to "trigger", "🔥 MENYALA" to "menyala")
         val cosmicNavViews = LinkedHashMap<String, TextView>()
         var selectedNav = "turbo"
@@ -3100,10 +3253,9 @@ class FloatingService : Service() {
             }
         }
         cosmicNavItems.forEach { (label, key) ->
-            val navItem = txt(label, 7.2f, LIGHT, true).apply {
+            val navItem = txt(label.substringBefore(' '), 15f, LIGHT, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(9), dp(5), dp(9), dp(5))
-                layoutParams = LinearLayout.LayoutParams(-2, -1).apply { rightMargin = dp(3) }
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(34))
                 setOnClickListener {
                     selectedNav = key; styleCosmicNav()
                     sectionAnchors[key]?.let { anchor -> sc.post { sc.smoothScrollTo(0, anchor.top.coerceAtLeast(0)) } }
@@ -3119,7 +3271,13 @@ class FloatingService : Service() {
                 }
             }
             cosmicNavViews[key] = navItem
-            cosmicNavRow.addView(navItem)
+            cosmicNavRow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = if (wide) LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(3) } else LinearLayout.LayoutParams(dp(48), -1).apply { rightMargin = dp(2) }
+                addView(navItem)
+                addView(txt(label.substringAfter(' '), 6.3f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(1), 0, 0) })
+                setOnClickListener { navItem.performClick() }
+            })
         }
         cosmicNav.addView(cosmicNavRow)
         styleCosmicNav()
@@ -3134,15 +3292,40 @@ class FloatingService : Service() {
                 txt("⇄", 14f, CY, true).apply { setPadding(dp(8), dp(2), dp(8), dp(2)); setOnClickListener { flip() } },
                 txt("✕", 13f, CY, true).apply { setPadding(dp(8), dp(2), dp(2), dp(2)); setOnClickListener { stopSelf() } }
             ).apply { gravity = Gravity.CENTER_VERTICAL })
-            addView(row(stat("fps", "GAME FPS", CY), stat("appfps", "APP FPS", Color.WHITE),
-                stat("cpu", "CPU", GOLD), stat("gpu", "GPU", 0xFFC4C8CF.toInt())).apply { setPadding(0, dp(6), 0, 0) })
-            addView(row(stat("bat", "BAT", Color.WHITE), stat("therm", "THERM", Color.WHITE),
-                stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(4), 0, 0) })
+            if (!wide) {
+            addView(row(gauge("fps", "GAME FPS", 120f, CY), gauge("cpu", "CPU", 100f, GOLD),
+                gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt()), gauge("bat", "BAT", 100f, Color.WHITE)).apply { setPadding(0, dp(6), 0, 0) })
+            addView(row(stat("appfps", "APP FPS", Color.WHITE), stat("therm", "THERM", Color.WHITE),
+                stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(5), 0, 0) })
             addView(seg)
             addView(allBtn)
             addView(res)
             addView(cosmicNav)
             addView(sc)
+            } else {
+                // 3 KOLOM: nav kiri • konten tengah • gauge & kontrol cepat kanan
+                addView(LinearLayout(me).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) }
+                    addView(cosmicNav)
+                    addView(sc, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = dp(5); rightMargin = dp(5) })
+                    addView(ScrollView(me).apply {
+                        isVerticalScrollBarEnabled = false
+                        overScrollMode = View.OVER_SCROLL_NEVER
+                        layoutParams = LinearLayout.LayoutParams(dp(150), -1)
+                        addView(LinearLayout(me).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(row(gauge("fps", "GAME FPS", 120f, CY), gauge("cpu", "CPU", 100f, GOLD)))
+                            addView(row(gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt()), gauge("bat", "BAT", 100f, Color.WHITE)).apply { setPadding(0, dp(4), 0, 0) })
+                            addView(row(stat("appfps", "APP FPS", Color.WHITE), stat("therm", "THERM", Color.WHITE)).apply { setPadding(0, dp(6), 0, 0) })
+                            addView(row(stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(4), 0, 0) })
+                            addView(seg)
+                            addView(allBtn)
+                            addView(res)
+                        })
+                    })
+                })
+            }
         }
 
         Engine.listener = {
@@ -3168,9 +3351,9 @@ class FloatingService : Service() {
 
         val hl = lp(0, dp(220)).apply { width = HW; height = HH }
         val panelHeight = minOf(
-            dp(520),
-            (screen().height() * 0.64f).roundToInt(),
-            (screen().height() - dp(120)).coerceAtLeast(dp(320))
+            dp(600),
+            (screen().height() * 0.8f).roundToInt(),
+            (screen().height() - dp(56)).coerceAtLeast(dp(320))
         )
         val pp = lp(0, 0).apply {
             width = PW
@@ -3263,7 +3446,7 @@ class FloatingService : Service() {
         wm.addView(body, pp); wm.addView(handle, hl)
         bubble = handle; panel = body
         if (on.contains("vmouse")) ensurePointer()
-        if (on.contains("cursor")) { ensureCursor(); syncCursorPosition() }
+        if (on.contains("cursor")) { ensureCursor(); syncCursorPosition(); refreshTouchFollow() }
         if (on.contains("monitor")) { createMonitorCard(); monitorOpen = monitorCard != null }
         syncExternalControls()
         scheduleFade()
@@ -3294,7 +3477,7 @@ class FloatingService : Service() {
     }
 
     override fun onDestroy() {
-        open = false; Engine.listener = null; Macro.stop(); FrameMonitor.stopCapture()
+        open = false; Engine.listener = null; Macro.stop(); FrameMonitor.stopCapture(); stopTouchFollow()
         h.removeCallbacksAndMessages(null)
         stopMenyalaMotion()
         removeExternalControlBar()
