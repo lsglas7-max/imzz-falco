@@ -19,6 +19,9 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import android.view.animation.DecelerateInterpolator
+import android.hardware.display.DisplayManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.Editable
@@ -41,12 +44,56 @@ private class MouseGlyphView(context: android.content.Context) : View(context) {
     }
 }
 
+/** Independent, non-touchable arrow cursor that follows the virtual pointer position. */
+private class CursorGlyphView(context: android.content.Context) : View(context) {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF111318.toInt(); style = Paint.Style.STROKE; strokeWidth = 2.2f; strokeJoin = Paint.Join.ROUND }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat(); val h = height.toFloat()
+        val path = android.graphics.Path().apply {
+            moveTo(w * .12f, h * .06f)
+            lineTo(w * .82f, h * .66f)
+            lineTo(w * .52f, h * .69f)
+            lineTo(w * .68f, h * .96f)
+            lineTo(w * .51f, h * 1.0f)
+            lineTo(w * .34f, h * .74f)
+            lineTo(w * .18f, h * .93f)
+            close()
+        }
+        canvas.drawPath(path, fill)
+        canvas.drawPath(path, edge)
+    }
+}
+
+private data class FloatingKeyControl(val name: String, val spec: String)
+
 class FloatingService : Service() {
     private lateinit var wm: WindowManager
     private var bubble: View? = null
     private var panel: LinearLayout? = null
     private var pointer: View? = null
     private var pointerLp: WindowManager.LayoutParams? = null
+    private var cursorOverlay: View? = null
+    private var cursorLp: WindowManager.LayoutParams? = null
+    private var macroDock: LinearLayout? = null
+    private var macroDockLp: WindowManager.LayoutParams? = null
+    private var dockKeyRow: LinearLayout? = null
+    private val dockMacroButtons = HashMap<Int, TextView>()
+    private val dockTriggerButtons = HashMap<Int, TextView>()
+    private var macroEditorCard: View? = null
+    private var macroScrollView: ScrollView? = null
+    private var macroEditorStatus: TextView? = null
+    private var openPanelAction: (() -> Unit)? = null
+    private var scrollMacroAction: (() -> Unit)? = null
+    private var toneGenerator: ToneGenerator? = null
+    private val h = Handler(Looper.getMainLooper())
+    private val displayManager by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) { h.postDelayed({ repositionFloatingControls() }, 140) }
+    }
     private val pointerRestore = Runnable {
         pointerLp?.let { p ->
             p.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -60,7 +107,6 @@ class FloatingService : Service() {
     private var macroPreview: ImageView? = null
     private var macroStatus: TextView? = null
     private val triggerLabelViews = HashMap<String, TextView>()
-    private val h = Handler(Looper.getMainLooper())
     private var open = false
     private var polling = false
     private var rightSide = true
@@ -79,6 +125,7 @@ class FloatingService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
+            if (macroDock != null) refreshControlDock()
             if (open || monitorOpen) {
                 val cap = getSystemService(BatteryManager::class.java)
                     .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -209,7 +256,12 @@ class FloatingService : Service() {
         try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
         monitorCard = null; monitorLp = null; monitorTexts.clear(); monitorOpen = false
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
-        pointer = null; pointerLp = null
+        try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        pointer = null; pointerLp = null; cursorOverlay = null; cursorLp = null
+        macroDock = null; macroDockLp = null; dockKeyRow = null; dockMacroButtons.clear(); dockTriggerButtons.clear()
+        macroEditorCard = null; macroScrollView = null; macroEditorStatus = null
+        openPanelAction = null; scrollMacroAction = null
         try { bubble?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { panel?.let { wm.removeView(it) } } catch (_: Throwable) {}
         bubble = null; panel = null; open = false
@@ -252,10 +304,12 @@ class FloatingService : Service() {
                         moved = true; h.removeCallbacks(holdCheck)
                     }
                     if (moved) {
-                        p.x = (originX + dx.roundToInt()).coerceIn(0, bounds.width() - dp(44))
-                        p.y = (originY + dy.roundToInt()).coerceIn(0, bounds.height() - dp(44))
+                        val currentBounds = wm.currentWindowMetrics.bounds
+                        p.x = (originX + dx.roundToInt()).coerceIn(0, currentBounds.width() - dp(44))
+                        p.y = (originY + dy.roundToInt()).coerceIn(0, currentBounds.height() - dp(44))
                         mouseX = p.x + dp(22); mouseY = p.y + dp(22)
                         try { wm.updateViewLayout(v, p) } catch (_: Throwable) {}
+                        syncCursorPosition()
                     }
                     true
                 }
@@ -276,15 +330,55 @@ class FloatingService : Service() {
         try { wm.addView(v, p); pointer = v; pointerLp = p } catch (_: Throwable) { pointer = null; pointerLp = null }
     }
 
+    private fun ensureCursor() {
+        if (cursorOverlay != null) return
+        val bounds = wm.currentWindowMetrics.bounds
+        if (mouseX == 0 && mouseY == 0) { mouseX = bounds.width() / 2; mouseY = bounds.height() / 2 }
+        val v = CursorGlyphView(this).apply {
+            contentDescription = "Cursor Kosmik • mengikuti gerakan Virtual Mouse"
+            elevation = dp(14).toFloat()
+        }
+        val size = dp(30)
+        val p = lp((mouseX + dp(5)).coerceIn(0, bounds.width() - size),
+            (mouseY + dp(5)).coerceIn(0, bounds.height() - size)).apply {
+            width = size; height = size
+            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        }
+        try { wm.addView(v, p); cursorOverlay = v; cursorLp = p } catch (_: Throwable) {
+            cursorOverlay = null; cursorLp = null
+        }
+    }
+
+    private fun syncCursorPosition() {
+        if (!on.contains("cursor")) return
+        ensureCursor()
+        val b = wm.currentWindowMetrics.bounds
+        val size = dp(30)
+        cursorLp?.let { p ->
+            p.x = (mouseX + dp(5)).coerceIn(0, b.width() - size)
+            p.y = (mouseY + dp(5)).coerceIn(0, b.height() - size)
+            try { cursorOverlay?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+        }
+    }
+
+    private fun removeCursor() {
+        try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        cursorOverlay = null; cursorLp = null
+    }
+
     private fun movePointer(dx: Float, dy: Float) {
         val b = wm.currentWindowMetrics.bounds
         mouseX = (mouseX + dx.roundToInt()).coerceIn(dp(22), b.width() - dp(22))
         mouseY = (mouseY + dy.roundToInt()).coerceIn(dp(22), b.height() - dp(22))
-        ensurePointer()
-        pointerLp?.let { p ->
-            p.x = mouseX - dp(22); p.y = mouseY - dp(22)
-            try { pointer?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+        if (on.contains("vmouse")) {
+            ensurePointer()
+            pointerLp?.let { p ->
+                p.x = mouseX - dp(22); p.y = mouseY - dp(22)
+                try { pointer?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+            }
         }
+        syncCursorPosition()
     }
 
     private fun removePointer() {
@@ -313,6 +407,337 @@ class FloatingService : Service() {
             Engine.sh(command)
             h.postDelayed(pointerRestore, 180)
         }
+    }
+
+    private fun readFloatingKeys(): MutableList<FloatingKeyControl> {
+        val raw = Engine.prefs(this).getString("floating_key_controls", "") ?: ""
+        return raw.lineSequence().mapNotNull { line ->
+            val parts = line.split("|", limit = 2)
+            if (parts.size != 2) null else FloatingKeyControl(parts[0].take(16), parts[1].uppercase())
+        }.filter { it.name.isNotBlank() && validKeySpec(it.spec) }.take(16).toMutableList()
+    }
+
+    private fun saveFloatingKeys(items: List<FloatingKeyControl>) {
+        val encoded = items.take(16).joinToString("\n") {
+            "${it.name.replace("|", "").replace("\n", " ").take(16)}|${it.spec}"
+        }
+        Engine.prefs(this).edit().putString("floating_key_controls", encoded).apply()
+        refreshDockKeyControls()
+    }
+
+    private val keyCodes = mapOf(
+        "SPACE" to 62, "ENTER" to 66, "ESC" to 111, "TAB" to 61, "SHIFT" to 59,
+        "CTRL" to 113, "ALT" to 57, "BACK" to 4, "UP" to 19, "DOWN" to 20,
+        "LEFT" to 21, "RIGHT" to 22, "BACKSPACE" to 67, "DELETE" to 112,
+        "HOME" to 3, "END" to 123, "PAGEUP" to 92, "PAGEDOWN" to 93,
+        "F1" to 131, "F2" to 132, "F3" to 133, "F4" to 134, "F5" to 135, "F6" to 136,
+        "F7" to 137, "F8" to 138, "F9" to 139, "F10" to 140, "F11" to 141, "F12" to 142,
+        "GAMEPAD_A" to 96, "GAMEPAD_B" to 97,
+        "GAMEPAD_X" to 99, "GAMEPAD_Y" to 100
+    )
+
+    private fun keyCode(token: String): Int? {
+        val t = token.uppercase()
+        keyCodes[t]?.let { return it }
+        if (t.length == 1 && t[0] in 'A'..'Z') return 29 + (t[0] - 'A')
+        if (t.length == 1 && t[0] in '0'..'9') return if (t[0] == '0') 7 else 7 + (t[0] - '1') + 1
+        return null
+    }
+
+    private fun validKeySpec(spec: String): Boolean {
+        if (spec.uppercase() == "WASD") return true
+        val tokens = spec.uppercase().split("+").map { it.trim() }
+        if (tokens.isEmpty() || tokens.size > 4 || tokens.any { it.isBlank() }) return false
+        if (tokens.size > 1 && tokens.any { it in setOf("LEFT_CLICK", "RIGHT_CLICK", "SCROLL_UP", "SCROLL_DOWN") }) return false
+        return tokens.all { it in setOf("LEFT_CLICK", "RIGHT_CLICK", "SCROLL_UP", "SCROLL_DOWN") || keyCode(it) != null }
+    }
+
+    private fun clickTone(spec: String) {
+        if (!Engine.prefs(this).getBoolean("key_sounds_enabled", true)) return
+        try {
+            if (toneGenerator == null) toneGenerator = ToneGenerator(AudioManager.STREAM_SYSTEM, 24)
+            val tone = when {
+                spec.contains("+") -> ToneGenerator.TONE_PROP_ACK
+                spec.contains("CLICK") -> ToneGenerator.TONE_PROP_PROMPT
+                spec in setOf("SPACE", "ENTER") -> ToneGenerator.TONE_PROP_BEEP
+                spec in setOf("UP", "DOWN", "LEFT", "RIGHT", "W", "A", "S", "D") -> ToneGenerator.TONE_PROP_ACK
+                else -> ToneGenerator.TONE_PROP_NACK
+            }
+            toneGenerator?.startTone(tone, 42)
+        } catch (_: Throwable) {}
+    }
+
+    private fun dispatchFloatingKey(control: FloatingKeyControl, hold: Boolean = false) {
+        if (!Engine.ready()) { Engine.say("Shizuku belum aktif • izinkan dulu biar tombol PC jalan"); return }
+        val tokens = if (control.spec.equals("WASD", true)) listOf("W", "A", "S", "D")
+            else control.spec.uppercase().split("+").map { it.trim() }
+        val script = when {
+            tokens.size == 1 && tokens[0] == "LEFT_CLICK" -> "input mouse tap $mouseX $mouseY"
+            tokens.size == 1 && tokens[0] == "RIGHT_CLICK" -> "input gamepad keyevent 97"
+            tokens.size == 1 && tokens[0] == "SCROLL_UP" -> "input mouse scroll $mouseX $mouseY --axis VSCROLL,2"
+            tokens.size == 1 && tokens[0] == "SCROLL_DOWN" -> "input mouse scroll $mouseX $mouseY --axis VSCROLL,-2"
+            else -> {
+                val codes = tokens.mapNotNull { keyCode(it) }
+                if (codes.isEmpty()) return
+                val codeList = codes.joinToString(" ")
+                val gamepad = tokens.all { it.startsWith("GAMEPAD_") }
+                when {
+                    gamepad -> "input gamepad keyevent $codeList"
+                    codes.size == 1 && hold -> {
+                        // Android 16+ accepts a specific key-down duration; older builds use longpress.
+                        "SDK=\$(getprop ro.build.version.sdk); if [ \"\$SDK\" -ge 36 ]; then input keyevent --duration 650 ${codes.first()}; else input keyevent --longpress ${codes.first()}; fi"
+                    }
+                    codes.size == 1 -> "input keyevent ${codes.first()}"
+                    else -> {
+                        // Android 14+ supports keycombination so one custom button can send a chord.
+                        "SDK=\$(getprop ro.build.version.sdk); if [ \"\$SDK\" -ge 34 ]; then input keycombination -t 55 $codeList; else " +
+                            codes.joinToString("; ") { "input keyevent $it" } + "; fi"
+                    }
+                }
+            }
+        }
+        thread { Engine.sh(script) }
+    }
+
+    private fun addDockButton(
+        parent: LinearLayout,
+        label: String,
+        spec: String,
+        onLongClick: (() -> Unit)? = null,
+        onClick: () -> Unit
+    ): TextView {
+        val button = txt(label, 8f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            minWidth = dp(48)
+            background = grad(9, 0x44363A42, 0x221D2026).apply { setStroke(dp(1), 0x66FFFFFF) }
+            layoutParams = LinearLayout.LayoutParams(-2, dp(42)).apply { rightMargin = dp(4) }
+            setOnClickListener { pop(); clickTone(spec); onClick() }
+            if (onLongClick != null) setOnLongClickListener {
+                pop(); clickTone(spec); onLongClick(); true
+            }
+        }
+        parent.addView(button)
+        return button
+    }
+
+    private fun refreshControlDock() {
+        for (n in 1..3) {
+            val count = Macro.stepCount(this, n)
+            dockMacroButtons[n]?.text = "S$n · $count"
+        }
+        val triggerCount = Engine.prefs(this).getInt("trigger_count", 3).coerceIn(3, 6)
+        if (macroDock != null && dockTriggerButtons.size != triggerCount) {
+            try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
+            macroDock = null; macroDockLp = null; dockKeyRow = null
+            dockMacroButtons.clear(); dockTriggerButtons.clear()
+            createControlDock()
+            return
+        }
+        dockTriggerButtons.forEach { (n, button) ->
+            button.text = Engine.prefs(this).getString("trigger_${n}_name", "TR$n")
+                ?.take(9).orEmpty().ifBlank { "TR$n" }
+        }
+    }
+
+    private fun refreshDockKeyControls() {
+        val row = dockKeyRow ?: return
+        row.removeAllViews()
+        readFloatingKeys().forEach { control ->
+            if (control.spec == "WASD") {
+                listOf("W", "A", "S", "D").forEach { direction ->
+                    val key = FloatingKeyControl(control.name, direction)
+                    addDockButton(row, "${control.name.take(5)} $direction", direction,
+                        onLongClick = { dispatchFloatingKey(key, hold = true) }) {
+                        dispatchFloatingKey(key)
+                    }
+                }
+            } else {
+                val canHold = control.spec.split("+").size == 1 && keyCode(control.spec) != null
+                addDockButton(row, "${control.name} · ${control.spec}", control.spec,
+                    onLongClick = if (canHold) ({ dispatchFloatingKey(control, hold = true) }) else null) {
+                    dispatchFloatingKey(control)
+                }
+            }
+        }
+        row.visibility = if (row.childCount == 0) View.GONE else View.VISIBLE
+    }
+
+    private fun createControlDock() {
+        if (macroDock != null || !Engine.prefs(this).getBoolean("control_dock_visible", true)) return
+        val bounds = wm.currentWindowMetrics.bounds
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7), dp(6), dp(7), dp(6))
+            background = LayerDrawable(arrayOf(grad(14, 0xAAFFFFFF.toInt(), 0x22FFFFFF), grad(13, 0xF2101115.toInt(), 0xF21D1F24.toInt()))).apply {
+                setLayerInset(1, dp(1), dp(1), dp(1), dp(1))
+            }
+            elevation = dp(16).toFloat()
+        }
+        val header = txt("IMZYY CONTROL  •  GESER UNTUK PINDAH", 7.5f, SILV, true).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), dp(1), dp(3), dp(5))
+        }
+        fun horizontal(content: LinearLayout, height: Int = 44) = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(-1, dp(height)).apply { topMargin = dp(3) }
+            addView(content)
+        }
+
+        // Row 1: slot makro selalu kelihatan dan boleh diketuk untuk run / racik.
+        val slotRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (n in 1..3) {
+            val chip = txt("S$n · ${Macro.stepCount(this@FloatingService, n)}", 9f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(9, 0x44363A42, 0x221D2026).apply { setStroke(dp(1), 0x77FFFFFF) }
+                // HorizontalScrollView measures its child with an unspecified width;
+                // zero-width weighted buttons can collapse to 0 px, so use fixed chips.
+                layoutParams = LinearLayout.LayoutParams(dp(84), dp(40)).apply { rightMargin = dp(4) }
+                setOnClickListener {
+                    pop(); clickTone("MACRO")
+                    if (Macro.hasSteps(this@FloatingService, n)) {
+                        Macro.runSlot(this@FloatingService, n)
+                        Engine.say("Makro Slot $n jalan • ${Macro.stepCount(this@FloatingService, n)} langkah")
+                    } else {
+                        showMacroComposer(n)
+                        Engine.say("Slot $n masih kosong • racik dulu, bro")
+                    }
+                }
+            }
+            dockMacroButtons[n] = chip
+            slotRow.addView(chip)
+        }
+
+        // Row 2: macro normal, editor Bantu, dan stop dipisah supaya tidak tersembunyi.
+        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        addDockButton(actionRow, "MAKRO ▶", "MACRO_RUN") {
+            val activeSlot = Macro.slot(this)
+            if (Macro.hasSteps(this, activeSlot)) Macro.runSlot(this, activeSlot)
+            else showMacroComposer(activeSlot)
+        }
+        addDockButton(actionRow, "BANTU / RACIK", "MACRO_HELP") {
+            showMacroComposer(null)
+            Engine.say("Dari Imzyy: pilih aksi, atur titik, lalu simpan racikan lu")
+        }
+        addDockButton(actionRow, "STOP ■", "MACRO_STOP") { Macro.stop(); Engine.say("Makro dihentikan") }
+
+        // Row 3: trigger yang dipetakan ke slot pilihan.
+        val triggerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val triggerCount = Engine.prefs(this).getInt("trigger_count", 3).coerceIn(3, 6)
+        for (triggerNo in 1..triggerCount) {
+            val label = Engine.prefs(this).getString("trigger_${triggerNo}_name", "TR$triggerNo")?.take(9).orEmpty().ifBlank { "TR$triggerNo" }
+            val triggerButton = addDockButton(triggerRow, label, "TRIGGER") {
+                val targetSlot = Engine.prefs(this).getInt("trigger_${triggerNo}_slot", triggerNo.coerceAtMost(3)).coerceIn(1, 3)
+                if (Macro.hasSteps(this, targetSlot)) Macro.runSlot(this, targetSlot)
+                else showMacroComposer(targetSlot)
+            }
+            dockTriggerButtons[triggerNo] = triggerButton
+        }
+
+        val keyScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(3) }
+            dockKeyRow = LinearLayout(this@FloatingService).apply { orientation = LinearLayout.HORIZONTAL }
+            addView(dockKeyRow)
+        }
+
+        root.addView(header)
+        root.addView(horizontal(slotRow, 42))
+        root.addView(horizontal(actionRow, 42))
+        if (triggerRow.childCount > 0) root.addView(horizontal(triggerRow, 42))
+        root.addView(keyScroll)
+
+        val width = minOf(dp(340), bounds.width() - dp(16)).coerceAtLeast(dp(220))
+        val maxX = (bounds.width() - width).coerceAtLeast(0)
+        val ratioX = Engine.prefs(this).getFloat("dock_x_ratio", 0.05f).coerceIn(0f, 1f)
+        val ratioY = Engine.prefs(this).getFloat("dock_y_ratio", 0.54f).coerceIn(0f, 1f)
+        val p = lp((maxX * ratioX).roundToInt(), (bounds.height() * ratioY).roundToInt())
+            .apply { this.width = width; height = WindowManager.LayoutParams.WRAP_CONTENT }
+        var downX = 0f; var downY = 0f; var baseX = 0; var baseY = 0; var dragged = false
+        header.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX; downY = event.rawY; baseX = p.x; baseY = p.y; dragged = false; true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX; val dy = event.rawY - downY
+                    if (abs(dx) > dp(3) || abs(dy) > dp(3)) dragged = true
+                    if (dragged) {
+                        val b = wm.currentWindowMetrics.bounds
+                        p.x = (baseX + dx.roundToInt()).coerceIn(0, (b.width() - p.width).coerceAtLeast(0))
+                        val maxY = (b.height() - (root.height.takeIf { it > 0 } ?: dp(180))).coerceAtLeast(0)
+                        p.y = (baseY + dy.roundToInt()).coerceIn(0, maxY)
+                        try { wm.updateViewLayout(root, p) } catch (_: Throwable) {}
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val b = wm.currentWindowMetrics.bounds
+                    val mx = (b.width() - p.width).coerceAtLeast(1)
+                    val my = (b.height() - (root.height.takeIf { it > 0 } ?: dp(180))).coerceAtLeast(1)
+                    Engine.prefs(this).edit().putFloat("dock_x_ratio", p.x.toFloat() / mx)
+                        .putFloat("dock_y_ratio", p.y.toFloat() / my).apply()
+                    true
+                }
+                else -> true
+            }
+        }
+        try {
+            wm.addView(root, p)
+            macroDock = root; macroDockLp = p
+            root.post {
+                val b = wm.currentWindowMetrics.bounds
+                p.x = p.x.coerceIn(0, (b.width() - p.width).coerceAtLeast(0))
+                p.y = p.y.coerceIn(0, (b.height() - root.height).coerceAtLeast(0))
+                try { wm.updateViewLayout(root, p) } catch (_: Throwable) {}
+                refreshDockKeyControls(); refreshControlDock()
+            }
+        } catch (t: Throwable) {
+            macroDock = null; macroDockLp = null; dockKeyRow = null
+            Engine.say("Control Dock gagal tampil • cek izin tampil di atas aplikasi")
+        }
+    }
+
+    private fun showControlDock(show: Boolean) {
+        Engine.prefs(this).edit().putBoolean("control_dock_visible", show).apply()
+        if (show) createControlDock() else {
+            try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
+            macroDock = null; macroDockLp = null; dockKeyRow = null
+            dockMacroButtons.clear(); dockTriggerButtons.clear()
+        }
+    }
+
+    private fun repositionFloatingControls() {
+        if (!::wm.isInitialized) return
+        val b = wm.currentWindowMetrics.bounds
+        macroDockLp?.let { p ->
+            p.width = minOf(dp(340), (b.width() - dp(16)).coerceAtLeast(dp(220)))
+            val mx = (b.width() - p.width).coerceAtLeast(0)
+            val dockHeight = macroDock?.height?.takeIf { it > 0 } ?: dp(180)
+            val my = (b.height() - dockHeight).coerceAtLeast(0)
+            p.x = (mx * Engine.prefs(this).getFloat("dock_x_ratio", 0.05f).coerceIn(0f, 1f)).roundToInt()
+            p.y = (my * Engine.prefs(this).getFloat("dock_y_ratio", 0.54f).coerceIn(0f, 1f)).roundToInt()
+            try { macroDock?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+        }
+        val pointerSize = dp(44)
+        pointerLp?.let { p ->
+            p.x = p.x.coerceIn(0, (b.width() - pointerSize).coerceAtLeast(0))
+            p.y = p.y.coerceIn(0, (b.height() - pointerSize).coerceAtLeast(0))
+            mouseX = p.x + dp(22); mouseY = p.y + dp(22)
+            try { pointer?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+        }
+        syncCursorPosition()
+    }
+
+    private fun showMacroComposer(slot: Int?) {
+        if (slot != null) Macro.setSlot(this, slot)
+        if (!open) openPanelAction?.invoke()
+        h.postDelayed({
+            scrollMacroAction?.invoke()
+            macroEditorStatus?.text = "Dari Imzyy: slot ${Macro.slot(this)} • ${Macro.steps.size} langkah. Pilih aksi, isi koordinat atau ambil screenshot, lalu tekan TAMBAH. Jangan lupa simpan sebelum dijalankan."
+        }, 320)
     }
 
     private fun showMonitor(show: Boolean) {
@@ -400,6 +825,14 @@ class FloatingService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, nt, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, nt)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        // First launch after this update: show the independent macro dock by default.
+        // The user's later OFF choice is preserved after this one-time migration.
+        val prefs = Engine.prefs(this)
+        if (!prefs.getBoolean("macro_dock_visibility_migrated_v155", false)) {
+            prefs.edit().putBoolean("control_dock_visible", true)
+                .putBoolean("macro_dock_visibility_migrated_v155", true).apply()
+        }
+        displayManager.registerDisplayListener(displayListener, h)
         buildUi()
         h.post(tick)
     }
@@ -509,6 +942,8 @@ class FloatingService : Service() {
         Macro.load(this)
         if (FramePacer.isEnabled(this)) on.add("auto")
         if (Engine.prefs(this).getBoolean("vmouse_enabled", false)) on.add("vmouse")
+        if (Engine.prefs(this).getBoolean("cursor_enabled", false)) on.add("cursor")
+        if (Engine.prefs(this).getBoolean("control_dock_visible", true)) on.add("dock")
         if (Engine.prefs(this).getBoolean("monitor_enabled", false)) on.add("monitor")
 
         val allT = txt("OPTIMIZE SEMUA", 10f, Color.WHITE, true)
@@ -553,11 +988,18 @@ class FloatingService : Service() {
                 cell("auto", "Auto FPS", true) { FramePacer.setEnabled(me, it) },
                 cell("vmouse", "Mouse", true) { enabled ->
                     Engine.prefs(me).edit().putBoolean("vmouse_enabled", enabled).apply()
-                    if (enabled) { ensurePointer(); Engine.say("Virtual Mouse aktif • seret ikon mouse ke posisi target") }
+                    if (enabled) { ensurePointer(); Engine.say("Virtual Mouse aktif • drag ikon untuk pindah, tap untuk klik") }
                     else { removePointer(); Engine.say("Virtual Mouse dimatikan") }
                 },
-                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) },
-                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
+                cell("cursor", "Cursor", true) { enabled ->
+                    Engine.prefs(me).edit().putBoolean("cursor_enabled", enabled).apply()
+                    if (enabled) { ensureCursor(); syncCursorPosition(); Engine.say("Cursor aktif • mengikuti gerakan touchpad") }
+                    else { removeCursor(); Engine.say("Cursor disembunyikan") }
+                },
+                cell("dock", "Macro Dock", true) { enabled ->
+                    showControlDock(enabled)
+                    Engine.say(if (enabled) "Tombol makro mengambang ditampilkan" else "Tombol makro mengambang disembunyikan")
+                }))
             addView(sec("VIRTUAL MOUSE • TOUCHPAD"))
             val pad = FrameLayout(me).apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(66), 1.25f).apply { topMargin = dp(4); rightMargin = dp(5) }
@@ -570,12 +1012,12 @@ class FloatingService : Service() {
                         MotionEvent.ACTION_MOVE -> {
                             val dx = e.rawX - lastX; val dy = e.rawY - lastY
                             lastX = e.rawX; lastY = e.rawY
-                            if (on.contains("vmouse")) {
+                            if (on.contains("vmouse") || on.contains("cursor")) {
                                 val speed = Engine.prefs(me).getFloat("mouse_speed", 1f).coerceIn(0.5f, 2.5f) * 2.2f
                                 val oldX = mouseX; val oldY = mouseY
                                 movePointer(dx * speed, dy * speed)
                                 val now = SystemClock.uptimeMillis()
-                                if (now - lastMouseDispatch >= 105 && (oldX != mouseX || oldY != mouseY)) {
+                                if (on.contains("vmouse") && now - lastMouseDispatch >= 105 && (oldX != mouseX || oldY != mouseY)) {
                                     val sx = oldX.coerceAtLeast(0); val sy = oldY.coerceAtLeast(0)
                                     val ex = mouseX; val ey = mouseY
                                     lastMouseDispatch = now
@@ -620,8 +1062,89 @@ class FloatingService : Service() {
                     val next = speeds[(speeds.indexOf(current).coerceAtLeast(0) + 1) % speeds.size]
                     Engine.prefs(me).edit().putFloat("mouse_speed", next).apply(); t.text = "${next}x"
                 },
-                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) },
+                chipCell("Suara tombol", if (Engine.prefs(me).getBoolean("key_sounds_enabled", true)) "ON" else "OFF") { t ->
+                    val next = !Engine.prefs(me).getBoolean("key_sounds_enabled", true)
+                    Engine.prefs(me).edit().putBoolean("key_sounds_enabled", next).apply(); t.text = if (next) "ON" else "OFF"
+                },
                 View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
+            addView(sec("CUSTOM PC KEYS • SIMPAN & TAMPILKAN DI LUAR SIDEBAR"))
+            val keyNameField = EditText(me).apply {
+                hint = "Nama tombol • contoh: Lompat"; setSingleLine(true); textSize = 9f
+                setTextColor(Color.WHITE); setHintTextColor(DIM); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                background = grad(8, 0x22FFFFFF, 0x11000000).apply { setStroke(dp(1), 0x33FFFFFF) }
+                setPadding(dp(7), dp(2), dp(7), dp(2)); layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(4) }
+                setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
+            }
+            val keySpecField = EditText(me).apply {
+                hint = "SPACE / C+V / W+A+S+D"; setSingleLine(true); textSize = 9f
+                setTextColor(Color.WHITE); setHintTextColor(DIM); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                background = grad(8, 0x22FFFFFF, 0x11000000).apply { setStroke(dp(1), 0x33FFFFFF) }
+                setPadding(dp(7), dp(2), dp(7), dp(2)); layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
+                setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
+            }
+            val savedKeyRows = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(3), 0, 0) }
+            var editingKeyIndex = -1
+            val saveKeyButton = txt("＋ SIMPAN & TAMPILKAN TOMBOL", 8f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = grad(9, 0x443B424C, 0x221C2027).apply { setStroke(dp(1), 0x77FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(35)).apply { topMargin = dp(3) }
+            }
+            fun renderSavedKeys() {
+                savedKeyRows.removeAllViews()
+                readFloatingKeys().forEachIndexed { index, control ->
+                    val name = txt("${control.name}  •  ${control.spec}  ·  EDIT", 8f, Color.WHITE, true).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f); gravity = Gravity.CENTER_VERTICAL
+                        setOnClickListener {
+                            editingKeyIndex = index
+                            keyNameField.setText(control.name)
+                            keySpecField.setText(control.spec)
+                            saveKeyButton.text = "SIMPAN PERUBAHAN TOMBOL"
+                            Engine.say("Mode edit ${control.name} • ubah nama atau kode lalu simpan")
+                        }
+                    }
+                    val delete = txt("HAPUS", 7.5f, 0xFFFFB7B7.toInt(), true).apply {
+                        gravity = Gravity.CENTER; setPadding(dp(8), dp(5), dp(8), dp(5))
+                        background = grad(7, 0x332D1518, 0x22150D0F).apply { setStroke(dp(1), 0x66FF7777) }
+                        setOnClickListener {
+                            val next = readFloatingKeys(); if (index in next.indices) next.removeAt(index)
+                            if (editingKeyIndex == index) {
+                                editingKeyIndex = -1; keyNameField.setText(""); keySpecField.setText("")
+                                saveKeyButton.text = "＋ SIMPAN & TAMPILKAN TOMBOL"
+                            } else if (editingKeyIndex > index) editingKeyIndex--
+                            saveFloatingKeys(next); renderSavedKeys(); Engine.say("Tombol ${control.name} dihapus")
+                        }
+                    }
+                    savedKeyRows.addView(row(name, delete))
+                }
+            }
+            addView(row(keyNameField, keySpecField).apply { setPadding(0, dp(3), 0, 0) })
+            addView(txt("Tombol: SPACE, ENTER, ESC, SHIFT, CTRL, ALT, WASD, A–Z, 0–9, panah, LEFT_CLICK, RIGHT_CLICK (fallback tombol B gamepad), SCROLL_UP/DOWN. Kombinasi seperti C+V jadi satu tombol (serentak di Android 14+). Tekan lama tombol tunggal untuk input panjang.", 7f, DIM).apply {
+                maxLines = 3; setPadding(dp(2), dp(3), dp(2), dp(3))
+            })
+            saveKeyButton.setOnClickListener {
+                val label = keyNameField.text.toString().trim().replace("|", "").take(16)
+                val spec = keySpecField.text.toString().trim().uppercase().replace(" ", "")
+                if (label.isBlank()) { Engine.say("Kasih nama tombol dulu, bro") }
+                else if (!validKeySpec(spec)) { Engine.say("Kode tombol belum valid • contoh SPACE atau C+V") }
+                else {
+                    val items = readFloatingKeys()
+                    if (editingKeyIndex in items.indices) {
+                        items[editingKeyIndex] = FloatingKeyControl(label, spec)
+                        saveFloatingKeys(items); Engine.say("Tombol $label diperbarui")
+                    } else if (items.size >= 16) {
+                        Engine.say("Maksimal 16 tombol custom")
+                    } else {
+                        items.add(FloatingKeyControl(label, spec)); saveFloatingKeys(items)
+                        Engine.say("Tombol $label disimpan dan tampil di Control Dock")
+                    }
+                    editingKeyIndex = -1
+                    saveKeyButton.text = "＋ SIMPAN & TAMPILKAN TOMBOL"
+                    renderSavedKeys(); keyNameField.setText(""); keySpecField.setText("")
+                    finishPanelEditing(keySpecField)
+                }
+            }
+            addView(saveKeyButton)
+            addView(savedKeyRows)
+            renderSavedKeys()
             addView(sec("MAKRO"))
             addView(row(
                 cell("mk", "Makro", true) { if (it) Macro.start(me) else Macro.stop() },
@@ -693,8 +1216,8 @@ class FloatingService : Service() {
                     arrayOf("TAP", "DOUBLE", "MULTI", "SPAM", "TAHAN", "GESER"))
                 setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
             }
-            macroEditor.addView(txt("Pilih aksi, lalu tap/geser screenshot atau isi koordinat manual.", 7.5f, DIM).apply {
-                maxLines = 2; setPadding(0, 0, 0, dp(3))
+            macroEditor.addView(txt("Dari Imzyy: Pilih aksi → tap titik di screenshot atau isi X/Y → tekan TAMBAH. Slot kosong baru bisa jalan setelah ada langkah racikan. Tekan SIMPAN, lalu Jalankan.", 7.5f, LIGHT).apply {
+                maxLines = 4; setPadding(0, 0, 0, dp(5))
             })
             macroEditor.addView(macroType, LinearLayout.LayoutParams(-1, dp(38)))
             fun field(hint: String, initial: String, weight: Float = 1f) = EditText(me).apply {
@@ -749,6 +1272,8 @@ class FloatingService : Service() {
                 maxLines = 3; setPadding(dp(1), dp(4), dp(1), dp(2))
             }
             macroStatus = status
+            macroEditorStatus = status
+            macroEditorCard = macroEditor
             var swipeStart: Pair<Int, Int>? = null
             fun addFromPoint(a: Pair<Int, Int>, b: Pair<Int, Int>? = null) {
                 val action = macroType.selectedItem?.toString() ?: "TAP"
@@ -767,7 +1292,7 @@ class FloatingService : Service() {
                 Macro.steps.add(step); Macro.save(me)
                 x1Field.setText(a.first.toString()); y1Field.setText(a.second.toString())
                 if (b != null) { x2Field.setText(b.first.toString()); y2Field.setText(b.second.toString()) }
-                status.text = "Slot ${Macro.slot(me)} • ${Macro.steps.size} langkah • ${step.t} ditambahkan"
+                status.text = "Dari Imzyy: ${step.t} masuk • Slot ${Macro.slot(me)} sekarang ${Macro.steps.size} langkah. Tambah lagi atau tekan Jalankan."
             }
             preview.setOnTouchListener { view, event ->
                 val bmp = (preview.drawable as? BitmapDrawable)?.bitmap
@@ -837,10 +1362,10 @@ class FloatingService : Service() {
             }
             macroEditor.addView(addManual)
             val macroRunRow = row(
-                chipCell("Jalankan", "▶") { Macro.start(me) },
+                chipCell("Simpan", "✓") { Macro.save(me); status.text = "Dari Imzyy: Slot ${Macro.slot(me)} tersimpan • ${Macro.steps.size} langkah" },
+                chipCell("Jalankan", "▶") { Macro.save(me); Macro.start(me) },
                 chipCell("Stop", "■") { Macro.stop(); Engine.say("Makro dihentikan") },
-                chipCell("Foto ulang", "SHOT") { shot() },
-                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
+                chipCell("Foto ulang", "SHOT") { shot() }
             )
             macroEditor.addView(macroRunRow)
             addView(macroEditor)
@@ -886,7 +1411,7 @@ class FloatingService : Service() {
                 triggerSettingsRows.add(settingsRow)
                 macroEditor.addView(settingsRow)
             }
-            status.text = "Slot ${Macro.slot(me)} • ${Macro.steps.size} langkah • semua bisa diracik di sidebar"
+            status.text = "Dari Imzyy: Slot ${Macro.slot(me)} • ${Macro.steps.size} langkah. Racik titik, simpan, lalu tekan Jalankan."
         }
         val sc = ScrollView(this).apply {
             isVerticalScrollBarEnabled = true
@@ -897,6 +1422,8 @@ class FloatingService : Service() {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(2) }
             addView(inner)
         }
+        macroScrollView = sc
+        scrollMacroAction = { sc.post { macroEditorCard?.let { sc.smoothScrollTo(0, it.top) } } }
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(8))
@@ -986,6 +1513,7 @@ class FloatingService : Service() {
             }
         }
         flip = { rightSide = !rightSide; skinHandle(); placeHandle(); if (open) placePanel() }
+        openPanelAction = { if (!open) togglePanel() }
 
         var dX = 0f; var dY = 0f; var sY = 0; var moved = false; var swiped = false
         handle.setOnTouchListener { _, e ->
@@ -1031,13 +1559,16 @@ class FloatingService : Service() {
         wm.addView(body, pp); wm.addView(handle, hl)
         bubble = handle; panel = body
         if (on.contains("vmouse")) ensurePointer()
+        if (on.contains("cursor")) { ensureCursor(); syncCursorPosition() }
+        if (on.contains("dock")) createControlDock()
         if (on.contains("monitor")) { createMonitorCard(); monitorOpen = monitorCard != null }
         scheduleFade()
     }
 
     private fun shot() {
         if (!Engine.ready()) { Engine.say("Shizuku belum aktif, screenshot gagal."); return }
-        panel?.visibility = View.INVISIBLE; bubble?.visibility = View.INVISIBLE; pointer?.visibility = View.INVISIBLE; monitorCard?.visibility = View.INVISIBLE
+        panel?.visibility = View.INVISIBLE; bubble?.visibility = View.INVISIBLE; pointer?.visibility = View.INVISIBLE
+        cursorOverlay?.visibility = View.INVISIBLE; macroDock?.visibility = View.INVISIBLE; monitorCard?.visibility = View.INVISIBLE
         h.postDelayed({
             thread {
                 val b = Engine.shot()
@@ -1045,6 +1576,8 @@ class FloatingService : Service() {
                 h.post {
                     panel?.visibility = if (open) View.VISIBLE else View.GONE; bubble?.visibility = View.VISIBLE
                     pointer?.visibility = if (on.contains("vmouse")) View.VISIBLE else View.GONE
+                    cursorOverlay?.visibility = if (on.contains("cursor")) View.VISIBLE else View.GONE
+                    macroDock?.visibility = if (Engine.prefs(this@FloatingService).getBoolean("control_dock_visible", true)) View.VISIBLE else View.GONE
                     monitorCard?.visibility = if (monitorOpen) View.VISIBLE else View.GONE
                     if (b != null && b.size > 1000) {
                         val saved = java.io.File(filesDir, "shot.png")
@@ -1060,8 +1593,12 @@ class FloatingService : Service() {
     override fun onDestroy() {
         open = false; Engine.listener = null; Macro.stop(); FrameMonitor.stopCapture()
         h.removeCallbacksAndMessages(null)
+        try { displayManager.unregisterDisplayListener(displayListener) } catch (_: Throwable) {}
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { toneGenerator?.release() } catch (_: Throwable) {}
         bubble?.let { wm.removeView(it) }; panel?.let { wm.removeView(it) }
         super.onDestroy()
     }

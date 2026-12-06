@@ -43,7 +43,10 @@ object Macro {
 
     fun slot(c: Context) = Engine.prefs(c).getInt("mk_slot", 1).coerceIn(1, 3)
     private fun key(n: Int) = if (n == 1) "macro" else "macro$n"
-    fun setSlot(c: Context, n: Int) { stop(); Engine.prefs(c).edit().putInt("mk_slot", n).apply(); load(c) }
+    fun stepCount(c: Context, n: Int): Int = (Engine.prefs(c).getString(key(n.coerceIn(1, 3)), "") ?: "")
+        .split(";").count { it.isNotBlank() }
+    fun hasSteps(c: Context, n: Int): Boolean = stepCount(c, n) > 0
+    fun setSlot(c: Context, n: Int) { stop(); Engine.prefs(c).edit().putInt("mk_slot", n.coerceIn(1, 3)).apply(); load(c) }
     fun runSlot(c: Context, n: Int) { setSlot(c, n.coerceIn(1, 3)); start(c) }
 
     fun load(c: Context) {
