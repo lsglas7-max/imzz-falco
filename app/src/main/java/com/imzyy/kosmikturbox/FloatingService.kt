@@ -419,13 +419,16 @@ class FloatingService : Service() {
     }
 
     private fun validFloatingKey(control: FloatingKeyControl): Boolean {
+        val validStart = control.x >= 0 && control.y >= 0 && (control.x > 0 || control.y > 0)
+        val validEnd = control.x2 >= 0 && control.y2 >= 0 && (control.x2 > 0 || control.y2 > 0) &&
+            (control.x != control.x2 || control.y != control.y2)
         return when (control.mode) {
             "KEY" -> validKeySpec(control.spec)
-            "TAP", "HOLD" -> control.x >= 0 && control.y >= 0 && (control.x > 0 || control.y > 0)
-            "JOYSTICK", "SWIPE" -> control.x >= 0 && control.y >= 0 &&
-                control.x2 >= 0 && control.y2 >= 0 &&
-                (control.x > 0 || control.y > 0) && (control.x2 > 0 || control.y2 > 0) &&
-                (control.x != control.x2 || control.y != control.y2)
+            "TAP", "HOLD" -> validStart
+            // Directional W/A/S/D mappings only need the joystick center. A custom vector can
+            // still use the two-point calibration for a non-WASD control.
+            "JOYSTICK" -> validStart && (joystickVector(control.spec) != null || validEnd)
+            "SWIPE" -> validStart && validEnd
             else -> false
         }
     }
@@ -744,9 +747,10 @@ class FloatingService : Service() {
                                                 Engine.say("${item.label} dilepas")
                                             } else {
                                                 activeExternalTouchHolds.add(holdId)
-                                                val accepted = if (control.mode == "JOYSTICK")
-                                                    service.beginHold(holdId, control.x, control.y, control.x2, control.y2)
-                                                else service.beginHold(holdId, control.x, control.y, control.x, control.y)
+                                                val accepted = if (control.mode == "JOYSTICK") {
+                                                    val target = joystickTarget(control)
+                                                    service.beginHold(holdId, control.x, control.y, target.first, target.second)
+                                                } else service.beginHold(holdId, control.x, control.y, control.x, control.y)
                                                 if (accepted) {
                                                     styleKeyButton(true)
                                                     Engine.say("${item.label} ditahan • ketuk lagi untuk lepas")
@@ -1052,24 +1056,7 @@ class FloatingService : Service() {
         }
     }
 
-    private val keyCodes = mapOf(
-        "SPACE" to 62, "ENTER" to 66, "ESC" to 111, "TAB" to 61, "SHIFT" to 59,
-        "CTRL" to 113, "ALT" to 57, "BACK" to 4, "UP" to 19, "DOWN" to 20,
-        "LEFT" to 21, "RIGHT" to 22, "BACKSPACE" to 67, "DELETE" to 112,
-        "HOME" to 3, "END" to 123, "PAGEUP" to 92, "PAGEDOWN" to 93,
-        "F1" to 131, "F2" to 132, "F3" to 133, "F4" to 134, "F5" to 135, "F6" to 136,
-        "F7" to 137, "F8" to 138, "F9" to 139, "F10" to 140, "F11" to 141, "F12" to 142,
-        "GAMEPAD_A" to 96, "GAMEPAD_B" to 97,
-        "GAMEPAD_X" to 99, "GAMEPAD_Y" to 100
-    )
-
-    private fun keyCode(token: String): Int? {
-        val t = token.uppercase()
-        keyCodes[t]?.let { return it }
-        if (t.length == 1 && t[0] in 'A'..'Z') return 29 + (t[0] - 'A')
-        if (t.length == 1 && t[0] in '0'..'9') return if (t[0] == '0') 7 else 7 + (t[0] - '1') + 1
-        return null
-    }
+    private fun keyCode(token: String): Int? = KeyMap.code(token)
 
     private fun validKeySpec(spec: String): Boolean {
         if (spec.uppercase() == "WASD") return true
@@ -1077,6 +1064,28 @@ class FloatingService : Service() {
         if (tokens.isEmpty() || tokens.size > 4 || tokens.any { it.isBlank() }) return false
         if (tokens.size > 1 && tokens.any { it in setOf("LEFT_CLICK", "RIGHT_CLICK", "SCROLL_UP", "SCROLL_DOWN") }) return false
         return tokens.all { it in setOf("LEFT_CLICK", "RIGHT_CLICK", "SCROLL_UP", "SCROLL_DOWN") || keyCode(it) != null }
+    }
+
+    /** W/A/S/D are directions on a virtual joystick, not four manually-entered end points. */
+    private fun joystickVector(spec: String): Pair<Float, Float>? {
+        val tokens = spec.uppercase().split("+").map { it.trim() }
+        if (tokens.isEmpty() || tokens.size > 2 || tokens.any { it !in setOf("W", "A", "S", "D") }) return null
+        val dx = (if ("D" in tokens) 1f else 0f) - (if ("A" in tokens) 1f else 0f)
+        val dy = (if ("S" in tokens) 1f else 0f) - (if ("W" in tokens) 1f else 0f)
+        val magnitude = kotlin.math.sqrt(dx * dx + dy * dy)
+        if (magnitude <= 0f) return null
+        return (dx / magnitude) to (dy / magnitude)
+    }
+
+    /** Derive a distinct endpoint for each W/A/S/D direction from one calibrated joystick center. */
+    private fun joystickTarget(control: FloatingKeyControl): Pair<Int, Int> {
+        val vector = joystickVector(control.spec) ?: return control.x2 to control.y2
+        // Old builds stored 650 ms in this field. Treat that legacy value as the safe default radius.
+        val radius = control.duration.takeIf { it in 80..180 } ?: 88
+        val bounds = if (::wm.isInitialized) wm.currentWindowMetrics.bounds else android.graphics.Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        val tx = (control.x + vector.first * radius).roundToInt().coerceIn(0, (bounds.width() - 1).coerceAtLeast(0))
+        val ty = (control.y + vector.second * radius).roundToInt().coerceIn(0, (bounds.height() - 1).coerceAtLeast(0))
+        return tx to ty
     }
 
     private fun clickTone(spec: String) {
@@ -1117,10 +1126,12 @@ class FloatingService : Service() {
                 if (service == null) Engine.say("Aktifkan TOUCH ENGINE di menu PC KEYS untuk kontrol sentuh")
                 else {
                     val id = "pc_test_${SystemClock.uptimeMillis()}"
-                    val accepted = service.beginHold(id, control.x, control.y,
-                        if (control.mode == "JOYSTICK") control.x2 else control.x,
-                        if (control.mode == "JOYSTICK") control.y2 else control.y)
-                    if (accepted) h.postDelayed({ TouchControlAccessibilityService.current?.endHold(id) }, control.duration.toLong())
+                    val target = if (control.mode == "JOYSTICK") joystickTarget(control) else control.x to control.y
+                    val accepted = service.beginHold(id, control.x, control.y, target.first, target.second)
+                    if (accepted) {
+                        val releaseAfter = if (control.mode == "JOYSTICK") 700L else control.duration.toLong()
+                        h.postDelayed({ TouchControlAccessibilityService.current?.endHold(id) }, releaseAfter)
+                    }
                     else Engine.say("Touch Engine menolak HOLD • batas pointer atau gesture sedang sibuk")
                 }
             }
@@ -1793,23 +1804,20 @@ class FloatingService : Service() {
                 cell("app", "Buka", false) { startActivity(Intent(me, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
                 cell("monitor", "Monitor", true) { showMonitor(it) }))
             addView(row(
-                cell("auto", "Auto FPS", true) { FramePacer.setEnabled(me, it) },
-                cell("vmouse", "Mouse", true) { enabled ->
+                cell("auto", "Auto FPS", true) { FramePacer.setEnabled(me, it) }))
+            addView(anchoredSection("mouse", "MOUSE • VIRTUAL MOUSE / CURSOR"))
+            addView(row(
+                cell("vmouse", "Virtual Mouse", true) { enabled ->
                     Engine.prefs(me).edit().putBoolean("vmouse_enabled", enabled).apply()
-                    if (enabled) { ensurePointer(); Engine.say("Virtual Mouse aktif • drag ikon untuk pindah, tap untuk klik") }
+                    if (enabled) { ensurePointer(); Engine.say("Virtual Mouse aktif • seret ikon mouse untuk memindahkan pointer") }
                     else { removePointer(); Engine.say("Virtual Mouse dimatikan") }
                 },
                 cell("cursor", "Cursor", true) { enabled ->
                     Engine.prefs(me).edit().putBoolean("cursor_enabled", enabled).apply()
-                    if (enabled) { ensureCursor(); syncCursorPosition(); Engine.say("Cursor-only aktif • gerakkan lewat touchpad, Virtual Mouse tidak perlu dinyalakan") }
+                    if (enabled) { ensureCursor(); syncCursorPosition(); Engine.say("Cursor aktif • mengikuti touchpad di menu MOUSE") }
                     else { removeCursor(); Engine.say("Cursor disembunyikan") }
-                },
-                cell("dock", "Key Preview", true) { enabled ->
-                    Engine.prefs(me).edit().putBoolean("pc_key_preview_enabled", enabled).apply()
-                    pcKeyPreviewContainer?.visibility = if (enabled) View.VISIBLE else View.GONE
-                    Engine.say(if (enabled) "Preview kontrol PC ditampilkan" else "Preview kontrol PC disembunyikan")
                 }))
-            addView(anchoredSection("mouse", "VIRTUAL MOUSE • TOUCHPAD / CURSOR-ONLY"))
+            addView(txt("Dari Imzyy: Cursor mengikuti gerakan touchpad atau ikon Virtual Mouse. Android tidak memberi overlay biasa akses untuk membaca semua sentuhan jari di dalam game/aplikasi lain. Jadi arahkan cursor lewat touchpad ini atau seret ikon Mouse.", 7f, DIM).apply { maxLines = 3; setPadding(dp(2), dp(3), 0, 0) })
             val pad = FrameLayout(me).apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(56), 1.25f).apply { topMargin = dp(4); rightMargin = dp(5) }
                 background = grad(14, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x66FFFFFF) }
@@ -1876,8 +1884,14 @@ class FloatingService : Service() {
                     val next = !Engine.prefs(me).getBoolean("key_sounds_enabled", true)
                     Engine.prefs(me).edit().putBoolean("key_sounds_enabled", next).apply(); t.text = if (next) "ON" else "OFF"
                 },
-                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
-            addView(anchoredSection("keys", "CUSTOM PC KEYS • MINECRAFT JAVA CONTROL EDITOR"))
+                chipCell("Keyboard fisik", listOf("OFF", "GAME", "SEMUA")[Engine.prefs(me).getInt("phys_kbd_mode", 1).coerceIn(0, 2)]) { t ->
+                    val next = (Engine.prefs(me).getInt("phys_kbd_mode", 1) + 1) % 3
+                    Engine.prefs(me).edit().putInt("phys_kbd_mode", next).apply()
+                    t.text = listOf("OFF", "GAME", "SEMUA")[next]
+                    Engine.say(when (next) { 0 -> "Keyboard fisik: OFF"; 1 -> "Keyboard fisik: hanya mapping terikat game"; else -> "Keyboard fisik: semua mapping aktif di app mana pun" })
+                }))
+            addView(anchoredSection("keys", "PC KEYS • CUSTOM GAME CONTROL"))
+            addView(sec("1 • NAMA TOMBOL & KODE KEY"))
             val keyNameField = EditText(me).apply {
                 hint = "Nama tombol • contoh: Lompat"; setSingleLine(true); textSize = 9f
                 setTextColor(Color.WHITE); setHintTextColor(DIM); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -1896,7 +1910,8 @@ class FloatingService : Service() {
             val keyModeValues = listOf("KEY", "TAP", "HOLD", "JOYSTICK", "SWIPE")
             val keyModeSpinner = Spinner(me).apply {
                 adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item, keyModeNames)
-                layoutParams = LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(3) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(3) }
+                prompt = "PILIH METODE INPUT"
             }
             fun coordinateField(hintText: String) = EditText(me).apply {
                 hint = hintText; setSingleLine(true); textSize = 8.5f
@@ -1916,9 +1931,12 @@ class FloatingService : Service() {
             val touchEndPointRow = row(touchX2Field, touchY2Field)
             val touchDurationRow = row(touchDurationField, View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
             val touchModeHelp = txt(
-                "TOUCH MODE: aktifkan Accessibility Touch Engine (Shizuku saja tidak cukup). Kalibrasi saat game terbuka dan orientasi sudah benar. JOYSTICK = titik pusat lalu arah tujuan; Quick Key ketuk untuk tahan, ketuk lagi untuk lepas. HOLD = tombol sentuh yang ditahan dengan cara toggle. TAP = ketuk sekali. Simpan profil GAME INI SAJA untuk HUD berbeda; SEMUA GAME memakai koordinat yang sama. Game yang memblokir gesture Accessibility tetap dapat menolak input.",
+                "Dari Imzyy: untuk JOYSTICK, isi kode W=MAJU, A=KIRI, S=MUNDUR, D=KANAN (W+A untuk diagonal). Cukup kalibrasi SATU TITIK di tengah joystick; arah dihitung otomatis. Angka JARAK mengatur seberapa jauh joystick digeser. TOUCH TAP untuk ketuk, TOUCH HOLD untuk tahan tombol HUD, TOUCH SWIPE untuk geser. KEYBOARD EVENT hanya untuk game yang menerima keyboard. Colok keyboard fisik (USB/Bluetooth): tombol yang dimapping TAP/HOLD/JOYSTICK/SWIPE otomatis jalan, W/A/S/D fisik jadi joystick, tahan tombol = tahan layar. Atur lewat chip Keyboard fisik.",
                 6.9f, DIM
-            ).apply { maxLines = 3; setPadding(dp(2), dp(3), dp(2), dp(2)) }
+            ).apply { maxLines = 4; setPadding(dp(2), dp(3), dp(2), dp(2)) }
+            val joystickDirectionHint = txt("W ↑ MAJU  •  A ← KIRI  •  S ↓ MUNDUR  •  D → KANAN", 7f, 0xFF9BE5AE.toInt(), true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(2), dp(3), dp(2), dp(2)); visibility = View.GONE
+            }
             val calibrateTouchButton = txt("◎ PILIH TITIK DI LAYAR GAME", 7.5f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER
                 background = grad(8, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
@@ -1945,26 +1963,70 @@ class FloatingService : Service() {
             fun updateTouchForm() {
                 val mode = currentKeyMode()
                 val touch = mode != "KEY"
+                val vectorJoystick = mode == "JOYSTICK" && joystickVector(keySpecField.text.toString()) != null
+                if (vectorJoystick && touchXField.text.isNullOrBlank() && touchYField.text.isNullOrBlank()) {
+                    val active = updateForegroundPackage().takeUnless { it == packageName }.orEmpty()
+                    val suffix = active.ifBlank { "global" }
+                    val prefs = Engine.prefs(me)
+                    val centerX = prefs.getInt("pc_joystick_center_${suffix}_x", 0)
+                    val centerY = prefs.getInt("pc_joystick_center_${suffix}_y", 0)
+                    if (centerX > 0 || centerY > 0) {
+                        touchXField.setText(centerX.toString())
+                        touchYField.setText(centerY.toString())
+                    }
+                }
                 touchPointRow.visibility = if (touch) View.VISIBLE else View.GONE
-                touchEndPointRow.visibility = if (mode == "JOYSTICK" || mode == "SWIPE") View.VISIBLE else View.GONE
+                // Directional joystick mappings need only the center; W/A/S/D supplies the vector.
+                touchEndPointRow.visibility = if (mode == "SWIPE" || (mode == "JOYSTICK" && !vectorJoystick)) View.VISIBLE else View.GONE
                 touchDurationRow.visibility = if (mode == "SWIPE" || mode == "HOLD" || mode == "JOYSTICK") View.VISIBLE else View.GONE
+                touchDurationField.hint = if (vectorJoystick) "Jarak joystick px (80-180)" else "Durasi ms"
+                if (vectorJoystick && (touchDurationField.text.toString().toIntOrNull() ?: 0) !in 80..180) {
+                    touchDurationField.setText("88")
+                }
+                joystickDirectionHint.visibility = if (vectorJoystick) View.VISIBLE else View.GONE
+                val directionText = when (keySpecField.text.toString().uppercase().replace(" ", "")) {
+                    "W" -> "W ↑ MAJU / ATAS"
+                    "A" -> "A ← KIRI"
+                    "S" -> "S ↓ MUNDUR / BAWAH"
+                    "D" -> "D → KANAN"
+                    "W+A", "A+W" -> "W+A ↖ DIAGONAL KIRI-ATAS"
+                    "W+D", "D+W" -> "W+D ↗ DIAGONAL KANAN-ATAS"
+                    "S+A", "A+S" -> "S+A ↙ DIAGONAL KIRI-BAWAH"
+                    "S+D", "D+S" -> "S+D ↘ DIAGONAL KANAN-BAWAH"
+                    else -> "Arah joystick dari kode W/A/S/D"
+                }
+                joystickDirectionHint.text = directionText + " • kalibrasi pusat sekali"
                 touchModeHelp.visibility = if (touch) View.VISIBLE else View.GONE
                 calibrateTouchButton.visibility = if (touch) View.VISIBLE else View.GONE
                 touchEngineButton.visibility = if (touch) View.VISIBLE else View.GONE
                 testTouchButton.visibility = if (touch) View.VISIBLE else View.GONE
-                keySpecField.hint = if (touch) "Opsional: key label W / SPACE" else "SPACE / C+V / W+A+S+D"
+                keySpecField.hint = if (mode == "JOYSTICK") "W / A / S / D / W+A" else if (touch) "Nama key opsional: SPACE / E" else "SPACE / C+V / W+A+S+D"
             }
             keyModeSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) { updateTouchForm() }
             }
+            keySpecField.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateTouchForm() }
+                override fun afterTextChanged(s: Editable?) {}
+            })
             calibrateTouchButton.setOnClickListener {
                 if (currentKeyMode() == "KEY") Engine.say("Pilih mode TOUCH dulu") else {
-                    val twoPoints = currentKeyMode() == "JOYSTICK" || currentKeyMode() == "SWIPE"
+                    val mode = currentKeyMode()
+                    val twoPoints = mode == "SWIPE" || (mode == "JOYSTICK" && joystickVector(keySpecField.text.toString()) == null)
                     startTouchCalibration(twoPoints) { x, y, x2, y2 ->
                         touchXField.setText(x.toString()); touchYField.setText(y.toString())
                         touchX2Field.setText(x2.toString()); touchY2Field.setText(y2.toString())
-                        Engine.say("Titik tersimpan • X:$x Y:$y" + if (twoPoints) " → X:$x2 Y:$y2" else "")
+                        if (mode == "JOYSTICK" && !twoPoints) {
+                            val active = updateForegroundPackage(force = true).takeUnless { it == packageName }.orEmpty()
+                            val suffix = active.ifBlank { "global" }
+                            Engine.prefs(me).edit()
+                                .putInt("pc_joystick_center_${suffix}_x", x)
+                                .putInt("pc_joystick_center_${suffix}_y", y)
+                                .apply()
+                        }
+                        Engine.say(if (mode == "JOYSTICK" && !twoPoints) "Pusat joystick tersimpan • W/A/S/D akan memakai titik ini dengan arah masing-masing" else "Titik tersimpan • X:$x Y:$y" + if (twoPoints) " → X:$x2 Y:$y2" else "")
                     }
                 }
             }
@@ -1977,7 +2039,9 @@ class FloatingService : Service() {
                     touchYField.text.toString().toIntOrNull() ?: 0,
                     touchX2Field.text.toString().toIntOrNull() ?: 0,
                     touchY2Field.text.toString().toIntOrNull() ?: 0,
-                    touchDurationField.text.toString().toIntOrNull()?.coerceIn(80, 8_000) ?: 650
+                    (touchDurationField.text.toString().toIntOrNull() ?: if (mode == "JOYSTICK") 88 else 650).let {
+                        if (mode == "JOYSTICK" && joystickVector(spec) != null) it.coerceIn(80, 180) else it.coerceIn(80, 8_000)
+                    }
                 )
                 if (!validFloatingKey(temp)) Engine.say("Mapping belum lengkap • kalibrasi titik dulu") else {
                     closePanelAction?.invoke()
@@ -2025,9 +2089,10 @@ class FloatingService : Service() {
                     keyModeSpinner.setSelection(keyModeValues.indexOf("JOYSTICK").coerceAtLeast(0))
                     touchXField.setText(""); touchYField.setText("")
                     touchX2Field.setText(""); touchY2Field.setText("")
-                    touchDurationField.setText("650")
+                    touchDurationField.setText("88")
+                    updateTouchForm()
                     pcQuickScope.setSelection(1)
-                    Engine.say("Preset JALAN siap • aktifkan Accessibility Touch Engine (bukan hanya Shizuku), kalibrasi pusat joystick lalu arah maju, SIMPAN, lalu ＋ LUAR")
+                    Engine.say("Preset JALAN siap • aktifkan Touch Engine, kalibrasi SATU TITIK di tengah joystick. Kode W otomatis mengarah ke atas. SIMPAN lalu ＋ LUAR.")
                 }
             }
             var editingKeyIndex = -1
@@ -2144,7 +2209,7 @@ class FloatingService : Service() {
                                 keyModeSpinner.setSelection(keyModeValues.indexOf("JOYSTICK").coerceAtLeast(0))
                                 touchXField.setText(""); touchYField.setText(""); touchX2Field.setText(""); touchY2Field.setText("")
                                 updateTouchForm(); saveKeyButton.text = "SIMPAN MAPPING TOUCH"
-                                Engine.say("JALAN diubah ke JOYSTICK HOLD • kalibrasi titik tengah dan arah di HUD game sebelum simpan")
+                                Engine.say("JALAN diubah ke JOYSTICK HOLD • kalibrasi titik tengah sekali; kode W otomatis mengarah ke atas")
                             }
                         }
                     } else null
@@ -2183,8 +2248,16 @@ class FloatingService : Service() {
             }
             addView(row(keyNameField, keySpecField).apply { setPadding(0, dp(3), 0, 0) })
             addView(keyPreviewBox)
+            addView(row(cell("dock", "Key Preview", true) { enabled ->
+                Engine.prefs(me).edit().putBoolean("pc_key_preview_enabled", enabled).apply()
+                pcKeyPreviewContainer?.visibility = if (enabled) View.VISIBLE else View.GONE
+                Engine.say(if (enabled) "Preview kontrol PC ditampilkan" else "Preview kontrol PC disembunyikan")
+            }))
+            addView(sec("2 • PILIH MODE INPUT"))
             addView(keyModeSpinner)
             addView(bedrockPresetButton)
+            addView(sec("3 • MAPPING / KALIBRASI"))
+            addView(joystickDirectionHint)
             addView(touchPointRow)
             addView(touchEndPointRow)
             addView(touchDurationRow)
@@ -2193,6 +2266,7 @@ class FloatingService : Service() {
             addView(touchEngineButton)
             addView(testTouchButton)
             updateTouchForm()
+            addView(sec("4 • KEY YANG TERSIMPAN"))
             addView(savedControlsToggle)
             addView(keyAppearanceToggle)
             addView(hideAllPcKeysToggle)
@@ -2202,7 +2276,7 @@ class FloatingService : Service() {
             addView(txt("PROFILE PER GAME: pilih GAME INI SAJA sebelum menyimpan untuk mengikat key ke package aktif. Simpan mapping berbeda saat berpindah game; key dengan package berbeda akan tetap jadi profil terpisah.", 7f, DIM).apply {
                 maxLines = 3; setPadding(dp(2), dp(3), dp(2), dp(2))
             })
-            addView(txt("Dari Imzyy: untuk mapping PER GAME, buka game target dulu, pilih GAME INI SAJA, lalu simpan. Package game disimpan di setiap key dan tombol Quick Bar terkunci ke package itu. Untuk game lain, buat mapping baru saat game itu aktif agar profil tidak tertukar. KEYBOARD EVENT hanya untuk game yang menerima keyboard. Untuk game touch seperti Minecraft Bedrock, pilih JOYSTICK HOLD: aktifkan TOUCH ENGINE di Aksesibilitas, kalibrasi pusat joystick lalu titik arah (mis. maju), simpan dan tekan ＋ LUAR. Buat tombol lain dengan kalibrasi arah berbeda. Lompat/serang pakai TOUCH TAP atau TOUCH HOLD dan kalibrasi tombolnya. GAME TERDETEKSI memakai kategori Android; GAME INI SAJA memakai package tepat.", 7f, DIM).apply {
+            addView(txt("Dari Imzyy: mapping game tidak peduli dipasang dari Play Store, Galaxy Store, Palm Store, atau APK mod/sideload. Pilih GAME INI SAJA saat game target terbuka. Untuk joystick: W=atas, A=kiri, S=bawah, D=kanan; kalibrasi pusat sekali. Saat membuat A/S/D untuk game yang sama, titik pusat otomatis dipakai lagi. Jarak joystick dapat diatur 40–180 px. Tombol lompat/serang gunakan TOUCH TAP/HOLD dan kalibrasi titik tombolnya.", 7f, DIM).apply {
                 maxLines = 6; setPadding(dp(2), dp(3), dp(2), dp(3))
             })
             saveKeyButton.setOnClickListener {
@@ -2221,7 +2295,9 @@ class FloatingService : Service() {
                     touchYField.text.toString().toIntOrNull() ?: 0,
                     touchX2Field.text.toString().toIntOrNull() ?: 0,
                     touchY2Field.text.toString().toIntOrNull() ?: 0,
-                    touchDurationField.text.toString().toIntOrNull()?.coerceIn(80, 8_000) ?: 650,
+                    (touchDurationField.text.toString().toIntOrNull() ?: if (mode == "JOYSTICK") 88 else 650).let {
+                        if (mode == "JOYSTICK" && joystickVector(spec) != null) it.coerceIn(80, 180) else it.coerceIn(80, 8_000)
+                    },
                     profilePackage
                 )
                 if (label.isBlank()) { Engine.say("Kasih nama tombol dulu, bro") }
@@ -2264,6 +2340,8 @@ class FloatingService : Service() {
                     editingKeyIndex = -1
                     saveKeyButton.text = "＋ SIMPAN & TAMPILKAN TOMBOL"
                     renderSavedKeys(); keyNameField.setText(""); keySpecField.setText("")
+                    touchXField.setText(""); touchYField.setText(""); touchX2Field.setText(""); touchY2Field.setText("")
+                    updateTouchForm()
                     finishPanelEditing(keySpecField)
                     refreshExternalOptions?.invoke()
                 }

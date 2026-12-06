@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
@@ -78,20 +80,34 @@ class TouchControlAccessibilityService : AccessibilityService() {
     private val pending = ArrayDeque<OneShot>()
     private var dispatching = false
 
+    private val keyBridge by lazy { PhysicalKeyBridge(this) }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         current = this
+        try {
+            serviceInfo = serviceInfo?.apply { flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS }
+        } catch (_: Throwable) {}
+    }
+
+    /** Keyboard fisik -> kontrol sentuh yang sudah dimapping. Tombol yang tidak dimapping tetap lewat. */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        return try { keyBridge.onKey(event) } catch (_: Throwable) { false }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Read only the package identifier for app/game scoping. Never inspect text or window nodes.
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
-            if (pkg.isNotBlank()) activePackage = pkg
+            if (pkg.isNotBlank()) {
+                if (pkg != activePackage) { try { keyBridge.releaseAll() } catch (_: Throwable) {} }
+                activePackage = pkg
+            }
         }
     }
 
     override fun onInterrupt() {
+        try { keyBridge.releaseAll() } catch (_: Throwable) {}
         releaseAll()
     }
 
