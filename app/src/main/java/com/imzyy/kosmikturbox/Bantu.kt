@@ -28,46 +28,92 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
 import kotlin.concurrent.thread
+import kotlin.random.Random
 
 class Step(val t: String, val x: Int, val y: Int, val x2: Int, val y2: Int, val p: Int)
 
 object Macro {
     val steps = mutableStateListOf<Step>()
     @Volatile var running = false
+    @Volatile private var proc: Process? = null
+    @Volatile private var gen = 0
+
+    fun slot(c: Context) = Engine.prefs(c).getInt("mk_slot", 1).coerceIn(1, 3)
+    private fun key(n: Int) = if (n == 1) "macro" else "macro$n"
+    fun setSlot(c: Context, n: Int) { stop(); Engine.prefs(c).edit().putInt("mk_slot", n).apply(); load(c) }
 
     fun load(c: Context) {
         steps.clear()
-        (Engine.prefs(c).getString("macro", "") ?: "").split(";").filter { it.isNotBlank() }.forEach {
-            val a = it.split(","); steps.add(Step(a[0], a[1].toInt(), a[2].toInt(), a[3].toInt(), a[4].toInt(), a[5].toInt()))
+        (Engine.prefs(c).getString(key(slot(c)), "") ?: "").split(";").filter { it.isNotBlank() }.forEach {
+            try { val a = it.split(","); steps.add(Step(a[0], a[1].toInt(), a[2].toInt(), a[3].toInt(), a[4].toInt(), a[5].toInt())) }
+            catch (_: Exception) {}
         }
     }
-    fun save(c: Context) = Engine.prefs(c).edit().putString("macro",
+    fun save(c: Context) = Engine.prefs(c).edit().putString(key(slot(c)),
         steps.joinToString(";") { "${it.t},${it.x},${it.y},${it.x2},${it.y2},${it.p}" }).apply()
 
-    fun cmd(s: Step) = when (s.t) {
-        "TAP" -> "input tap ${s.x} ${s.y}"
-        "TAHAN" -> "input swipe ${s.x} ${s.y} ${s.x} ${s.y} ${s.p}"
-        "GESER" -> "input swipe ${s.x} ${s.y} ${s.x2} ${s.y2} ${s.p}"
-        "SPAM" -> List(s.p.coerceIn(1, 50)) { "input tap ${s.x} ${s.y}" }.joinToString("; ")
-        else -> "sleep ${s.p / 1000.0}"
+    private fun jit(v: Int, j: Int) = if (j <= 0) v else (v + Random.nextInt(-j, j + 1)).coerceAtLeast(0)
+    private fun sec(ms: Double) = java.lang.String.format(java.util.Locale.US, "%.3f", ms / 1000.0)
+
+    // satu langkah -> baris perintah shell (jitter = goyang titik biar kayak jari asli)
+    private fun line(s: Step, ic: String, j: Int, sp: Float): String {
+        val x = jit(s.x, j); val y = jit(s.y, j)
+        val d = (s.p / sp).toInt().coerceAtLeast(30)
+        return when (s.t) {
+            "TAP" -> "$ic tap $x $y"
+            "TAHAN" -> "$ic swipe $x $y $x $y $d"
+            "GESER" -> "$ic swipe $x $y ${jit(s.x2, j)} ${jit(s.y2, j)} $d"
+            "SPAM" -> {
+                // tap paralel di 4 jalur, jauh lebih rapat dibanding tap berurutan
+                val n = s.p.coerceIn(1, 50); val w = minOf(4, n)
+                (1..w).joinToString("\n") { k ->
+                    val cnt = n / w + (if (k <= n % w) 1 else 0)
+                    "(" + List(cnt) { "$ic tap ${jit(s.x, j)} ${jit(s.y, j)}" }.joinToString("; ") + ") &"
+                } + "\nwait"
+            }
+            else -> "sleep ${sec(s.p / sp.toDouble())}"
+        }
+    }
+
+    // satu putaran penuh = SATU proses shell (bukan satu proses per langkah)
+    private fun script(list: List<Step>, ic: String, j: Int, sp: Float, gap: Int): String {
+        val g = if (gap > 0) "\nsleep ${sec(gap / sp.toDouble())}" else ""
+        return "{\n" + list.joinToString("\n") { line(it, ic, j, sp) + g } + "\n} >/dev/null 2>&1"
     }
 
     fun start(c: Context) {
         if (running) return
-        if (!Engine.ready()) { Engine.log.value = "Shizuku belum aktif, makro nggak bisa jalan."; return }
-        if (steps.isEmpty()) { Engine.log.value = "Makro masih kosong. Racik dulu di tab Bantu."; return }
-        val loops = Engine.prefs(c).getInt("mk_loop", 1); val gap = Engine.prefs(c).getInt("mk_gap", 100)
-        val list = steps.toList(); running = true; Engine.log.value = "Makro jalan ▶"
+        if (!Engine.ready()) { Engine.say("Shizuku belum aktif, makro nggak bisa jalan."); return }
+        if (steps.isEmpty()) { Engine.say("Makro slot ${slot(c)} masih kosong. Racik dulu di tab Bantu."); return }
+        val pr = Engine.prefs(c)
+        val loops = pr.getInt("mk_loop", 1); val gap = pr.getInt("mk_gap", 100)
+        val sp = pr.getFloat("mk_speed", 1f).coerceIn(0.25f, 4f)
+        val j = pr.getInt("mk_jit", 0); val dl = pr.getInt("mk_delay", 0)
+        val list = steps.toList(); val my = ++gen; running = true
+        Engine.say("Makro jalan ▶")
         thread {
+            val sup = Engine.sh("cmd input 2>&1 | grep -ci swipe").trim().toIntOrNull() ?: 0
+            val ic = if (sup > 0) "cmd input" else "input"
+            var s = dl
+            while (s > 0 && running && gen == my) { Engine.say("Makro mulai dalam ${s}s ..."); Thread.sleep(1000); s-- }
             var i = 0
-            while (running && (loops == 0 || i < loops)) {
-                for (s in list) { if (!running) break; Engine.sh(cmd(s)); Thread.sleep(gap.toLong()) }
+            while (running && gen == my && (loops == 0 || i < loops)) {
+                Engine.say("Makro jalan ▶ putaran ${i + 1}" + if (loops > 0) "/$loops" else "")
+                val p = Engine.proc(script(list, ic, j, sp, gap))
+                proc = p
+                if (p == null) break
+                try { p.waitFor() } catch (_: Throwable) {}
                 i++
             }
-            running = false; Engine.log.value = "Makro selesai ■"
+            if (gen == my) { proc = null; running = false; Engine.say("Makro selesai ■ ($i putaran)") }
         }
     }
-    fun stop() { running = false }
+
+    fun stop() {
+        running = false; gen++
+        try { proc?.destroy() } catch (_: Throwable) {}
+        proc = null
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -85,6 +131,10 @@ object Macro {
     var cs by remember { mutableStateOf(IntSize(1, 1)) }
     var loops by remember { mutableStateOf(Engine.prefs(c).getInt("mk_loop", 1).toFloat()) }
     var gap by remember { mutableStateOf(Engine.prefs(c).getInt("mk_gap", 100).toFloat()) }
+    var slot by remember { mutableStateOf(Macro.slot(c)) }
+    var speed by remember { mutableStateOf(Engine.prefs(c).getFloat("mk_speed", 1f)) }
+    var jitter by remember { mutableStateOf(Engine.prefs(c).getInt("mk_jit", 0).toFloat()) }
+    var delay by remember { mutableStateOf(Engine.prefs(c).getInt("mk_delay", 0).toFloat()) }
 
     fun setBmp(b: Bitmap?, shot: Boolean) { bmp = b; fromShot = shot; if (b != null) crop = listOf(0, 0, b.width, b.height) }
     fun loadShot() { File(c.filesDir, "shot.png").takeIf { it.exists() }?.let { setBmp(BitmapFactory.decodeFile(it.path), true) } }
@@ -176,25 +226,40 @@ object Macro {
         else Text(if (type == "GESER") "Tap titik awal, lalu titik akhir di gambar." else "Tap gambar buat nambah titik.", color = TX, fontSize = 11.sp)
     }
 
+    Kartu("Slot Makro • simpan sampai 3 racikan") {
+        FlowRow { (1..3).forEach { n -> Tombol("Slot $n", slot == n) { slot = n; Macro.setSlot(c, n); pend = null } } }
+    }
+
     Kartu("Urutan Makro (${Macro.steps.size}) • tap baris buat hapus") {
         Macro.steps.forEachIndexed { i, s ->
             val d = when (s.t) { "TUNGGU" -> "${s.p} ms"; "GESER" -> "${s.x},${s.y} → ${s.x2},${s.y2} (${s.p} ms)"; else -> "${s.x},${s.y}" + if (s.t == "TAP") "" else " (${s.p})" }
             Text("${i + 1}. ${s.t}  $d", color = TX, fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth().clickable { Macro.steps.removeAt(i); Macro.save(c) }.padding(vertical = 5.dp))
         }
-        if (Macro.steps.isNotEmpty()) Tombol("Kosongin semua") { Macro.steps.clear(); Macro.save(c) }
+        if (Macro.steps.isNotEmpty()) FlowRow {
+            Tombol("Hapus terakhir") { Macro.steps.removeAt(Macro.steps.lastIndex); Macro.save(c) }
+            Tombol("Kosongin semua") { Macro.steps.clear(); Macro.save(c) }
+        }
     }
 
-    Kartu("Jalankan Makro") {
+    Kartu("Jalankan Makro • slot $slot") {
         Text("Ulang: " + if (loops.toInt() == 0) "terus sampai Stop" else "${loops.toInt()}x", color = TX, fontSize = 13.sp)
         Slider(loops, { loops = it }, valueRange = 0f..50f, steps = 49)
         Text("Jeda antar langkah: ${gap.toInt()} ms", color = TX, fontSize = 13.sp)
         Slider(gap, { gap = it }, valueRange = 0f..1000f)
+        Text("Kecepatan: ${"%.1f".format(speed)}x (jeda & durasi dibagi segini)", color = TX, fontSize = 13.sp)
+        Slider(speed, { speed = it }, valueRange = 0.5f..3f)
+        Text("Goyang titik (anti kaku): ${jitter.toInt()} px", color = TX, fontSize = 13.sp)
+        Slider(jitter, { jitter = it }, valueRange = 0f..30f)
+        Text("Mulai setelah: ${delay.toInt()} detik", color = TX, fontSize = 13.sp)
+        Slider(delay, { delay = it }, valueRange = 0f..10f, steps = 9)
         FlowRow {
             Tombol("Jalankan ▶", true) {
-                Engine.prefs(c).edit().putInt("mk_loop", loops.toInt()).putInt("mk_gap", gap.toInt()).apply(); Macro.start(c)
+                Engine.prefs(c).edit().putInt("mk_loop", loops.toInt()).putInt("mk_gap", gap.toInt())
+                    .putFloat("mk_speed", speed).putInt("mk_jit", jitter.toInt()).putInt("mk_delay", delay.toInt()).apply()
+                Macro.start(c)
             }
-            Tombol("Stop") { Macro.stop() }
+            Tombol("Stop") { Macro.stop(); Engine.say("Makro dihentikan ■") }
         }
     }
 }

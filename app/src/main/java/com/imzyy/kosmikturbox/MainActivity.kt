@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
     var grafSel by remember { mutableStateOf("Standar") }
     var fontIdx by remember { mutableStateOf(Fonts.idx(c)) }
     var dockH by remember { mutableStateOf(0) }
+    val tg = remember { mutableStateMapOf<String, Boolean>() }
     val dockDp = with(LocalDensity.current) { dockH.toDp() }
     val scroll = rememberScrollState()
     LaunchedEffect(tab) { scroll.scrollTo(0) }
@@ -121,10 +122,28 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                                        Tile("RAM", "Bersihin memori", Modifier.weight(1f).fillMaxHeight()) { Engine.bersihkan() }
-                                        Tile("COOL", "Pendingin", Modifier.weight(1f).fillMaxHeight()) { Engine.pendingin(c) }
-                                        Tile("FLOAT", "Sidebar", Modifier.weight(1f).fillMaxHeight()) {
+                                    Kartu("Optimize") {
+                                        OptAllBar { Engine.semua(c) { tg["net"] = true; tg["dnd"] = true } }
+                                        Spacer(Modifier.height(12.dp))
+                                        FlowRow {
+                                            Engine.opts.forEach { o ->
+                                                OptBtn(o, tg[o.id] == true) {
+                                                    when (o.id) {
+                                                        "ram" -> Engine.ram(c, false)
+                                                        "ramx" -> Engine.ram(c, true)
+                                                        "cache" -> Engine.cache()
+                                                        "cool" -> Engine.pendingin(c)
+                                                        "net" -> { val v = tg["net"] != true; tg["net"] = v; Engine.net(v) }
+                                                        "dnd" -> { val v = tg["dnd"] != true; tg["dnd"] = v; Engine.dnd(v) }
+                                                        else -> Engine.opsiHp(c)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Text("Tahan ikon RAM di panel swipe buat bersih dalam. Optimize bisa semua sekaligus atau satu-satu.", color = DIM, fontSize = 11.sp)
+                                    }
+                                    Row(Modifier.fillMaxWidth()) {
+                                        Tile("FLOAT", "Panel swipe Game Turbo", Modifier.weight(1f), "float") {
                                             if (!Settings.canDrawOverlays(c)) c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}")))
                                             else c.startForegroundService(Intent(c, FloatingService::class.java))
                                         }

@@ -107,17 +107,18 @@ fun Modifier.glass(r: Int = 22, base: Color = Color(0x99111113)): Modifier {
     }
 }
 
-@Composable fun Tile(big: String, sub: String, mod: Modifier = Modifier, f: () -> Unit) {
+@Composable fun Tile(big: String, sub: String, mod: Modifier = Modifier, ic: String? = null, f: () -> Unit) {
     val ip = remember { MutableInteractionSource() }
     val pr by ip.collectIsPressedAsState()
     val sc by animateFloatAsState(if (pr) 0.94f else 1f, spring(dampingRatio = 0.6f), label = "t")
     Box(mod.padding(5.dp).graphicsLayer { scaleX = sc; scaleY = sc }.glass(22)
         .clickable(interactionSource = ip, indication = null) { f() }
-        .heightIn(min = 96.dp).padding(14.dp)) {
+        .heightIn(min = if (ic != null) 124.dp else 96.dp).padding(14.dp)) {
         Column(Modifier.align(Alignment.BottomStart)) {
             Text(big, color = TX, fontWeight = FontWeight.Black, fontSize = 20.sp)
             Text(sub, color = DIM, fontSize = 11.sp)
         }
+        if (ic != null) Box(Modifier.align(Alignment.TopStart)) { IkonC(ic, 40.dp) }
         Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(SILVER, CircleShape))
     }
 }
