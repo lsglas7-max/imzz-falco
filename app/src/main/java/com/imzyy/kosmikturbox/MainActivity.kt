@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -28,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
@@ -149,13 +151,13 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     Kartu("Panel Swipe • ukuran & gesture") {
-                                        var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 280).coerceIn(260, 288).toFloat()) }
+                                        var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 248).coerceIn(240, 256).toFloat()) }
                                         var handleWidth by remember { mutableStateOf(Engine.prefs(c).getInt("handle_width_dp", 32).toFloat()) }
                                         var swipePower by remember { mutableStateOf(Engine.prefs(c).getInt("swipe_threshold_dp", 14).toFloat()) }
                                         var tapAction by remember { mutableStateOf(Engine.prefs(c).getString("handle_tap_action", "toggle") ?: "toggle") }
                                         var swipeClose by remember { mutableStateOf(Engine.prefs(c).getBoolean("swipe_to_close", true)) }
                                         Text("Lebar panel: ${panelWidth.toInt()} dp", color = TX, fontSize = 12.sp)
-                                        Slider(panelWidth, { panelWidth = it }, valueRange = 260f..288f, steps = 6)
+                                        Slider(panelWidth, { panelWidth = it }, valueRange = 240f..256f, steps = 3)
                                         Text("Lebar area swipe: ${handleWidth.toInt()} dp", color = TX, fontSize = 12.sp)
                                         Slider(handleWidth, { handleWidth = it }, valueRange = 24f..48f, steps = 5)
                                         Text("Sensitivitas swipe: ${swipePower.toInt()} dp (lebih kecil = lebih sensitif)", color = TX, fontSize = 12.sp)
@@ -169,7 +171,7 @@ class MainActivity : ComponentActivity() {
                                         Tombol("Geser keluar untuk tutup", swipeClose) { swipeClose = !swipeClose }
                                         Tombol("Simpan & Terapkan Panel", true) {
                                             Engine.prefs(c).edit()
-                                                .putInt("panel_width_dp", panelWidth.toInt().coerceIn(260, 288))
+                                                .putInt("panel_width_dp", panelWidth.toInt().coerceIn(240, 256))
                                                 .putInt("handle_width_dp", handleWidth.toInt())
                                                 .putInt("swipe_threshold_dp", swipePower.toInt())
                                                 .putString("handle_tap_action", tapAction)
@@ -196,8 +198,20 @@ class MainActivity : ComponentActivity() {
                         Kartu("Game Terdeteksi (${games.size})") {
                             if (games.isEmpty()) Text("Belum ada game kedeteksi.", color = TX)
                             games.forEach { (n, p) ->
-                                Text((if (p == pkg) "▶ " else "• ") + n + "\n   $p", color = if (p == pkg) Color.White else STEEL, fontSize = 13.sp,
-                                    modifier = Modifier.fillMaxWidth().clickable { pkg = p; Engine.prefs(c).edit().putString("pkg", p).apply() }.padding(vertical = 6.dp))
+                                val gameIcon = remember(p) {
+                                    try { c.packageManager.getApplicationIcon(p).toBitmap(96, 96).asImageBitmap() }
+                                    catch (_: Throwable) { null }
+                                }
+                                Row(Modifier.fillMaxWidth().clickable { pkg = p; Engine.prefs(c).edit().putString("pkg", p).apply() }
+                                    .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (gameIcon != null) Image(gameIcon, contentDescription = "$n icon", modifier = Modifier.size(38.dp))
+                                    else Box(Modifier.size(38.dp).background(CARD, CircleShape), contentAlignment = Alignment.Center) { Text("🎮") }
+                                    Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                                        Text((if (p == pkg) "▶ " else "• ") + n, color = if (p == pkg) Color.White else STEEL, fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold)
+                                        Text(p, color = DIM, fontSize = 9.sp)
+                                    }
+                                }
                             }
                         }
                         if (pkg.isNotBlank()) Kartu("Grafik Kotak: level ${lvl.toInt()} (0 = mati, 4 = paling kotak)") {
@@ -225,7 +239,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                                4 -> Bantu()
+                    4 -> Bantu()
+                    5 -> MenyalaPage()
                             }
                         }
                     }

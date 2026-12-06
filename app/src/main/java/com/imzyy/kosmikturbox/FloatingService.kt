@@ -104,6 +104,8 @@ class FloatingService : Service() {
     private var monitorLp: WindowManager.LayoutParams? = null
     private var monitorOpen = false
     private val monitorTexts = HashMap<String, TextView>()
+    private var monitorIcon: ImageView? = null
+    private var monitorIconPackage = ""
     private var macroPreview: ImageView? = null
     private var macroStatus: TextView? = null
     private val triggerLabelViews = HashMap<String, TextView>()
@@ -114,6 +116,7 @@ class FloatingService : Service() {
     private var mouseX = 0
     private var mouseY = 0
     private var lastMouseDispatch = 0L
+    private var lastDetectedGamePackage = ""
     private val tv = HashMap<String, TextView>()
     private val on = HashSet<String>()
     private val cells = HashMap<String, IkonView>()
@@ -197,6 +200,23 @@ class FloatingService : Service() {
                         return@post
                     }
                     val gameFps = if (isGame) appFps else null
+                    if (isGame && appPackage.isNotBlank() && appPackage != lastDetectedGamePackage) {
+                        lastDetectedGamePackage = appPackage
+                        if (Engine.prefs(this@FloatingService).getBoolean("menyala_sound", true)) {
+                            try {
+                                if (toneGenerator == null) toneGenerator = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 52)
+                                toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+                            } catch (_: Throwable) {}
+                        }
+                        tv["fps"]?.animate()?.cancel()
+                        tv["fps"]?.scaleX = 0.9f; tv["fps"]?.scaleY = 0.9f
+                        tv["fps"]?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(240)?.start()
+                        monitorIcon?.animate()?.cancel()
+                        monitorIcon?.scaleX = 0.65f; monitorIcon?.scaleY = 0.65f
+                        monitorIcon?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(260)?.start()
+                    } else if (!isGame) {
+                        lastDetectedGamePackage = ""
+                    }
                     val appValue = appFps?.let { "$it" } ?: "--"
                     val gameValue = gameFps?.let { "$it" } ?: "--"
                     val cpuValue = cpu?.let { "${it.roundToInt().coerceIn(0, 100)}%" } ?: "--"
@@ -213,6 +233,14 @@ class FloatingService : Service() {
                     monitorTexts["therm"]?.text = thermValue ?: "--"
                     monitorTexts["package"]?.text = if (appPackage.isBlank()) "Aplikasi tidak terdeteksi"
                         else "$appLabel • ${if (isGame) "GAME / GAME LAUNCHER" else "APLIKASI"} • $appPackage"
+                    if (monitorIconPackage != appPackage) {
+                        monitorIconPackage = appPackage
+                        val drawable = if (isGame && appPackage.isNotBlank()) try {
+                            packageManager.getApplicationIcon(appPackage)
+                        } catch (_: Throwable) { null } else null
+                        monitorIcon?.setImageDrawable(drawable)
+                        monitorIcon?.visibility = if (drawable != null) View.VISIBLE else View.GONE
+                    }
                     if (gameFps != null && FramePacer.isEnabled(this@FloatingService)) {
                         FramePacer.onSample(this@FloatingService, appPackage, gameFps)
                     }
@@ -254,7 +282,7 @@ class FloatingService : Service() {
     private fun rebuildUi() {
         val keepMonitor = Engine.prefs(this).getBoolean("monitor_enabled", false)
         try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
-        monitorCard = null; monitorLp = null; monitorTexts.clear(); monitorOpen = false
+        monitorCard = null; monitorLp = null; monitorTexts.clear(); monitorIcon = null; monitorIconPackage = ""; monitorOpen = false
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
@@ -564,7 +592,7 @@ class FloatingService : Service() {
     }
 
     private fun createControlDock() {
-        if (macroDock != null || !Engine.prefs(this).getBoolean("control_dock_visible", true)) return
+        if (macroDock != null || !Engine.prefs(this).getBoolean("macro_control_dock_enabled_v156", false)) return
         val bounds = wm.currentWindowMetrics.bounds
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -701,7 +729,7 @@ class FloatingService : Service() {
     }
 
     private fun showControlDock(show: Boolean) {
-        Engine.prefs(this).edit().putBoolean("control_dock_visible", show).apply()
+        Engine.prefs(this).edit().putBoolean("macro_control_dock_enabled_v156", show).apply()
         if (show) createControlDock() else {
             try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
             macroDock = null; macroDockLp = null; dockKeyRow = null
@@ -755,11 +783,12 @@ class FloatingService : Service() {
             monitorOpen = false; on.remove("monitor"); style("monitor")
             Engine.prefs(this).edit().putBoolean("monitor_enabled", false).apply()
             try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
-            monitorCard = null; monitorLp = null; monitorTexts.clear()
+            monitorCard = null; monitorLp = null; monitorTexts.clear(); monitorIcon = null; monitorIconPackage = ""
         }
     }
 
     private fun createMonitorCard() {
+        monitorIconPackage = ""
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(9))
             background = LayerDrawable(arrayOf(grad(17, 0xAAFFFFFF.toInt(), 0x22FFFFFF), grad(16, 0xF20E0F12.toInt(), 0xF21D1E22.toInt()))).apply {
@@ -804,7 +833,13 @@ class FloatingService : Service() {
             maxLines = 2; setPadding(dp(2), dp(5), dp(2), 0)
         }
         monitorTexts["package"] = packageLine
-        card.addView(packageLine)
+        val appIcon = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(7) }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+        }
+        monitorIcon = appIcon
+        card.addView(row(appIcon, packageLine).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, 0) })
         val b = wm.currentWindowMetrics.bounds
         val p = lp((b.width() - dp(224) - dp(8)).coerceAtLeast(dp(4)), dp(96)).apply {
             width = dp(224); height = WindowManager.LayoutParams.WRAP_CONTENT
@@ -825,13 +860,7 @@ class FloatingService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, nt, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, nt)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        // First launch after this update: show the independent macro dock by default.
-        // The user's later OFF choice is preserved after this one-time migration.
-        val prefs = Engine.prefs(this)
-        if (!prefs.getBoolean("macro_dock_visibility_migrated_v155", false)) {
-            prefs.edit().putBoolean("control_dock_visible", true)
-                .putBoolean("macro_dock_visibility_migrated_v155", true).apply()
-        }
+        // Floating macro dock is opt-in: enable it from the sidebar when the user needs it.
         displayManager.registerDisplayListener(displayListener, h)
         buildUi()
         h.post(tick)
@@ -867,7 +896,7 @@ class FloatingService : Service() {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(4) }
         val c = IkonView(this@FloatingService, id).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
             setOnClickListener { v ->
                 v.pop()
                 if (toggle) { if (!on.remove(id)) on.add(id); style(id); f(on.contains(id)) } else f(true)
@@ -884,7 +913,7 @@ class FloatingService : Service() {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         val t = txt(awal, 11f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
             background = grad(12, 0x1AFFFFFF, 0x0DFFFFFF).apply { setStroke(dp(1), 0x44FFFFFF) }
             setOnClickListener { v -> v.pop(); tap(this) }
         }
@@ -909,8 +938,8 @@ class FloatingService : Service() {
         fun screen() = wm.currentWindowMetrics.bounds
         val density = resources.displayMetrics.density
         val availableDp = (screen().width() / density).roundToInt()
-        val wantedWidth = Engine.prefs(this).getInt("panel_width_dp", 280).coerceIn(260, 288)
-        val PW = dp(minOf(wantedWidth, (availableDp - 40).coerceAtLeast(244)))
+        val wantedWidth = Engine.prefs(this).getInt("panel_width_dp", 248).coerceIn(240, 256)
+        val PW = dp(minOf(wantedWidth, (availableDp - 36).coerceAtLeast(232)))
         val HW = dp(Engine.prefs(this).getInt("handle_width_dp", 32).coerceIn(24, 48))
         val HH = dp(104)
         val swipeThreshold = dp(Engine.prefs(this).getInt("swipe_threshold_dp", 14).coerceIn(8, 36))
@@ -943,7 +972,7 @@ class FloatingService : Service() {
         if (FramePacer.isEnabled(this)) on.add("auto")
         if (Engine.prefs(this).getBoolean("vmouse_enabled", false)) on.add("vmouse")
         if (Engine.prefs(this).getBoolean("cursor_enabled", false)) on.add("cursor")
-        if (Engine.prefs(this).getBoolean("control_dock_visible", true)) on.add("dock")
+        if (Engine.prefs(this).getBoolean("macro_control_dock_enabled_v156", false)) on.add("dock")
         if (Engine.prefs(this).getBoolean("monitor_enabled", false)) on.add("monitor")
 
         val allT = txt("OPTIMIZE SEMUA", 10f, Color.WHITE, true)
@@ -961,10 +990,14 @@ class FloatingService : Service() {
         }
         val res = txt(Engine.log.value.take(160), 8f, DIM).apply { maxLines = 2; setPadding(dp(2), dp(4), dp(2), 0) }
 
+        val sectionAnchors = LinkedHashMap<String, View>()
+        fun anchoredSection(key: String, label: String): View = sec(label).also {
+            if (!sectionAnchors.containsKey(key)) sectionAnchors[key] = it
+        }
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(1), 0, dp(3), dp(18))
-            addView(sec("OPTIMIZE"))
+            addView(anchoredSection("turbo", "OPTIMIZE"))
             addView(row(
                 cell("ram", "Bersih", false, onLong = { Engine.ram(me, true) }) { Engine.ram(me, false) },
                 cell("cache", "Cache", false) { Engine.cache() },
@@ -977,7 +1010,7 @@ class FloatingService : Service() {
                 cell("hdr", "HDR", true) { Engine.grafik(me, if (it) "Bagus Banget" else "Standar") },
                 cell("pix", "Kotak", true) {
                     Engine.blok(me, if (it) Engine.prefs(me).getInt("lv_" + Engine.pkg(me), 2) else 0) }))
-            addView(sec("ALAT"))
+            addView(anchoredSection("tools", "ALAT"))
             addView(row(
                 cell("rot", "Rotasi", true) {
                     Engine.run("Kunci rotasi", "settings put system accelerometer_rotation ${if (it) 0 else 1}") },
@@ -1000,9 +1033,9 @@ class FloatingService : Service() {
                     showControlDock(enabled)
                     Engine.say(if (enabled) "Tombol makro mengambang ditampilkan" else "Tombol makro mengambang disembunyikan")
                 }))
-            addView(sec("VIRTUAL MOUSE • TOUCHPAD"))
+            addView(anchoredSection("mouse", "VIRTUAL MOUSE • TOUCHPAD"))
             val pad = FrameLayout(me).apply {
-                layoutParams = LinearLayout.LayoutParams(0, dp(66), 1.25f).apply { topMargin = dp(4); rightMargin = dp(5) }
+                layoutParams = LinearLayout.LayoutParams(0, dp(56), 1.25f).apply { topMargin = dp(4); rightMargin = dp(5) }
                 background = grad(14, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x66FFFFFF) }
                 addView(txt("DRAG TO MOVE", 10f, LIGHT, true).apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER })
                 var lastX = 0f; var lastY = 0f
@@ -1033,7 +1066,7 @@ class FloatingService : Service() {
             }
             val mouseButtons = LinearLayout(me).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, dp(66), 1f).apply { topMargin = dp(4) }
+                layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f).apply { topMargin = dp(4) }
                 fun key(label: String, action: () -> Unit) {
                     addView(txt(label, 10f, Color.WHITE, true).apply {
                         gravity = Gravity.CENTER; background = grad(10, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x55FFFFFF) }
@@ -1067,7 +1100,7 @@ class FloatingService : Service() {
                     Engine.prefs(me).edit().putBoolean("key_sounds_enabled", next).apply(); t.text = if (next) "ON" else "OFF"
                 },
                 View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
-            addView(sec("CUSTOM PC KEYS • SIMPAN & TAMPILKAN DI LUAR SIDEBAR"))
+            addView(anchoredSection("keys", "CUSTOM PC KEYS • SIMPAN & TAMPILKAN DI LUAR SIDEBAR"))
             val keyNameField = EditText(me).apply {
                 hint = "Nama tombol • contoh: Lompat"; setSingleLine(true); textSize = 9f
                 setTextColor(Color.WHITE); setHintTextColor(DIM); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -1145,7 +1178,7 @@ class FloatingService : Service() {
             addView(saveKeyButton)
             addView(savedKeyRows)
             renderSavedKeys()
-            addView(sec("MAKRO"))
+            addView(anchoredSection("macro", "MAKRO"))
             addView(row(
                 cell("mk", "Makro", true) { if (it) Macro.start(me) else Macro.stop() },
                 chipCell("Slot", "S${Macro.slot(me)}") { t ->
@@ -1163,7 +1196,7 @@ class FloatingService : Service() {
                     val v = spdVals[(cur + 1) % spdVals.size]
                     Engine.prefs(me).edit().putFloat("mk_speed", v).apply(); t.text = "${v}x"
                 }))
-            addView(sec("ASISTEN TRIGGER • CONTROL CUSTOM"))
+            addView(anchoredSection("trigger", "ASISTEN TRIGGER • CONTROL CUSTOM"))
             val triggerCount = Engine.prefs(me).getInt("trigger_count", 3).coerceIn(3, 6)
             val triggerButtons = ArrayList<View>()
             val triggerRows = ArrayList<View>()
@@ -1205,7 +1238,7 @@ class FloatingService : Service() {
             }
             addView(addTrigger)
 
-            addView(sec("MAKRO BANTU • RACIK LANGSUNG DI SIDEBAR"))
+            addView(anchoredSection("bantu", "MAKRO BANTU • RACIK LANGSUNG DI SIDEBAR"))
             val macroEditor = LinearLayout(me).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(7), dp(6), dp(7), dp(7))
@@ -1370,7 +1403,7 @@ class FloatingService : Service() {
             macroEditor.addView(macroRunRow)
             addView(macroEditor)
 
-            addView(sec("ATUR TOMBOL TRIGGER DI SINI"))
+            addView(anchoredSection("trigger", "ATUR TOMBOL TRIGGER DI SINI"))
             (1..6).forEach { triggerNo ->
                 val prefName = "trigger_${triggerNo}_name"
                 val prefSlot = "trigger_${triggerNo}_slot"
@@ -1425,6 +1458,46 @@ class FloatingService : Service() {
         macroScrollView = sc
         scrollMacroAction = { sc.post { macroEditorCard?.let { sc.smoothScrollTo(0, it.top) } } }
 
+        val cosmicNav = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) }
+            background = grad(12, 0x33292D34, 0x2214161B)
+        }
+        val cosmicNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(3), dp(2), dp(3), dp(2)) }
+        val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "⌖ MOUSE" to "mouse", "⌘ KEYS" to "keys", "▣ MACRO" to "macro", "✧ BANTU" to "bantu", "◎ TRIGGER" to "trigger", "🔥 MENYALA" to "menyala")
+        val cosmicNavViews = LinkedHashMap<String, TextView>()
+        var selectedNav = "turbo"
+        fun styleCosmicNav() {
+            cosmicNavViews.forEach { (key, view) ->
+                val selected = key == selectedNav
+                view.background = if (selected) grad(9, 0xFFE6E8EC.toInt(), 0xFFB4B8BF.toInt()) else grad(9, 0x22383D46, 0x11191D24)
+                view.setTextColor(if (selected) INK else LIGHT)
+            }
+        }
+        cosmicNavItems.forEach { (label, key) ->
+            val navItem = txt(label, 7.2f, LIGHT, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                layoutParams = LinearLayout.LayoutParams(-2, -1).apply { rightMargin = dp(3) }
+                setOnClickListener {
+                    selectedNav = key; styleCosmicNav()
+                    if (key == "menyala") {
+                        try {
+                            startActivity(Intent(this@FloatingService, MainActivity::class.java)
+                                .putExtra("tab", 5).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Throwable) { Engine.say("Menu Menyala belum bisa dibuka") }
+                    } else {
+                        sectionAnchors[key]?.let { anchor -> sc.post { sc.smoothScrollTo(0, anchor.top.coerceAtLeast(0)) } }
+                    }
+                }
+            }
+            cosmicNavViews[key] = navItem
+            cosmicNavRow.addView(navItem)
+        }
+        cosmicNav.addView(cosmicNavRow)
+        styleCosmicNav()
+
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(8))
             background = LayerDrawable(arrayOf(grad(20, 0x99FFFFFF.toInt(), 0x22FFFFFF), grad(19, 0xF2101012.toInt(), 0xF21B1C1F.toInt()))).apply {
@@ -1442,9 +1515,7 @@ class FloatingService : Service() {
             addView(seg)
             addView(allBtn)
             addView(res)
-            addView(txt("↓ GESER KE BAWAH • MAKRO & TRIGGER", 7f, DIM, true).apply {
-                setPadding(dp(2), dp(3), 0, dp(1))
-            })
+            addView(cosmicNav)
             addView(sc)
         }
 
@@ -1471,9 +1542,9 @@ class FloatingService : Service() {
 
         val hl = lp(0, dp(220)).apply { width = HW; height = HH }
         val panelHeight = minOf(
-            dp(760),
-            (screen().height() * 0.88f).roundToInt(),
-            (screen().height() - dp(48)).coerceAtLeast(dp(320))
+            dp(520),
+            (screen().height() * 0.64f).roundToInt(),
+            (screen().height() - dp(120)).coerceAtLeast(dp(320))
         )
         val pp = lp(0, 0).apply {
             width = PW
@@ -1577,7 +1648,7 @@ class FloatingService : Service() {
                     panel?.visibility = if (open) View.VISIBLE else View.GONE; bubble?.visibility = View.VISIBLE
                     pointer?.visibility = if (on.contains("vmouse")) View.VISIBLE else View.GONE
                     cursorOverlay?.visibility = if (on.contains("cursor")) View.VISIBLE else View.GONE
-                    macroDock?.visibility = if (Engine.prefs(this@FloatingService).getBoolean("control_dock_visible", true)) View.VISIBLE else View.GONE
+                    macroDock?.visibility = if (Engine.prefs(this@FloatingService).getBoolean("macro_control_dock_enabled_v156", false)) View.VISIBLE else View.GONE
                     monitorCard?.visibility = if (monitorOpen) View.VISIBLE else View.GONE
                     if (b != null && b.size > 1000) {
                         val saved = java.io.File(filesDir, "shot.png")
