@@ -2,6 +2,7 @@ package com.imzyy.kosmikturbox
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +47,34 @@ object Engine {
 
     fun prefs(c: Context) = c.getSharedPreferences("kt", 0)
     fun pkg(c: Context) = prefs(c).getString("pkg", "") ?: ""
+
+    @Volatile private var cachedHomePackage = ""
+
+    /** Recognizes game apps and game-specific launchers, but never the device HOME launcher. */
+    fun isGamePackage(c: Context, packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        return try {
+            var home = cachedHomePackage
+            if (home.isBlank()) {
+                home = c.packageManager.resolveActivity(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                    PackageManager.MATCH_DEFAULT_ONLY
+                )?.activityInfo?.packageName.orEmpty()
+                cachedHomePackage = home
+            }
+            if (packageName == home) return false
+            if (packageName == pkg(c)) return true
+            val app = c.packageManager.getApplicationInfo(packageName, 0)
+            val label = c.packageManager.getApplicationLabel(app).toString().lowercase()
+            val p = packageName.lowercase()
+            val gameHints = listOf("roblox", "minecraft", "pubg", "freefire", "free fire", "mobile legends", "mlbb", "genshin", "call of duty", "codm")
+            (app.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0 ||
+                app.category == android.content.pm.ApplicationInfo.CATEGORY_GAME ||
+                label.contains("game") || label.contains("gaming") ||
+                p.contains("game") || p.contains("gaming") ||
+                gameHints.any { label.contains(it) || p.contains(it.replace(" ", "")) }
+        } catch (_: Throwable) { false }
+    }
 
     fun ready() = try {
         Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED

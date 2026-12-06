@@ -189,7 +189,7 @@ class MainActivity : ComponentActivity() {
                             val pm = c.packageManager
                             pm.getInstalledApplications(0).filter {
                                 pm.getLaunchIntentForPackage(it.packageName) != null &&
-                                ((it.flags and ApplicationInfo.FLAG_IS_GAME) != 0 || it.category == ApplicationInfo.CATEGORY_GAME)
+                                Engine.isGamePackage(c, it.packageName)
                             }.map { pm.getApplicationLabel(it).toString() to it.packageName }.sortedBy { it.first }
                         }
                         var lvl by remember(pkg) { mutableStateOf(Engine.prefs(c).getInt("lv_$pkg", 2).toFloat()) }

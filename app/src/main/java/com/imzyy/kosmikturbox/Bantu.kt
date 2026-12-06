@@ -92,7 +92,7 @@ object Macro {
     fun start(c: Context) {
         if (running) return
         if (!Engine.ready()) { Engine.say("Shizuku belum aktif, makro nggak bisa jalan."); return }
-        if (steps.isEmpty()) { Engine.say("Makro slot ${slot(c)} masih kosong. Racik dulu di tab Bantu."); return }
+        if (steps.isEmpty()) { Engine.say("Makro slot ${slot(c)} masih kosong. Racik dulu di sidebar atau tab Bantu."); return }
         val pr = Engine.prefs(c)
         val loops = pr.getInt("mk_loop", 1); val gap = pr.getInt("mk_gap", 100)
         val sp = pr.getFloat("mk_speed", 1f).coerceIn(0.25f, 4f)
