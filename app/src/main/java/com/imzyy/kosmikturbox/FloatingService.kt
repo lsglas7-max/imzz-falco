@@ -2,6 +2,7 @@ package com.imzyy.kosmikturbox
 
 import android.app.*
 import android.app.usage.UsageStatsManager
+import android.app.usage.UsageEvents
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
@@ -76,8 +77,28 @@ private class CursorGlyphView(context: android.content.Context) : View(context) 
     }
 }
 
-private data class FloatingKeyControl(val name: String, val spec: String)
-private data class ExternalControl(val type: String, val label: String, val payload: String, val scope: String)
+private data class FloatingKeyControl(
+    val name: String,
+    val spec: String,
+    val mode: String = "KEY",
+    val x: Int = 0,
+    val y: Int = 0,
+    val x2: Int = 0,
+    val y2: Int = 0,
+    val duration: Int = 650,
+    val profilePackage: String = ""
+) {
+    fun externalPayload(): String = listOf(mode, spec, x, y, x2, y2, duration, profilePackage).joinToString(",")
+}
+private data class ExternalControl(
+    val type: String,
+    val label: String,
+    val payload: String,
+    val scope: String,
+    val visible: Boolean = true,
+    /** Exact package binding for GAME INI SAJA; blank keeps category/all-app scope behavior. */
+    val targetPackage: String = ""
+)
 private data class FloatingGameUsage(val packageName: String, val label: String, val millis: Long)
 private data class FloatingMenyalaUsage(val todayMillis: Long, val games: List<FloatingGameUsage>, val evolutionMillis: Long)
 
@@ -137,12 +158,17 @@ class FloatingService : Service() {
     private var externalBar: LinearLayout? = null
     private var externalBarLp: WindowManager.LayoutParams? = null
     private var externalBarSignature = ""
+    private val activeExternalTouchHolds = LinkedHashSet<String>()
+    private val externalKeyButtonStyles = HashMap<String, (Boolean) -> Unit>()
+    private var closePanelAction: (() -> Unit)? = null
     private var externalToggleText: TextView? = null
+    private var touchCalibrationOverlay: View? = null
     private var refreshExternalRowsAction: (() -> Unit)? = null
     private var refreshFloatingOptionsAction: (() -> Unit)? = null
     private var foregroundPackage = ""
     private var foregroundIsGame = false
     private var foregroundPollPending = false
+    private var foregroundRefreshedAt = 0L
     private var menyalaMotionAnimator: ValueAnimator? = null
     private var menyalaGlowView: View? = null
     private var menyalaGlowOuterView: View? = null
@@ -196,9 +222,8 @@ class FloatingService : Service() {
             tv["fps"]?.text = "--"; tv["appfps"]?.text = "--"; tv["cpu"]?.text = "--"; tv["gpu"]?.text = "--"
             monitorTexts["game"]?.text = "--"; monitorTexts["app"]?.text = "--"
             monitorTexts["cpu"]?.text = "--"; monitorTexts["gpu"]?.text = "--"
-            monitorTexts["package"]?.text = "Shizuku belum diberi izin"
-            foregroundPackage = ""
-            foregroundIsGame = false
+            monitorTexts["package"]?.text = "Shizuku belum diberi izin • Touch Engine tetap bisa mendeteksi aplikasi"
+            updateForegroundPackage(force = true)
             syncExternalControls()
             polling = false
             return
@@ -244,16 +269,12 @@ class FloatingService : Service() {
                         monitorTexts["game"]?.text = "--"; monitorTexts["app"]?.text = "--"
                         monitorTexts["cpu"]?.text = "--"; monitorTexts["gpu"]?.text = "--"
                         monitorTexts["package"]?.text = "Monitor error: ${error.take(90)}"
-                        foregroundPackage = ""
-                        foregroundIsGame = false
+                        updateForegroundPackage(force = true)
                         syncExternalControls()
                         return@post
                     }
-                    if (appPackage.isNotBlank()) {
-                        foregroundPackage = appPackage
-                        foregroundIsGame = isGame
-                        syncExternalControls()
-                    }
+                    val resolvedForeground = updateForegroundPackage(appPackage, force = true)
+                    syncExternalControls()
                     val gameFps = if (isGame) appFps else null
                     if (isGame && appPackage.isNotBlank() && appPackage != lastDetectedGamePackage) {
                         lastDetectedGamePackage = appPackage
@@ -309,11 +330,60 @@ class FloatingService : Service() {
     private fun externalControlsArmed(): Boolean =
         Engine.prefs(this).getBoolean("external_controls_enabled", false) && readExternalControls().isNotEmpty()
 
+    /**
+     * Resolve the app underneath the overlay. A fresh Shizuku top-resumed snapshot wins;
+     * UsageEvents and Accessibility are fallbacks. Never infer a target from the overlay UI.
+     */
+    private fun resolveForegroundPackage(shellCandidate: String = ""): String {
+        val shell = shellCandidate.trim()
+        if (shell.isNotBlank()) return shell
+        if (hasMenyalaUsageAccess()) {
+            try {
+                val manager = getSystemService(UsageStatsManager::class.java)
+                val now = System.currentTimeMillis()
+                val events = manager?.queryEvents(now - 30L * 60L * 1000L, now)
+                if (events != null) {
+                    val event = UsageEvents.Event()
+                    var latestTime = 0L
+                    var latestPackage = ""
+                    while (events.hasNextEvent()) {
+                        events.getNextEvent(event)
+                        if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                            event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                            if (event.timeStamp >= latestTime) {
+                                latestTime = event.timeStamp
+                                latestPackage = event.packageName?.toString().orEmpty()
+                            }
+                        }
+                    }
+                    if (latestTime > 0L && latestPackage.isNotBlank()) return latestPackage
+                }
+            } catch (_: Throwable) { }
+        }
+        val access = TouchControlAccessibilityService.activePackage.trim()
+        if (access.isNotBlank()) return access
+        // If Accessibility emitted no new window event, keep a very recent shell snapshot.
+        // This matters when the sidebar is open: the overlay itself must not erase the game package.
+        if (foregroundPackage.isNotBlank() &&
+            SystemClock.elapsedRealtime() - foregroundRefreshedAt <= 3_000L) return foregroundPackage
+        return ""
+    }
+
+    /** Update the cached foreground package at most once per second unless forced. */
+    private fun updateForegroundPackage(shellCandidate: String = "", force: Boolean = false): String {
+        val now = SystemClock.elapsedRealtime()
+        if (shellCandidate.isBlank() && !force && now - foregroundRefreshedAt < 900L) return foregroundPackage
+        val resolved = resolveForegroundPackage(shellCandidate)
+        foregroundPackage = resolved
+        foregroundIsGame = resolved.isNotBlank() && Engine.isGamePackage(this, resolved)
+        foregroundRefreshedAt = now
+        return resolved
+    }
+
     private fun pollForegroundOnly() {
         if (foregroundPollPending) return
         if (!Engine.ready()) {
-            foregroundPackage = ""
-            foregroundIsGame = false
+            updateForegroundPackage(force = true)
             syncExternalControls()
             return
         }
@@ -321,26 +391,86 @@ class FloatingService : Service() {
         FrameMonitor.stopCapture()
         thread {
             val output = try { Engine.sh(FrameMonitor.foregroundPackageCommand()) } catch (_: Throwable) { "" }
-            val pkg = Regex("FOREGROUND_PKG:([A-Za-z0-9_.]+)").find(output)?.groupValues?.get(1).orEmpty()
+            val shellPkg = Regex("FOREGROUND_PKG:([A-Za-z0-9_.]+)").find(output)?.groupValues?.get(1).orEmpty()
             h.post {
-                foregroundPackage = pkg
-                foregroundIsGame = pkg.isNotBlank() && Engine.isGamePackage(this@FloatingService, pkg)
+                updateForegroundPackage(shellPkg, force = true)
                 syncExternalControls()
                 foregroundPollPending = false
             }
         }
     }
 
+    private fun decodeFloatingKey(label: String, payload: String): FloatingKeyControl? {
+        val parts = payload.split(",")
+        return try {
+            if (parts.size >= 7 && parts[0] in setOf("KEY", "TAP", "HOLD", "JOYSTICK", "SWIPE")) {
+                FloatingKeyControl(
+                    label,
+                    parts[1].uppercase(),
+                    parts[0],
+                    parts[2].toInt(), parts[3].toInt(), parts[4].toInt(), parts[5].toInt(),
+                    parts[6].toInt().coerceIn(80, 8_000), parts.getOrNull(7).orEmpty()
+                )
+            } else {
+                // v1.5.10 and earlier stored only the keyboard key/chord.
+                FloatingKeyControl(label, payload.uppercase(), "KEY")
+            }
+        } catch (_: Throwable) { null }
+    }
+
+    private fun validFloatingKey(control: FloatingKeyControl): Boolean {
+        return when (control.mode) {
+            "KEY" -> validKeySpec(control.spec)
+            "TAP", "HOLD" -> control.x >= 0 && control.y >= 0 && (control.x > 0 || control.y > 0)
+            "JOYSTICK", "SWIPE" -> control.x >= 0 && control.y >= 0 &&
+                control.x2 >= 0 && control.y2 >= 0 &&
+                (control.x > 0 || control.y > 0) && (control.x2 > 0 || control.y2 > 0) &&
+                (control.x != control.x2 || control.y != control.y2)
+            else -> false
+        }
+    }
+
+    private fun readFloatingKeys(): MutableList<FloatingKeyControl> {
+        val raw = Engine.prefs(this).getString("floating_key_controls", "") ?: ""
+        return raw.lineSequence().mapNotNull { line ->
+            val parts = line.split("|")
+            if (parts.size < 2) null else try {
+                FloatingKeyControl(
+                    parts[0].take(16), parts[1].uppercase(),
+                    parts.getOrNull(2) ?: "KEY",
+                    parts.getOrNull(3)?.toIntOrNull() ?: 0,
+                    parts.getOrNull(4)?.toIntOrNull() ?: 0,
+                    parts.getOrNull(5)?.toIntOrNull() ?: 0,
+                    parts.getOrNull(6)?.toIntOrNull() ?: 0,
+                    parts.getOrNull(7)?.toIntOrNull()?.coerceIn(80, 8_000) ?: 650,
+                    parts.getOrNull(8).orEmpty()
+                )
+            } catch (_: Throwable) { null }
+        }.filter { it.name.isNotBlank() && validFloatingKey(it) }.take(16).toMutableList()
+    }
+
+    private fun saveFloatingKeys(items: List<FloatingKeyControl>) {
+        val encoded = items.take(16).joinToString("\n") {
+            val safeName = it.name.replace("|", " ").replace("\n", " ").take(16)
+            "$safeName|${it.spec}|${it.mode}|${it.x}|${it.y}|${it.x2}|${it.y2}|${it.duration}|${it.profilePackage}"
+        }
+        Engine.prefs(this).edit().putString("floating_key_controls", encoded).apply()
+    }
+
     private fun readExternalControls(): MutableList<ExternalControl> {
         val raw = Engine.prefs(this).getString("external_controls", "") ?: ""
         return raw.lineSequence().mapNotNull { line ->
-            val p = line.split("|", limit = 4)
-            if (p.size != 4) null else ExternalControl(p[0], p[1].take(18), p[2], p[3])
+            val p = line.split("|", limit = 6)
+            if (p.size < 4) null else ExternalControl(
+                p[0], p[1].take(18), p[2], p[3], p.getOrNull(4)?.toBooleanStrictOrNull() ?: true,
+                p.getOrNull(5).orEmpty()
+            )
         }.filter { item ->
-            item.label.isNotBlank() && item.scope in setOf("ALL", "GAME", "APPS") &&
+            item.label.isNotBlank() && item.scope in setOf("ALL", "GAME", "APPS", "PACKAGE") &&
                 ((item.type == "M" && item.payload.toIntOrNull() in 1..3) ||
-                 (item.type == "K" && validKeySpec(item.payload)) ||
+                 (item.type == "K" && decodeFloatingKey(item.label, item.payload)?.let { validFloatingKey(it) } == true) ||
                  (item.type == "B" && item.payload == "bantu") ||
+                 (item.type == "R" && item.payload.toIntOrNull() in 1..3) ||
                  (item.type == "S" && item.payload == "stop"))
         }.take(12).toMutableList()
     }
@@ -348,7 +478,7 @@ class FloatingService : Service() {
     private fun saveExternalControls(items: List<ExternalControl>) {
         val raw = items.take(12).joinToString("\n") { item ->
             val label = item.label.replace("|", " ").replace("\n", " ").take(18)
-            "${item.type}|$label|${item.payload}|${item.scope}"
+            "${item.type}|$label|${item.payload}|${item.scope}|${item.visible}|${item.targetPackage}"
         }
         Engine.prefs(this).edit().putString("external_controls", raw).apply()
         externalBarSignature = ""
@@ -356,17 +486,17 @@ class FloatingService : Service() {
     }
 
     private fun targetScopeSpinner(prefKey: String): Spinner {
-        val values = arrayOf("GAME SAJA", "APP / UI HP SAJA", "SEMUA APLIKASI")
+        val values = arrayOf("GAME TERDETEKSI", "GAME INI SAJA", "APP / UI HP", "SEMUA APLIKASI")
         val spinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@FloatingService, android.R.layout.simple_spinner_dropdown_item, values)
             layoutParams = LinearLayout.LayoutParams(-1, dp(38))
         }
-        val saved = Engine.prefs(this).getString(prefKey, "GAME") ?: "GAME"
-        spinner.setSelection(when (saved) { "APPS" -> 1; "ALL" -> 2; else -> 0 }, false)
+        val saved = Engine.prefs(this).getString(prefKey, "PACKAGE") ?: "PACKAGE"
+        spinner.setSelection(when (saved) { "PACKAGE" -> 1; "APPS" -> 2; "ALL" -> 3; else -> 0 }, false)
         spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val scope = when (position) { 0 -> "GAME"; 1 -> "APPS"; else -> "ALL" }
+                val scope = when (position) { 0 -> "GAME"; 1 -> "PACKAGE"; 2 -> "APPS"; else -> "ALL" }
                 Engine.prefs(this@FloatingService).edit().putString(prefKey, scope).apply()
             }
         }
@@ -374,60 +504,119 @@ class FloatingService : Service() {
     }
 
     private fun selectedScope(spinner: Spinner): String = when (spinner.selectedItemPosition) {
-        0 -> "GAME"; 1 -> "APPS"; else -> "ALL"
+        0 -> "GAME"; 1 -> "PACKAGE"; 2 -> "APPS"; else -> "ALL"
     }
 
     /** Adds a real launchable control to the external overlay from its own editor section. */
     private fun addExternalControlFromSection(control: ExternalControl, source: String) {
+        val activePackage = updateForegroundPackage(force = true)
+        val savedKeyProfile = if (control.type == "K")
+            decodeFloatingKey(control.label, control.payload)?.profilePackage.orEmpty() else ""
+        val effectiveScope = if (savedKeyProfile.isNotBlank()) "PACKAGE" else control.scope
+        val exactTarget = savedKeyProfile.ifBlank {
+            if (effectiveScope == "PACKAGE") activePackage else control.targetPackage
+        }
+        if (effectiveScope == "PACKAGE" && exactTarget.isBlank()) {
+            Engine.say("Buka game target dulu • package aktif belum terdeteksi. Aktifkan Usage Access atau Touch Engine.")
+            return
+        }
+        if (effectiveScope == "PACKAGE" && exactTarget == packageName) {
+            Engine.say("Package Kosmik TurboX terdeteksi • buka game target dulu sebelum membuat profil GAME INI SAJA")
+            return
+        }
+        val finalControl = control.copy(scope = effectiveScope, targetPackage = exactTarget)
         val current = readExternalControls()
-        if (current.any { it.type == control.type && it.label.equals(control.label, true) && it.payload == control.payload && it.scope == control.scope }) {
-            Engine.say("${control.label} sudah ada di tombol luar • ubah target atau pakai tombol yang tersimpan")
+        if (current.any { it.type == finalControl.type && it.label.equals(finalControl.label, true) && it.payload == finalControl.payload && it.scope == finalControl.scope && it.targetPackage == finalControl.targetPackage && it.visible }) {
+            Engine.say("${finalControl.label} sudah ada di tombol luar • ubah target atau pakai tombol yang tersimpan")
             return
         }
         if (current.size >= 12) {
             Engine.say("Quick Controls penuh • hapus satu tombol dulu (maksimal 12)")
             return
         }
-        current.add(control)
+        current.add(finalControl)
         Engine.prefs(this).edit().putBoolean("external_controls_enabled", true).apply()
         saveExternalControls(current)
         externalToggleText?.text = "QUICK BAR: ON • KETUK UNTUK SEMBUNYIKAN"
         refreshExternalRowsAction?.invoke()
         refreshFloatingOptionsAction?.invoke()
-        if (Engine.ready()) {
-            pollForegroundOnly()
-            Engine.say("${control.label} dari $source ditambahkan • target ${control.scope} • tutup sidebar untuk pakai")
+        pollForegroundOnly()
+        val targetLabel = if (finalControl.scope == "PACKAGE") "${finalControl.targetPackage}" else finalControl.scope
+        if (finalControl.type == "K" && decodeFloatingKey(finalControl.label, finalControl.payload)?.mode != "KEY") {
+            Engine.say("${finalControl.label} ditambahkan • target $targetLabel • pastikan Touch Engine aktif")
         } else {
-            Engine.say("${control.label} disimpan • izinkan Shizuku agar deteksi game dan kontrol bisa aktif")
+            Engine.say("${finalControl.label} dari $source ditambahkan • target $targetLabel • tutup sidebar untuk pakai")
         }
     }
 
     private fun scopeAllows(scope: String): Boolean = when (scope) {
         "GAME" -> foregroundPackage.isNotBlank() && foregroundIsGame
         "APPS" -> foregroundPackage.isNotBlank() && !foregroundIsGame
+        "PACKAGE" -> false // handled by exact package match in externalControlAllowed
         else -> true
     }
 
+    private fun externalControlAllowed(item: ExternalControl, key: FloatingKeyControl? = null): Boolean {
+        updateForegroundPackage()
+        val exactPackage = item.targetPackage.ifBlank { key?.profilePackage.orEmpty() }
+        if (exactPackage.isNotBlank()) return exactPackage == foregroundPackage
+        return scopeAllows(item.scope)
+    }
+
+    private fun externalHoldId(item: ExternalControl): String =
+        "quick_${item.label}_${item.payload.hashCode()}"
+
+    private fun releaseExternalTouchHolds() {
+        val service = TouchControlAccessibilityService.current
+        activeExternalTouchHolds.toList().forEach { id -> service?.endHold(id) }
+        activeExternalTouchHolds.clear()
+        externalKeyButtonStyles.values.forEach { style -> try { style(false) } catch (_: Throwable) {} }
+    }
+
     private fun removeExternalControlBar() {
+        releaseExternalTouchHolds()
         try { externalBar?.let { wm.removeView(it) } } catch (_: Throwable) {}
         externalBar = null
         externalBarLp = null
         externalBarSignature = ""
+        externalKeyButtonStyles.clear()
     }
 
     private fun syncExternalControls() {
         if (!::wm.isInitialized) return
+        updateForegroundPackage()
         if (!externalControlsArmed()) {
             removeExternalControlBar()
             return
         }
+        val touchService = TouchControlAccessibilityService.current
+        val staleHolds = activeExternalTouchHolds.filter { id -> touchService?.isHolding(id) != true }
+        staleHolds.forEach { id ->
+            activeExternalTouchHolds.remove(id)
+            externalKeyButtonStyles[id]?.invoke(false)
+        }
         val all = readExternalControls()
-        val visible = all.filter { scopeAllows(it.scope) }
+        val hideAllPcKeys = Engine.prefs(this).getBoolean("pc_keys_all_hidden", false)
+        val visible = all.filter { item ->
+            val key = if (item.type == "K") decodeFloatingKey(item.label, item.payload) else null
+            item.visible && !(hideAllPcKeys && item.type == "K") &&
+                externalControlAllowed(item, key)
+        }
+        val allowedHoldIds = visible.filter { item ->
+            item.type == "K" && (decodeFloatingKey(item.label, item.payload)?.mode == "JOYSTICK" ||
+                decodeFloatingKey(item.label, item.payload)?.mode == "HOLD")
+        }.map { externalHoldId(it) }.toSet()
+        (activeExternalTouchHolds - allowedHoldIds).toList().forEach { id ->
+            TouchControlAccessibilityService.current?.endHold(id)
+            activeExternalTouchHolds.remove(id)
+        }
         if (open || visible.isEmpty()) {
+            releaseExternalTouchHolds()
             externalBar?.visibility = View.GONE
             return
         }
-        val signature = visible.joinToString(";") { "${it.type}:${it.label}:${it.payload}:${it.scope}" }
+        val labelOnly = Engine.prefs(this).getBoolean("pc_keys_label_only", false)
+        val signature = "labelOnly=$labelOnly;" + visible.joinToString(";") { "${it.type}:${it.label}:${it.payload}:${it.scope}:${it.visible}:${it.targetPackage}" }
         if (externalBar != null && externalBarSignature == signature) {
             externalBar?.visibility = View.VISIBLE
             return
@@ -437,6 +626,7 @@ class FloatingService : Service() {
     }
 
     private fun createExternalControlBar(items: List<ExternalControl>, signature: String) {
+        externalKeyButtonStyles.clear()
         val bounds = wm.currentWindowMetrics.bounds
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -454,13 +644,22 @@ class FloatingService : Service() {
         val hide = txt("×", 15f, Color.WHITE, true).apply {
             setPadding(dp(7), 0, dp(3), 0)
             setOnClickListener {
+                releaseExternalTouchHolds()
                 Engine.prefs(this@FloatingService).edit().putBoolean("external_controls_enabled", false).apply()
                 externalToggleText?.text = "QUICK BAR: OFF • KETUK UNTUK TAMPILKAN"
                 removeExternalControlBar()
                 Engine.say("Tombol luar disembunyikan • aktifkan lagi dari menu QUICK")
             }
         }
-        header.addView(grip); header.addView(hide); root.addView(header)
+        val release = txt("⏹", 10f, SILV, true).apply {
+            setPadding(dp(7), 0, dp(7), 0)
+            tooltipText = "Lepas semua tombol joystick yang sedang aktif"
+            setOnClickListener {
+                releaseExternalTouchHolds()
+                Engine.say("Semua tombol arah dilepas")
+            }
+        }
+        header.addView(grip); header.addView(release); header.addView(hide); root.addView(header)
         val scroller = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -468,40 +667,137 @@ class FloatingService : Service() {
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         items.forEach { item ->
             val button: View = if (item.type == "K") {
-                // Minecraft-Java-inspired raised keycap: visible name on top, actual key chord below.
-                txt("${item.label.uppercase().take(9)}\n${item.payload.uppercase().take(11)}", 7.8f, Color.WHITE, true).apply {
+                val keyControl = decodeFloatingKey(item.label, item.payload)
+                val labelOnly = Engine.prefs(this@FloatingService).getBoolean("pc_keys_label_only", false)
+                val holdId = externalHoldId(item)
+                val baseText = if (labelOnly) item.label.uppercase().take(12)
+                    else "${item.label.uppercase().take(9)}\n${(keyControl?.spec ?: "TOUCH").uppercase().take(11)}"
+                val keyButton = txt(baseText, 7.8f, Color.WHITE, true)
+                fun styleKeyButton(active: Boolean) {
+                    // LABEL-ONLY must remain frameless even while a joystick key is active.
+                    keyButton.text = when {
+                        labelOnly && active -> "${item.label.uppercase().take(12)} ✓"
+                        labelOnly -> item.label.uppercase().take(12)
+                        active -> "${item.label.uppercase().take(9)}\nAKTIF ✓"
+                        else -> baseText
+                    }
+                    keyButton.background = when {
+                        labelOnly -> android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                        active -> grad(7, 0xFF42634D.toInt(), 0xFF243D30.toInt()).apply {
+                            setStroke(dp(2), 0xFF9BE5AE.toInt())
+                        }
+                        else -> grad(7, 0xFF59616B.toInt(), 0xFF343B45.toInt(), 0xFF20252C.toInt()).apply {
+                            setStroke(dp(2), 0xFFB5BDC7.toInt())
+                        }
+                    }
+                    keyButton.elevation = if (labelOnly) 0f else dp(4).toFloat()
+                    keyButton.setPadding(if (labelOnly) dp(3) else dp(7), if (labelOnly) dp(2) else dp(5),
+                        if (labelOnly) dp(3) else dp(7), if (labelOnly) dp(2) else dp(5))
+                    keyButton.alpha = if (active) 1f else 0.92f
+                }
+                externalKeyButtonStyles[holdId] = { active -> styleKeyButton(active) }
+                keyButton.apply {
                     gravity = Gravity.CENTER
-                    setPadding(dp(4), dp(3), dp(4), dp(3))
+                    setPadding(dp(7), dp(5), dp(7), dp(5))
                     setLineSpacing(-dp(1).toFloat(), 1f)
-                    layoutParams = LinearLayout.LayoutParams(dp(58), dp(48)).apply { rightMargin = dp(5) }
-                    background = grad(7, 0xFF59616B.toInt(), 0xFF343B45.toInt(), 0xFF20252C.toInt()).apply {
-                        setStroke(dp(2), 0xFFB5BDC7.toInt())
-                    }
-                    elevation = dp(4).toFloat()
-                    contentDescription = "PC key ${item.label}, ${item.payload}. Ketuk untuk tekan, tahan untuk long press."
-                    tooltipText = "${item.label} • ${item.payload}"
-                    setOnClickListener {
-                        if (!scopeAllows(item.scope)) Engine.say("${item.label} hanya aktif pada target ${item.scope}")
-                        else if (!Engine.ready()) Engine.say("Izinkan Shizuku dulu untuk menjalankan PC Key")
-                        else { dispatchFloatingKey(FloatingKeyControl(item.label, item.payload)); clickTone(item.payload) }
-                    }
-                    setOnLongClickListener {
-                        if (!scopeAllows(item.scope)) Engine.say("${item.label} hanya aktif pada target ${item.scope}")
-                        else if (!Engine.ready()) Engine.say("Izinkan Shizuku dulu untuk menjalankan PC Key")
-                        else { dispatchFloatingKey(FloatingKeyControl(item.label, item.payload), hold = true); clickTone(item.payload) }
-                        true
+                    layoutParams = LinearLayout.LayoutParams(
+                        if (labelOnly) LinearLayout.LayoutParams.WRAP_CONTENT else dp(58),
+                        if (labelOnly) dp(34) else dp(48)
+                    ).apply { rightMargin = dp(5) }
+                    styleKeyButton(TouchControlAccessibilityService.current?.isHolding(holdId) == true)
+                    contentDescription = "PC control ${item.label}. ${keyControl?.mode ?: "KEY"}. TOUCH HOLD dan JOYSTICK: ketuk sekali untuk tahan, ketuk lagi untuk melepas."
+                    tooltipText = "${item.label} • ${keyControl?.mode ?: "KEY"}"
+                    var downAt = 0L
+                    var acceptedDown = false
+                    setOnTouchListener { v, event ->
+                        val control = keyControl
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                downAt = SystemClock.uptimeMillis()
+                                acceptedDown = control != null && externalControlAllowed(item, control)
+                                if (!acceptedDown) Engine.say("${item.label} tidak aktif untuk target ${item.scope}")
+                                else if (control!!.mode != "KEY" && TouchControlAccessibilityService.current == null) {
+                                    acceptedDown = false
+                                    Engine.say("Touch Engine belum aktif • buka PC KEYS lalu aktifkan izin Aksesibilitas")
+                                }
+                                v.isPressed = true
+                                true
+                            }
+                            MotionEvent.ACTION_UP -> {
+                                val shouldRun = acceptedDown && control != null
+                                val pressDuration = SystemClock.uptimeMillis() - downAt
+                                acceptedDown = false
+                                v.isPressed = false
+                                v.performClick()
+                                // Run injected input on the next main-loop turn, after ACTION_UP has finished.
+                                h.post {
+                                    if (!shouldRun || control == null || !externalControlAllowed(item, control)) return@post
+                                    when (control.mode) {
+                                        "JOYSTICK", "HOLD" -> {
+                                            val service = TouchControlAccessibilityService.current
+                                            if (service == null) {
+                                                Engine.say("Touch Engine belum tersambung • buka PC KEYS dan aktifkan Accessibility")
+                                            } else if (service.isHolding(holdId)) {
+                                                activeExternalTouchHolds.remove(holdId)
+                                                service.endHold(holdId)
+                                                styleKeyButton(false)
+                                                Engine.say("${item.label} dilepas")
+                                            } else {
+                                                activeExternalTouchHolds.add(holdId)
+                                                val accepted = if (control.mode == "JOYSTICK")
+                                                    service.beginHold(holdId, control.x, control.y, control.x2, control.y2)
+                                                else service.beginHold(holdId, control.x, control.y, control.x, control.y)
+                                                if (accepted) {
+                                                    styleKeyButton(true)
+                                                    Engine.say("${item.label} ditahan • ketuk lagi untuk lepas")
+                                                } else {
+                                                    activeExternalTouchHolds.remove(holdId)
+                                                    styleKeyButton(false)
+                                                    Engine.say("Touch Engine menolak input • coba kalibrasi ulang")
+                                                }
+                                            }
+                                        }
+                                        else -> {
+                                            // A legacy JALAN=W profile is a keyboard event, not a Bedrock joystick.
+                                            // Route the user to the calibration editor instead of pretending it moved.
+                                            if (control.mode == "KEY" && control.spec.equals("W", true) && item.label.contains("JALAN", true)) {
+                                                Engine.say("JALAN masih KEYBOARD W • Minecraft Bedrock perlu TOUCH JOYSTICK. Pilih TOUCH pada baris JALAN, kalibrasi ulang, SIMPAN, lalu tambah ＋ LUAR lagi.")
+                                                openPanelAction?.invoke()
+                                                h.postDelayed({ scrollSectionAction?.invoke("keys") }, 280)
+                                            } else {
+                                                dispatchFloatingKey(control, hold = pressDuration >= 520)
+                                                clickTone(control.spec)
+                                            }
+                                        }
+                                    }
+                                }
+                                true
+                            }
+                            MotionEvent.ACTION_CANCEL -> {
+                                acceptedDown = false
+                                v.isPressed = false
+                                if ((control?.mode == "JOYSTICK" || control?.mode == "HOLD") && TouchControlAccessibilityService.current?.isHolding(holdId) == true) {
+                                    TouchControlAccessibilityService.current?.endHold(holdId)
+                                    activeExternalTouchHolds.remove(holdId)
+                                    styleKeyButton(false)
+                                }
+                                true
+                            }
+                            else -> true
+                        }
                     }
                 }
+                keyButton
             } else {
-                val label = when (item.type) { "M" -> "▶ ${item.label}"; "B" -> "✎ ${item.label}"; "S" -> "■ ${item.label}"; else -> item.label }
+                val label = when (item.type) { "M" -> "▶ ${item.label}"; "R" -> "▶ ${item.label}"; "B" -> "✎ ${item.label}"; "S" -> "■ ${item.label}"; else -> item.label }
                 txt(label, 8.5f, Color.WHITE, true).apply {
                     gravity = Gravity.CENTER
                     setPadding(dp(11), dp(8), dp(11), dp(8))
                     layoutParams = LinearLayout.LayoutParams(-2, dp(36)).apply { rightMargin = dp(5) }
                     background = grad(9, 0x554A535F, 0x33252A31).apply { setStroke(dp(1), 0x88FFFFFF.toInt()) }
                     setOnClickListener {
-                        if (!scopeAllows(item.scope)) {
-                            Engine.say("Tombol ${item.label} tidak aktif untuk aplikasi ini")
+                        if (!externalControlAllowed(item)) {
+                            Engine.say("Tombol ${item.label} tidak aktif untuk aplikasi/package ini")
                         } else when (item.type) {
                             "B" -> {
                                 openPanelAction?.invoke()
@@ -509,19 +805,26 @@ class FloatingService : Service() {
                             }
                             "S" -> {
                                 Macro.stop()
-                                Engine.say("Makro dihentikan dari Quick Controls ■")
+                                releaseExternalTouchHolds()
+                                Engine.say("Makro dihentikan • semua arah dilepas ■")
                             }
-                            "M" -> {
-                                val slotNo = item.payload.toIntOrNull() ?: 1
-                                if (!Macro.hasSteps(this@FloatingService, slotNo)) showMacroComposer(slotNo)
-                                else if (!Engine.ready()) Engine.say("Izinkan Shizuku dulu untuk menjalankan makro")
-                                else Macro.runSlot(this@FloatingService, slotNo)
+                            "M", "R" -> {
+                                val slotNo = (item.payload.toIntOrNull() ?: 1).coerceIn(1, 3)
+                                if (!Macro.hasSteps(this@FloatingService, slotNo)) {
+                                    showMacroComposer(slotNo)
+                                    Engine.say(if (item.type == "R") "Racikan Bantu S$slotNo masih kosong • editor dibuka" else "Macro S$slotNo masih kosong • builder dibuka")
+                                } else {
+                                    // BANTU is the composer for the same persisted slot; it uses the
+                                    // exact same Macro runner as the normal S1-S3 external controls.
+                                    Macro.runSlot(this@FloatingService, slotNo)
+                                    if (item.type == "R") Engine.say("Macro Bantu S$slotNo dipanggil dari Quick Controls")
+                                }
                             }
                         }
                     }
                     setOnLongClickListener {
                         openPanelAction?.invoke()
-                        h.postDelayed({ scrollSectionAction?.invoke(when (item.type) { "M", "S" -> "macro"; "B" -> "bantu"; else -> "keys" }) }, 250)
+                        h.postDelayed({ scrollSectionAction?.invoke(when (item.type) { "M", "R", "S" -> "macro"; "B" -> "bantu"; else -> "keys" }) }, 250)
                         true
                     }
                 }
@@ -597,7 +900,7 @@ class FloatingService : Service() {
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
         pointer = null; pointerLp = null; cursorOverlay = null; cursorLp = null
         macroEditorCard = null; macroScrollView = null; macroEditorStatus = null
-        openPanelAction = null; scrollMacroAction = null; scrollSectionAction = null; refreshMacroStepsAction = null
+        openPanelAction = null; closePanelAction = null; scrollMacroAction = null; scrollSectionAction = null; refreshMacroStepsAction = null
         externalToggleText = null
         refreshExternalRowsAction = null; refreshFloatingOptionsAction = null
         removeExternalControlBar()
@@ -749,21 +1052,6 @@ class FloatingService : Service() {
         }
     }
 
-    private fun readFloatingKeys(): MutableList<FloatingKeyControl> {
-        val raw = Engine.prefs(this).getString("floating_key_controls", "") ?: ""
-        return raw.lineSequence().mapNotNull { line ->
-            val parts = line.split("|", limit = 2)
-            if (parts.size != 2) null else FloatingKeyControl(parts[0].take(16), parts[1].uppercase())
-        }.filter { it.name.isNotBlank() && validKeySpec(it.spec) }.take(16).toMutableList()
-    }
-
-    private fun saveFloatingKeys(items: List<FloatingKeyControl>) {
-        val encoded = items.take(16).joinToString("\n") {
-            "${it.name.replace("|", "").replace("\n", " ").take(16)}|${it.spec}"
-        }
-        Engine.prefs(this).edit().putString("floating_key_controls", encoded).apply()
-    }
-
     private val keyCodes = mapOf(
         "SPACE" to 62, "ENTER" to 66, "ESC" to 111, "TAB" to 61, "SHIFT" to 59,
         "CTRL" to 113, "ALT" to 57, "BACK" to 4, "UP" to 19, "DOWN" to 20,
@@ -807,35 +1095,69 @@ class FloatingService : Service() {
     }
 
     private fun dispatchFloatingKey(control: FloatingKeyControl, hold: Boolean = false) {
-        if (!Engine.ready()) { Engine.say("Shizuku belum aktif • izinkan dulu biar tombol PC jalan"); return }
-        val tokens = if (control.spec.equals("WASD", true)) listOf("W", "A", "S", "D")
-            else control.spec.uppercase().split("+").map { it.trim() }
-        val script = when {
-            tokens.size == 1 && tokens[0] == "LEFT_CLICK" -> "input mouse tap $mouseX $mouseY"
-            tokens.size == 1 && tokens[0] == "RIGHT_CLICK" -> "input gamepad keyevent 97"
-            tokens.size == 1 && tokens[0] == "SCROLL_UP" -> "input mouse scroll $mouseX $mouseY --axis VSCROLL,2"
-            tokens.size == 1 && tokens[0] == "SCROLL_DOWN" -> "input mouse scroll $mouseX $mouseY --axis VSCROLL,-2"
+        when (control.mode) {
+            "TAP" -> {
+                val service = TouchControlAccessibilityService.current
+                if (service == null) Engine.say("Aktifkan TOUCH ENGINE di menu PC KEYS untuk kontrol sentuh")
+                else thread {
+                    val ok = service.tapBlocking(control.x, control.y)
+                    if (!ok) Engine.say("Touch Engine gagal mengirim TAP • cek izin, titik, dan game target")
+                }
+            }
+            "SWIPE" -> {
+                val service = TouchControlAccessibilityService.current
+                if (service == null) Engine.say("Aktifkan TOUCH ENGINE di menu PC KEYS untuk kontrol sentuh")
+                else thread {
+                    val ok = service.swipeBlocking(control.x, control.y, control.x2, control.y2, control.duration)
+                    if (!ok) Engine.say("Touch Engine gagal mengirim SWIPE • cek izin, titik, dan game target")
+                }
+            }
+            "HOLD", "JOYSTICK" -> {
+                val service = TouchControlAccessibilityService.current
+                if (service == null) Engine.say("Aktifkan TOUCH ENGINE di menu PC KEYS untuk kontrol sentuh")
+                else {
+                    val id = "pc_test_${SystemClock.uptimeMillis()}"
+                    val accepted = service.beginHold(id, control.x, control.y,
+                        if (control.mode == "JOYSTICK") control.x2 else control.x,
+                        if (control.mode == "JOYSTICK") control.y2 else control.y)
+                    if (accepted) h.postDelayed({ TouchControlAccessibilityService.current?.endHold(id) }, control.duration.toLong())
+                    else Engine.say("Touch Engine menolak HOLD • batas pointer atau gesture sedang sibuk")
+                }
+            }
             else -> {
-                val codes = tokens.mapNotNull { keyCode(it) }
-                if (codes.isEmpty()) return
-                val codeList = codes.joinToString(" ")
-                val gamepad = tokens.all { it.startsWith("GAMEPAD_") }
-                when {
-                    gamepad -> "input gamepad keyevent $codeList"
-                    codes.size == 1 && hold -> {
-                        // Android 16+ accepts a specific key-down duration; older builds use longpress.
-                        "SDK=\$(getprop ro.build.version.sdk); if [ \"\$SDK\" -ge 36 ]; then input keyevent --duration 650 ${codes.first()}; else input keyevent --longpress ${codes.first()}; fi"
-                    }
-                    codes.size == 1 -> "input keyevent ${codes.first()}"
+                if (!Engine.ready()) { Engine.say("Shizuku belum aktif • izinkan dulu biar keyboard keyevent jalan"); return }
+                val tokens = if (control.spec.equals("WASD", true)) listOf("W", "A", "S", "D")
+                    else control.spec.uppercase().split("+").map { it.trim() }
+                val script = when {
+                    tokens.size == 1 && tokens[0] == "LEFT_CLICK" -> "input mouse tap $mouseX $mouseY"
+                    tokens.size == 1 && tokens[0] == "RIGHT_CLICK" -> "input gamepad keyevent 97"
+                    tokens.size == 1 && tokens[0] == "SCROLL_UP" -> "input mouse scroll $mouseX $mouseY --axis VSCROLL,2"
+                    tokens.size == 1 && tokens[0] == "SCROLL_DOWN" -> "input mouse scroll $mouseX $mouseY --axis VSCROLL,-2"
                     else -> {
-                        // Android 14+ supports keycombination so one custom button can send a chord.
-                        "SDK=\$(getprop ro.build.version.sdk); if [ \"\$SDK\" -ge 34 ]; then input keycombination -t 55 $codeList; else " +
-                            codes.joinToString("; ") { "input keyevent $it" } + "; fi"
+                        val codes = tokens.mapNotNull { keyCode(it) }
+                        if (codes.isEmpty()) { Engine.say("Key spec tidak dikenal: ${control.spec}"); return }
+                        val codeList = codes.joinToString(" ")
+                        val gamepad = tokens.all { it.startsWith("GAMEPAD_") }
+                        when {
+                            gamepad -> "input gamepad keyevent $codeList"
+                            codes.size == 1 && hold -> "input keyevent --longpress ${codes.first()}"
+                            codes.size == 1 -> "input keyevent ${codes.first()}"
+                            else -> {
+                                val sdk = "SDK=\$(getprop ro.build.version.sdk)"
+                                "$sdk; if [ \"\$SDK\" -ge 34 ]; then input keycombination -t 55 $codeList; else " +
+                                    codes.joinToString("; ") { "input keyevent $it" } + "; fi"
+                            }
+                        }
+                    }
+                }
+                thread {
+                    val result = Engine.sh(script)
+                    if (result.startsWith("ERROR:") || result.contains("Permission denied", true) || result.contains("not found", true)) {
+                        Engine.say("Gagal mengirim ${control.spec} • ${result.take(120)}")
                     }
                 }
             }
         }
-        thread { Engine.sh(script) }
     }
 
     private fun repositionFloatingControls() {
@@ -853,6 +1175,68 @@ class FloatingService : Service() {
             p.x = p.x.coerceIn(0, (b.width() - dp(160)).coerceAtLeast(0))
             p.y = p.y.coerceIn(0, (b.height() - dp(65)).coerceAtLeast(0))
             try { externalBar?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+        }
+    }
+
+    private fun startTouchCalibration(needsEndPoint: Boolean, onPicked: (Int, Int, Int, Int) -> Unit) {
+        try { touchCalibrationOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        touchCalibrationOverlay = null
+        if (open) togglePanel()
+
+        val guide = txt(
+            if (needsEndPoint) "KALIBRASI TOUCH\n1 • KETUK TITIK AWAL\n2 • KETUK TITIK ARAH\n(titik diambil dalam pixel layar)"
+            else "KALIBRASI TOUCH\nKETUK TITIK KONTROL DI GAME\n(titik diambil dalam pixel layar)",
+            10f, Color.WHITE, true
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = grad(12, 0xEE15191F.toInt(), 0xDD252B34.toInt()).apply { setStroke(dp(1), 0xFF8FA3B8.toInt()) }
+        }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(0x22000000)
+            addView(guide, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(36) })
+            isClickable = true
+        }
+        var first: Pair<Int, Int>? = null
+        root.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                val x = event.rawX.roundToInt().coerceAtLeast(0)
+                val y = event.rawY.roundToInt().coerceAtLeast(0)
+                if (first == null) {
+                    first = x to y
+                    if (needsEndPoint) guide.text = "TITIK AWAL TERSIMPAN: $x, $y\nSEKARANG KETUK TITIK ARAH GERAK"
+                    else {
+                        try { wm.removeView(root) } catch (_: Throwable) {}
+                        touchCalibrationOverlay = null
+                        if (!open) togglePanel()
+                        h.postDelayed({ onPicked(x, y, x, y) }, 180)
+                    }
+                } else {
+                    val start = first!!
+                    try { wm.removeView(root) } catch (_: Throwable) {}
+                    touchCalibrationOverlay = null
+                    if (!open) togglePanel()
+                    h.postDelayed({ onPicked(start.first, start.second, x, y) }, 180)
+                }
+            }
+            true
+        }
+        val b = wm.currentWindowMetrics.bounds
+        val params = WindowManager.LayoutParams(
+            b.width(), b.height(),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 0; y = 0 }
+        try {
+            wm.addView(root, params)
+            touchCalibrationOverlay = root
+            Engine.say("Kalibrasi dibuka • ketuk titik di kontrol game yang mau dipetakan")
+        } catch (_: Throwable) {
+            touchCalibrationOverlay = null
+            Engine.say("Gagal membuka kalibrasi • cek izin tampil di atas aplikasi")
+            if (!open) togglePanel()
         }
     }
 
@@ -1508,9 +1892,143 @@ class FloatingService : Service() {
                 setPadding(dp(7), dp(2), dp(7), dp(2)); layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
                 setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
             }
-            val savedKeyRows = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(3), 0, 0) }
-            val pcQuickScope = targetScopeSpinner("pc_keys_quick_scope").apply {
+            val keyModeNames = arrayOf("KEYBOARD EVENT", "TOUCH TAP", "TOUCH HOLD", "JOYSTICK HOLD", "TOUCH SWIPE")
+            val keyModeValues = listOf("KEY", "TAP", "HOLD", "JOYSTICK", "SWIPE")
+            val keyModeSpinner = Spinner(me).apply {
+                adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item, keyModeNames)
                 layoutParams = LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(3) }
+            }
+            fun coordinateField(hintText: String) = EditText(me).apply {
+                hint = hintText; setSingleLine(true); textSize = 8.5f
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setTextColor(Color.WHITE); setHintTextColor(DIM)
+                background = grad(8, 0x22FFFFFF, 0x11000000).apply { setStroke(dp(1), 0x33FFFFFF) }
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(4) }
+                setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
+            }
+            val touchXField = coordinateField("X awal px")
+            val touchYField = coordinateField("Y awal px")
+            val touchX2Field = coordinateField("X arah px")
+            val touchY2Field = coordinateField("Y arah px")
+            val touchDurationField = coordinateField("Durasi ms").apply { setText("650") }
+            val touchPointRow = row(touchXField, touchYField)
+            val touchEndPointRow = row(touchX2Field, touchY2Field)
+            val touchDurationRow = row(touchDurationField, View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+            val touchModeHelp = txt(
+                "TOUCH MODE: aktifkan Accessibility Touch Engine (Shizuku saja tidak cukup). Kalibrasi saat game terbuka dan orientasi sudah benar. JOYSTICK = titik pusat lalu arah tujuan; Quick Key ketuk untuk tahan, ketuk lagi untuk lepas. HOLD = tombol sentuh yang ditahan dengan cara toggle. TAP = ketuk sekali. Simpan profil GAME INI SAJA untuk HUD berbeda; SEMUA GAME memakai koordinat yang sama. Game yang memblokir gesture Accessibility tetap dapat menolak input.",
+                6.9f, DIM
+            ).apply { maxLines = 3; setPadding(dp(2), dp(3), dp(2), dp(2)) }
+            val calibrateTouchButton = txt("◎ PILIH TITIK DI LAYAR GAME", 7.5f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(2) }
+            }
+            val touchEngineButton = txt(
+                if (TouchControlAccessibilityService.current != null || TouchControlAccessibilityService.isEnabled(me)) "TOUCH ENGINE: AKTIF ✓" else "AKTIFKAN TOUCH ENGINE • IZIN AKSESIBILITAS",
+                7.2f, Color.WHITE, true
+            ).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x332F3944, 0x17171E24).apply { setStroke(dp(1), 0x556C9FC5) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(2) }
+                setOnClickListener {
+                    TouchControlAccessibilityService.openSettings(me)
+                    Engine.say("Aktifkan Kosmik TurboX • Game Touch Controls di Aksesibilitas Android. Izin Shizuku saja tidak mengaktifkan Touch Engine.")
+                }
+            }
+            val testTouchButton = txt("▶ TEST KONTROL", 7.2f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x332C4538, 0x171A201D).apply { setStroke(dp(1), 0x5577DD99) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(2) }
+            }
+            fun currentKeyMode(): String = keyModeValues.getOrElse(keyModeSpinner.selectedItemPosition) { "KEY" }
+            fun updateTouchForm() {
+                val mode = currentKeyMode()
+                val touch = mode != "KEY"
+                touchPointRow.visibility = if (touch) View.VISIBLE else View.GONE
+                touchEndPointRow.visibility = if (mode == "JOYSTICK" || mode == "SWIPE") View.VISIBLE else View.GONE
+                touchDurationRow.visibility = if (mode == "SWIPE" || mode == "HOLD" || mode == "JOYSTICK") View.VISIBLE else View.GONE
+                touchModeHelp.visibility = if (touch) View.VISIBLE else View.GONE
+                calibrateTouchButton.visibility = if (touch) View.VISIBLE else View.GONE
+                touchEngineButton.visibility = if (touch) View.VISIBLE else View.GONE
+                testTouchButton.visibility = if (touch) View.VISIBLE else View.GONE
+                keySpecField.hint = if (touch) "Opsional: key label W / SPACE" else "SPACE / C+V / W+A+S+D"
+            }
+            keyModeSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) { updateTouchForm() }
+            }
+            calibrateTouchButton.setOnClickListener {
+                if (currentKeyMode() == "KEY") Engine.say("Pilih mode TOUCH dulu") else {
+                    val twoPoints = currentKeyMode() == "JOYSTICK" || currentKeyMode() == "SWIPE"
+                    startTouchCalibration(twoPoints) { x, y, x2, y2 ->
+                        touchXField.setText(x.toString()); touchYField.setText(y.toString())
+                        touchX2Field.setText(x2.toString()); touchY2Field.setText(y2.toString())
+                        Engine.say("Titik tersimpan • X:$x Y:$y" + if (twoPoints) " → X:$x2 Y:$y2" else "")
+                    }
+                }
+            }
+            testTouchButton.setOnClickListener {
+                val mode = currentKeyMode()
+                val spec = keySpecField.text.toString().trim().uppercase().replace(" ", "")
+                val temp = FloatingKeyControl(
+                    keyNameField.text.toString().ifBlank { "TEST" }, spec, mode,
+                    touchXField.text.toString().toIntOrNull() ?: 0,
+                    touchYField.text.toString().toIntOrNull() ?: 0,
+                    touchX2Field.text.toString().toIntOrNull() ?: 0,
+                    touchY2Field.text.toString().toIntOrNull() ?: 0,
+                    touchDurationField.text.toString().toIntOrNull()?.coerceIn(80, 8_000) ?: 650
+                )
+                if (!validFloatingKey(temp)) Engine.say("Mapping belum lengkap • kalibrasi titik dulu") else {
+                    closePanelAction?.invoke()
+                    h.postDelayed({ dispatchFloatingKey(temp) }, 280)
+                    Engine.say("Test dimulai setelah sidebar ditutup • cek kontrol game")
+                }
+            }
+            val savedKeyRows = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(3), 0, 0) }
+            val pcQuickScope = targetScopeSpinner("pc_keys_quick_scope_v1513").apply {
+                layoutParams = LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(3) }
+            }
+            val pcGameProfileToggle = txt(
+                if (Engine.prefs(me).getBoolean("pc_keys_current_game_only", false)) "PROFILE PACKAGE: GAME INI SAJA" else "TOUCH PROFILE: SEMUA GAME",
+                7.2f, Color.WHITE, true
+            ).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x332D333B, 0x11191E24).apply { setStroke(dp(1), 0x55FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    val next = !Engine.prefs(me).getBoolean("pc_keys_current_game_only", false)
+                    if (next) {
+                        val pkg = updateForegroundPackage(force = true).takeUnless { it == packageName }.orEmpty()
+                        if (pkg.isBlank()) {
+                            Engine.say("Buka game target dulu • jangan di layar Kosmik TurboX. Aktifkan Usage Access atau Touch Engine.")
+                            return@setOnClickListener
+                        }
+                        pcQuickScope.setSelection(1)
+                        Engine.prefs(me).edit().putBoolean("pc_keys_current_game_only", true).apply()
+                        text = "PROFILE PACKAGE: ${pkg.take(24)}"
+                        Engine.say("Profil PC Keys dikunci ke $pkg • semua mode KEY dan TOUCH ikut tersimpan per game")
+                    } else {
+                        Engine.prefs(me).edit().putBoolean("pc_keys_current_game_only", false).apply()
+                        text = "TOUCH PROFILE: SEMUA GAME"
+                        Engine.say("Profil package dimatikan • mapping baru dapat dipakai lintas game sesuai target")
+                    }
+                }
+            }
+            val bedrockPresetButton = txt("⚡ PRESET TOUCH JOYSTICK • MINECRAFT BEDROCK", 7.2f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    keyNameField.setText("JALAN")
+                    keySpecField.setText("W")
+                    keyModeSpinner.setSelection(keyModeValues.indexOf("JOYSTICK").coerceAtLeast(0))
+                    touchXField.setText(""); touchYField.setText("")
+                    touchX2Field.setText(""); touchY2Field.setText("")
+                    touchDurationField.setText("650")
+                    pcQuickScope.setSelection(1)
+                    Engine.say("Preset JALAN siap • aktifkan Accessibility Touch Engine (bukan hanya Shizuku), kalibrasi pusat joystick lalu arah maju, SIMPAN, lalu ＋ LUAR")
+                }
             }
             var editingKeyIndex = -1
             val keyPreviewBox = LinearLayout(me).apply {
@@ -1559,6 +2077,34 @@ class FloatingService : Service() {
                 savedKeyRows.visibility = if (visible) View.VISIBLE else View.GONE
                 savedControlsToggle.text = if (visible) "SEMBUNYIKAN QUICK KEYS" else "TAMPILKAN QUICK KEYS"
             }
+            val keyAppearanceToggle = txt(
+                if (Engine.prefs(me).getBoolean("pc_keys_label_only", false)) "FRAME: HIDE • LABEL SAJA" else "FRAME: SHOW • KEYCAP",
+                7.2f, Color.WHITE, true
+            ).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x332D333B, 0x11191E24).apply { setStroke(dp(1), 0x55FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    val next = !Engine.prefs(me).getBoolean("pc_keys_label_only", false)
+                    Engine.prefs(me).edit().putBoolean("pc_keys_label_only", next).apply()
+                    text = if (next) "FRAME: HIDE • LABEL SAJA" else "FRAME: SHOW • KEYCAP"
+                    externalBarSignature = ""; syncExternalControls()
+                }
+            }
+            val hideAllPcKeysToggle = txt(
+                if (Engine.prefs(me).getBoolean("pc_keys_all_hidden", false)) "HIDE ALL PC KEYS • OFF" else "HIDE ALL PC KEYS • ON",
+                7.2f, Color.WHITE, true
+            ).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x332D333B, 0x11191E24).apply { setStroke(dp(1), 0x55FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    val next = !Engine.prefs(me).getBoolean("pc_keys_all_hidden", false)
+                    Engine.prefs(me).edit().putBoolean("pc_keys_all_hidden", next).apply()
+                    text = if (next) "HIDE ALL PC KEYS • OFF" else "HIDE ALL PC KEYS • ON"
+                    syncExternalControls()
+                }
+            }
             var refreshExternalOptions: (() -> Unit)? = null
             val saveKeyButton = txt("＋ SIMPAN & TAMPILKAN TOMBOL", 8f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER; background = grad(9, 0x443B424C, 0x221C2027).apply { setStroke(dp(1), 0x77FFFFFF) }
@@ -1567,12 +2113,18 @@ class FloatingService : Service() {
             fun renderSavedKeys() {
                 savedKeyRows.removeAllViews()
                 readFloatingKeys().forEachIndexed { index, control ->
-                    val name = txt("${control.name}  •  ${control.spec}  ·  EDIT", 8f, Color.WHITE, true).apply {
+                    val profileHint = control.profilePackage.takeIf { it.isNotBlank() }?.split('.')?.takeLast(2)?.joinToString(".")?.let { " • ${it.take(22)}" }.orEmpty()
+                    val name = txt("${control.name}  •  ${control.mode} ${control.spec}$profileHint  ·  EDIT", 8f, Color.WHITE, true).apply {
                         layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f); gravity = Gravity.CENTER_VERTICAL
                         setOnClickListener {
                             editingKeyIndex = index
                             keyNameField.setText(control.name)
                             keySpecField.setText(control.spec)
+                            keyModeSpinner.setSelection(keyModeValues.indexOf(control.mode).coerceAtLeast(0), false)
+                            touchXField.setText(control.x.toString()); touchYField.setText(control.y.toString())
+                            touchX2Field.setText(control.x2.toString()); touchY2Field.setText(control.y2.toString())
+                            touchDurationField.setText(control.duration.toString())
+                            updateTouchForm()
                             saveKeyButton.text = "SIMPAN PERUBAHAN TOMBOL"
                             Engine.say("Mode edit ${control.name} • ubah nama atau kode lalu simpan")
                         }
@@ -1582,12 +2134,26 @@ class FloatingService : Service() {
                         background = grad(7, 0x333A4A3A, 0x22151F18).apply { setStroke(dp(1), 0x6677DD99) }
                         setOnClickListener { dispatchFloatingKey(control); clickTone(control.spec) }
                     }
+                    val convertTouch = if (control.mode == "KEY" && control.spec.equals("W", true) && control.name.contains("JALAN", true)) {
+                        txt("TOUCH", 6.8f, 0xFF9BE5AE.toInt(), true).apply {
+                            gravity = Gravity.CENTER; setPadding(dp(5), dp(5), dp(5), dp(5))
+                            background = grad(7, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
+                            setOnClickListener {
+                                editingKeyIndex = index
+                                keyNameField.setText(control.name); keySpecField.setText(control.spec)
+                                keyModeSpinner.setSelection(keyModeValues.indexOf("JOYSTICK").coerceAtLeast(0))
+                                touchXField.setText(""); touchYField.setText(""); touchX2Field.setText(""); touchY2Field.setText("")
+                                updateTouchForm(); saveKeyButton.text = "SIMPAN MAPPING TOUCH"
+                                Engine.say("JALAN diubah ke JOYSTICK HOLD • kalibrasi titik tengah dan arah di HUD game sebelum simpan")
+                            }
+                        }
+                    } else null
                     val addOutside = txt("＋ LUAR", 7.2f, Color.WHITE, true).apply {
                         gravity = Gravity.CENTER; setPadding(dp(6), dp(5), dp(6), dp(5))
                         background = grad(7, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
                         setOnClickListener {
                             val scope = selectedScope(pcQuickScope)
-                            addExternalControlFromSection(ExternalControl("K", control.name, control.spec, scope), "PC Keys")
+                            addExternalControlFromSection(ExternalControl("K", control.name, control.externalPayload(), scope), "PC Keys")
                         }
                     }
                     val delete = txt("HAPUS", 7.5f, 0xFFFFB7B7.toInt(), true).apply {
@@ -1595,41 +2161,105 @@ class FloatingService : Service() {
                         background = grad(7, 0x332D1518, 0x22150D0F).apply { setStroke(dp(1), 0x66FF7777) }
                         setOnClickListener {
                             val next = readFloatingKeys(); if (index in next.indices) next.removeAt(index)
+                            val externalBefore = readExternalControls()
+                            val keyPayload = control.externalPayload()
+                            val externalAfter = externalBefore.filterNot { item ->
+                                item.type == "K" && item.label.equals(control.name, true) && item.payload == keyPayload
+                            }
+                            if (externalAfter.size != externalBefore.size) saveExternalControls(externalAfter)
                             if (editingKeyIndex == index) {
                                 editingKeyIndex = -1; keyNameField.setText(""); keySpecField.setText("")
+                                touchXField.setText(""); touchYField.setText(""); touchX2Field.setText(""); touchY2Field.setText("")
+                                keyModeSpinner.setSelection(0, false); updateTouchForm()
                                 saveKeyButton.text = "＋ SIMPAN & TAMPILKAN TOMBOL"
                             } else if (editingKeyIndex > index) editingKeyIndex--
                             saveFloatingKeys(next); renderSavedKeys(); refreshExternalOptions?.invoke()
                             Engine.say("Tombol ${control.name} dihapus • daftar Quick Buttons diperbarui")
                         }
                     }
-                    savedKeyRows.addView(row(name, run, addOutside, delete))
+                    savedKeyRows.addView(if (convertTouch != null) row(name, run, convertTouch, addOutside, delete) else row(name, run, addOutside, delete))
                 }
                 savedKeyRows.visibility = if (Engine.prefs(me).getBoolean("pc_saved_controls_visible", true)) View.VISIBLE else View.GONE
             }
             addView(row(keyNameField, keySpecField).apply { setPadding(0, dp(3), 0, 0) })
             addView(keyPreviewBox)
+            addView(keyModeSpinner)
+            addView(bedrockPresetButton)
+            addView(touchPointRow)
+            addView(touchEndPointRow)
+            addView(touchDurationRow)
+            addView(touchModeHelp)
+            addView(calibrateTouchButton)
+            addView(touchEngineButton)
+            addView(testTouchButton)
+            updateTouchForm()
             addView(savedControlsToggle)
-            addView(txt("TARGET PC KEYS LUAR • pilih GAME agar keycap hanya muncul saat game yang dikenali sedang aktif", 7f, SILV, true).apply { setPadding(dp(2), dp(5), dp(2), 0) })
+            addView(keyAppearanceToggle)
+            addView(hideAllPcKeysToggle)
+            addView(txt("TARGET PC KEYS LUAR • GAME = kategori terdeteksi • GAME INI = package aktif • APP/UI = aplikasi biasa • ALL = semua", 7f, SILV, true).apply { setPadding(dp(2), dp(5), 0, 0) })
             addView(pcQuickScope)
-            addView(txt("Dari Imzyy: ketuk keycap untuk meracik kombinasi, misalnya C lalu V jadi C+V. Isi nama tombol dan SIMPAN. Di daftar tombol, tekan ＋ LUAR untuk memasukkannya ke overlay; pilih GAME SAJA supaya muncul hanya ketika package game terdeteksi. EDIT untuk ubah, HAPUS untuk buang. Di keycap luar: ketuk = kirim key, tahan = long press sekitar 650 ms. Game harus menerima input keyboard eksternal agar tombol bisa dipakai.", 7f, DIM).apply {
+            addView(pcGameProfileToggle)
+            addView(txt("PROFILE PER GAME: pilih GAME INI SAJA sebelum menyimpan untuk mengikat key ke package aktif. Simpan mapping berbeda saat berpindah game; key dengan package berbeda akan tetap jadi profil terpisah.", 7f, DIM).apply {
+                maxLines = 3; setPadding(dp(2), dp(3), dp(2), dp(2))
+            })
+            addView(txt("Dari Imzyy: untuk mapping PER GAME, buka game target dulu, pilih GAME INI SAJA, lalu simpan. Package game disimpan di setiap key dan tombol Quick Bar terkunci ke package itu. Untuk game lain, buat mapping baru saat game itu aktif agar profil tidak tertukar. KEYBOARD EVENT hanya untuk game yang menerima keyboard. Untuk game touch seperti Minecraft Bedrock, pilih JOYSTICK HOLD: aktifkan TOUCH ENGINE di Aksesibilitas, kalibrasi pusat joystick lalu titik arah (mis. maju), simpan dan tekan ＋ LUAR. Buat tombol lain dengan kalibrasi arah berbeda. Lompat/serang pakai TOUCH TAP atau TOUCH HOLD dan kalibrasi tombolnya. GAME TERDETEKSI memakai kategori Android; GAME INI SAJA memakai package tepat.", 7f, DIM).apply {
                 maxLines = 6; setPadding(dp(2), dp(3), dp(2), dp(3))
             })
             saveKeyButton.setOnClickListener {
                 val label = keyNameField.text.toString().trim().replace("|", "").take(16)
                 val spec = keySpecField.text.toString().trim().uppercase().replace(" ", "")
+                val mode = currentKeyMode()
+                val currentGameOnly = Engine.prefs(me).getBoolean("pc_keys_current_game_only", false)
+                val scopeForKey = selectedScope(pcQuickScope)
+                val previousProfile = readFloatingKeys().getOrNull(editingKeyIndex)?.profilePackage.orEmpty()
+                val activePkgForProfile = updateForegroundPackage(force = true).takeUnless { it == packageName }.orEmpty()
+                val needsPackageProfile = currentGameOnly || scopeForKey == "PACKAGE"
+                val profilePackage = if (needsPackageProfile) activePkgForProfile.ifBlank { previousProfile } else ""
+                val control = FloatingKeyControl(
+                    label, spec, mode,
+                    touchXField.text.toString().toIntOrNull() ?: 0,
+                    touchYField.text.toString().toIntOrNull() ?: 0,
+                    touchX2Field.text.toString().toIntOrNull() ?: 0,
+                    touchY2Field.text.toIntOrNull() ?: 0,
+                    touchDurationField.text.toString().toIntOrNull()?.coerceIn(80, 8_000) ?: 650,
+                    profilePackage
+                )
                 if (label.isBlank()) { Engine.say("Kasih nama tombol dulu, bro") }
-                else if (!validKeySpec(spec)) { Engine.say("Kode tombol belum valid • contoh SPACE atau C+V") }
+                else if (needsPackageProfile && profilePackage.isBlank()) {
+                    Engine.say("Buka game target dulu • package belum terbaca. Mapping per-game belum bisa disimpan tanpa package.")
+                }
+                else if (mode == "KEY" && !validKeySpec(spec)) { Engine.say("Kode keyboard belum valid • contoh SPACE atau C+V") }
+                else if (!validFloatingKey(control)) { Engine.say("Mapping touch belum lengkap • tekan PILIH TITIK DI LAYAR GAME") }
                 else {
                     val items = readFloatingKeys()
                     if (editingKeyIndex in items.indices) {
-                        items[editingKeyIndex] = FloatingKeyControl(label, spec)
-                        saveFloatingKeys(items); Engine.say("Tombol $label diperbarui")
+                        val oldControl = items[editingKeyIndex]
+                        val oldName = oldControl.name
+                        val oldPayload = oldControl.externalPayload()
+                        items[editingKeyIndex] = control
+                        saveFloatingKeys(items)
+                        val external = readExternalControls()
+                        var externalChanged = false
+                        for (i in external.indices) {
+                            val savedExternalKey = if (external[i].type == "K") decodeFloatingKey(external[i].label, external[i].payload) else null
+                            if (external[i].type == "K" && external[i].label.equals(oldName, true) &&
+                                (external[i].payload == oldPayload || savedExternalKey == oldControl)) {
+                                external[i] = external[i].copy(
+                                    label = label,
+                                    payload = control.externalPayload(),
+                                    scope = if (control.profilePackage.isNotBlank()) "PACKAGE" else scopeForKey,
+                                    targetPackage = control.profilePackage
+                                )
+                                externalChanged = true
+                            }
+                        }
+                        if (externalChanged) saveExternalControls(external)
+                        Engine.say("Tombol $label diperbarui • mapping luar ikut diperbarui • mode $mode")
                     } else if (items.size >= 16) {
                         Engine.say("Maksimal 16 tombol custom")
                     } else {
-                        items.add(FloatingKeyControl(label, spec)); saveFloatingKeys(items)
-                        Engine.say("Tombol $label disimpan • gunakan dari QUICK KEYS di sidebar")
+                        items.add(control); saveFloatingKeys(items)
+                        Engine.say("Tombol $label disimpan • mode $mode • tekan ＋ LUAR")
                     }
                     editingKeyIndex = -1
                     saveKeyButton.text = "＋ SIMPAN & TAMPILKAN TOMBOL"
@@ -1649,15 +2279,16 @@ class FloatingService : Service() {
                 setPadding(dp(7), dp(6), dp(7), dp(7))
                 background = grad(11, 0x252D343D, 0x12171C22).apply { setStroke(dp(1), 0x44FFFFFF) }
             }
-            externalCard.addView(txt("Dari Imzyy: ini tempat bikin tombol luar sidebar. Pilih S1-S3 buat menjalankan makro; slot kosong akan langsung membuka BUILDER. Pilih BANTU buat buka editor, STOP buat menghentikan racikan, atau PC Key tersimpan buat kirim tombol. Tentukan target GAME / APP-UI / SEMUA, tekan TAMBAH, aktifkan Quick Bar, lalu tutup sidebar. Bar bisa digeser; × menyembunyikan.", 7f, DIM).apply { maxLines = 6; setPadding(0, 0, 0, dp(5)) })
+            externalCard.addView(txt("Dari Imzyy: tombol M S1-S3 menjalankan slot Macro dari luar sidebar. Tombol R BANTU S1-S3 menjalankan racikan Macro Bantu pada slot yang sama; tombol B membuka editor Bantu, dan S menghentikan semua langkah/hold. Slot kosong membuka Builder, bukan tombol palsu. PC Keys luar memakai profil package yang disimpan pada key. Pilih GAME TERDETEKSI / GAME INI SAJA / APP-UI / SEMUA, tekan TAMBAH, lalu tutup sidebar. Setiap tombol memeriksa target lagi saat ditekan.", 7f, DIM).apply { maxLines = 7; setPadding(0, 0, 0, dp(5)) })
             val externalOptions = ArrayList<Pair<String, ExternalControl>>()
             (1..3).forEach { slotNo ->
                 externalOptions.add("MAKRO • SLOT $slotNo" to ExternalControl("M", "S$slotNo", slotNo.toString(), "GAME"))
             }
             externalOptions.add("MAKRO BANTU • BUKA EDITOR" to ExternalControl("B", "BANTU", "bantu", "ALL"))
+            (1..3).forEach { slotNo -> externalOptions.add("MAKRO BANTU • JALANKAN S$slotNo" to ExternalControl("R", "BANTU S$slotNo", slotNo.toString(), "GAME")) }
             externalOptions.add("MAKRO • STOP / HENTIKAN" to ExternalControl("S", "STOP", "stop", "ALL"))
             readFloatingKeys().forEach { key ->
-                externalOptions.add("PC KEY • ${key.name} [${key.spec}]" to ExternalControl("K", key.name, key.spec, "GAME"))
+                externalOptions.add("PC KEY • ${key.name} [${key.mode}]" to ExternalControl("K", key.name, key.externalPayload(), "GAME"))
             }
             val externalPicker = Spinner(me).apply {
                 adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item,
@@ -1670,9 +2301,10 @@ class FloatingService : Service() {
                     externalOptions.add("MAKRO • SLOT $slotNo" to ExternalControl("M", "S$slotNo", slotNo.toString(), "GAME"))
                 }
                 externalOptions.add("MAKRO BANTU • BUKA EDITOR" to ExternalControl("B", "BANTU", "bantu", "ALL"))
+                (1..3).forEach { slotNo -> externalOptions.add("MAKRO BANTU • JALANKAN S$slotNo" to ExternalControl("R", "BANTU S$slotNo", slotNo.toString(), "GAME")) }
                 externalOptions.add("MAKRO • STOP / HENTIKAN" to ExternalControl("S", "STOP", "stop", "ALL"))
                 readFloatingKeys().forEach { key ->
-                    externalOptions.add("PC KEY • ${key.name} [${key.spec}]" to ExternalControl("K", key.name, key.spec, "GAME"))
+                    externalOptions.add("PC KEY • ${key.name} [${key.mode}]" to ExternalControl("K", key.name, key.externalPayload(), "GAME"))
                 }
                 externalPicker.adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item,
                     externalOptions.map { it.first }.ifEmpty { listOf("Buat PC Key dulu di menu KEYS") })
@@ -1680,11 +2312,27 @@ class FloatingService : Service() {
             refreshFloatingOptionsAction = { refreshExternalOptions?.invoke() }
             val externalScope = Spinner(me).apply {
                 adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item,
-                    arrayOf("GAME SAJA", "APLIKASI / UI HP SAJA", "SEMUA APLIKASI"))
+                    arrayOf("GAME TERDETEKSI", "GAME INI SAJA • PACKAGE AKTIF", "APLIKASI / UI HP SAJA", "SEMUA APLIKASI"))
+                setSelection(1, false)
                 layoutParams = LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(3) }
             }
             externalCard.addView(externalPicker)
             externalCard.addView(externalScope)
+            val hideAllKeysExternal = txt(
+                if (Engine.prefs(me).getBoolean("pc_keys_all_hidden", false)) "SEMUA PC KEYS: HIDE" else "SEMUA PC KEYS: SHOW",
+                7f, LIGHT, true
+            ).apply {
+                gravity = Gravity.CENTER; background = grad(8, 0x332D333B, 0x11191E24).apply { setStroke(dp(1), 0x55FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    val next = !Engine.prefs(me).getBoolean("pc_keys_all_hidden", false)
+                    Engine.prefs(me).edit().putBoolean("pc_keys_all_hidden", next).apply()
+                    text = if (next) "SEMUA PC KEYS: HIDE" else "SEMUA PC KEYS: SHOW"
+                    hideAllPcKeysToggle.text = if (next) "HIDE ALL PC KEYS • OFF" else "HIDE ALL PC KEYS • ON"
+                    syncExternalControls()
+                }
+            }
+            externalCard.addView(hideAllKeysExternal)
             lateinit var externalEnabledButton: TextView
             val addExternal = txt("＋ TAMBAH KE FLOATING BUTTONS", 8f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER
@@ -1696,19 +2344,10 @@ class FloatingService : Service() {
                     } else {
                         val template = externalOptions.getOrNull(externalPicker.selectedItemPosition)?.second
                         if (template == null) Engine.say("Pilih tombol yang valid dulu") else {
-                            val scope = when (externalScope.selectedItemPosition) { 0 -> "GAME"; 1 -> "APPS"; else -> "ALL" }
-                            val current = readExternalControls()
-                            if (current.size >= 12) Engine.say("Maksimal 12 tombol luar")
-                            else if (current.any { it.type == template.type && it.label.equals(template.label, true) && it.payload == template.payload && it.scope == scope }) {
-                                Engine.say("Tombol itu sudah ada di daftar")
-                            } else {
-                                current.add(template.copy(scope = scope))
-                                saveExternalControls(current)
-                                externalEnabledButton.text = "QUICK BAR: ON"
-                                Engine.prefs(me).edit().putBoolean("external_controls_enabled", true).apply()
-                                Engine.say("${template.label} ditambahkan • tutup sidebar untuk melihat tombol luar")
-                                syncExternalControls()
-                            }
+                            val scope = when (externalScope.selectedItemPosition) { 0 -> "GAME"; 1 -> "PACKAGE"; 2 -> "APPS"; else -> "ALL" }
+                            addExternalControlFromSection(template.copy(scope = scope), "Floating Buttons")
+                            externalEnabledButton.text = if (Engine.prefs(me).getBoolean("external_controls_enabled", false)) "QUICK BAR: ON" else "QUICK BAR: OFF"
+                            syncExternalControls()
                         }
                     }
                 }
@@ -1735,8 +2374,15 @@ class FloatingService : Service() {
             fun renderExternalRows() {
                 externalRows.removeAllViews()
                 readExternalControls().forEachIndexed { index, item ->
-                    val scopeName = when (item.scope) { "GAME" -> "GAME"; "APPS" -> "APP/UI"; else -> "ALL" }
-                    val itemType = when (item.type) { "M" -> "MACRO S${item.payload}"; "B" -> "EDITOR BANTU"; "S" -> "STOP MACRO"; else -> "PC ${item.payload}" }
+                    val keyProfile = if (item.type == "K") decodeFloatingKey(item.label, item.payload)?.profilePackage.orEmpty() else ""
+                    val scopeName = if (keyProfile.isNotBlank()) "GAME • ${keyProfile.split('.').takeLast(2).joinToString(".").take(16)}" else when (item.scope) { "GAME" -> "GAME"; "PACKAGE" -> "THIS GAME"; "APPS" -> "APP/UI"; else -> "ALL" }
+                    val itemType = when (item.type) {
+                        "M" -> "MACRO S${item.payload}"
+                        "B" -> "EDITOR BANTU"
+                        "R" -> "JALANKAN BANTU S${item.payload}"
+                        "S" -> "STOP MACRO"
+                        else -> decodeFloatingKey(item.label, item.payload)?.let { "PC ${it.mode} ${it.spec}" } ?: "PC KEY"
+                    }
                     val title = txt("${item.label}  •  $itemType", 7.5f, Color.WHITE, true).apply {
                         layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f)
                         gravity = Gravity.CENTER_VERTICAL; maxLines = 1
@@ -1748,9 +2394,32 @@ class FloatingService : Service() {
                             val next = readExternalControls()
                             if (index in next.indices) {
                                 val old = next[index]
-                                val newScope = when (old.scope) { "GAME" -> "APPS"; "APPS" -> "ALL"; else -> "GAME" }
-                                next[index] = old.copy(scope = newScope)
+                                val keyProfile = if (old.type == "K") decodeFloatingKey(old.label, old.payload)?.profilePackage.orEmpty() else ""
+                                if (old.type == "K" && keyProfile.isNotBlank()) {
+                                    Engine.say("PC Key ${old.label} terikat ke $keyProfile • edit mapping dari menu PC Keys untuk mengganti game target")
+                                    return@setOnClickListener
+                                }
+                                val nextScope = when (old.scope) { "GAME" -> "PACKAGE"; "PACKAGE" -> "APPS"; "APPS" -> "ALL"; else -> "GAME" }
+                                val activePkg = if (nextScope == "PACKAGE") updateForegroundPackage(force = true).takeUnless { it == packageName }.orEmpty() else ""
+                                val target = if (nextScope == "PACKAGE") activePkg else ""
+                                if (nextScope == "PACKAGE" && target.isBlank()) {
+                                    Engine.say("Buka game target dulu sebelum memilih GAME INI SAJA")
+                                    return@setOnClickListener
+                                }
+                                next[index] = old.copy(scope = nextScope, targetPackage = target)
                                 saveExternalControls(next); renderExternalRows()
+                            }
+                        }
+                    }
+                    val visibilityButton = txt(if (item.visible) "HIDE" else "SHOW", 6.5f, if (item.visible) 0xFFFFB0B0.toInt() else 0xFF8FE0B0.toInt(), true).apply {
+                        gravity = Gravity.CENTER; setPadding(dp(5), dp(4), dp(5), dp(4))
+                        background = grad(7, 0x222C333C, 0x15191F26)
+                        setOnClickListener {
+                            val next = readExternalControls()
+                            if (index in next.indices) {
+                                next[index] = next[index].copy(visible = !next[index].visible)
+                                saveExternalControls(next); renderExternalRows()
+                                Engine.say(if (next[index].visible) "${item.label} ditampilkan lagi" else "${item.label} disembunyikan dari Quick Bar")
                             }
                         }
                     }
@@ -1762,7 +2431,7 @@ class FloatingService : Service() {
                             Engine.say("Tombol luar dihapus")
                         }
                     }
-                    externalRows.addView(row(title, scopeButton, deleteExternal))
+                    externalRows.addView(row(title, scopeButton, visibilityButton, deleteExternal))
                 }
                 externalEnabledButton.text = if (Engine.prefs(me).getBoolean("external_controls_enabled", false))
                     "QUICK BAR: ON • KETUK UNTUK SEMBUNYIKAN" else "QUICK BAR: OFF • KETUK UNTUK TAMPILKAN"
@@ -1791,7 +2460,7 @@ class FloatingService : Service() {
                 macroSlotsRow.addView(slotButton)
             }
             addView(macroSlotsRow)
-            val macroQuickScope = targetScopeSpinner("macro_quick_scope").apply {
+            val macroQuickScope = targetScopeSpinner("macro_quick_scope_v1513").apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(4) }
             }
             val addMacroQuick = txt("＋ SLOT AKTIF KE LAYAR", 7.2f, Color.WHITE, true).apply {
@@ -1809,7 +2478,21 @@ class FloatingService : Service() {
             addView(txt("TOMBOL MAKRO DI LUAR SIDEBAR • TARGET", 7f, SILV, true).apply { setPadding(dp(2), dp(4), 0, 0) })
             addView(row(macroQuickScope, addMacroQuick))
             addView(row(
-                cell("mk", "Makro", true) { if (it) Macro.start(me) else Macro.stop() },
+                cell("mk", "Makro", true) {
+                    if (it) {
+                        val slotNo = Macro.slot(me)
+                        if (!Macro.hasSteps(me, slotNo)) {
+                            showMacroComposer(slotNo)
+                            Engine.say("Slot S$slotNo masih kosong • racik dulu di Macro Bantu")
+                        } else {
+                            closePanelAction?.invoke()
+                            h.postDelayed({ Macro.runSlot(me, slotNo) }, 280)
+                        }
+                    } else {
+                        Macro.stop()
+                        releaseExternalTouchHolds()
+                    }
+                },
                 chipCell("Slot", "S${Macro.slot(me)}") { t ->
                     val n = Macro.slot(me) % 3 + 1
                     Macro.setSlot(me, n); on.remove("mk"); style("mk")
@@ -1882,7 +2565,7 @@ class FloatingService : Service() {
             macroEditor.addView(txt("DARI IMZYY: BUILDER INI BUAT NYUSUN URUTAN, BUKAN TOMBOL PAJANGAN. 1) Pilih SLOT S1/S2/S3. 2) Tekan SHOT saat game terlihat untuk mengambil screenshot. 3) Pilih TAP/DOUBLE/MULTI/SPAM/TAHAN/GESER/TUNGGU. 4) TAP gambar untuk koordinat; GESER perlu titik awal dan akhir. 5) Atur durasi/jumlah, lalu TAMBAH. 6) Cek daftar langkah; pakai ↑/↓ untuk urutkan, ⧉ untuk duplikat, × untuk hapus. 7) Tekan SIMPAN. Untuk menjalankan, tutup sidebar lalu ketuk tombol S1/S2/S3 di Quick Bar atau tekan MAKRO di menu. Slot kosong membuka builder otomatis. Tombol STOP menghentikan proses.", 7.2f, LIGHT).apply {
                 maxLines = 10; setPadding(0, 0, 0, dp(5))
             })
-            val bantuQuickScope = targetScopeSpinner("bantu_quick_scope").apply {
+            val bantuQuickScope = targetScopeSpinner("bantu_quick_scope_v1513").apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(4) }
             }
             val addBantuQuick = txt("＋ RACIKAN S${Macro.slot(me)} KE LAYAR", 7.2f, Color.WHITE, true).apply {
@@ -1891,16 +2574,40 @@ class FloatingService : Service() {
                 background = grad(8, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
                 setOnClickListener {
                     val slotNo = Macro.slot(me)
-                    text = "＋ RACIKAN S$slotNo KE LAYAR"
+                    text = "＋ BANTU S$slotNo KE LAYAR"
                     addExternalControlFromSection(
-                        ExternalControl("M", "BANTU S$slotNo", slotNo.toString(), selectedScope(bantuQuickScope)),
+                        ExternalControl("R", "BANTU S$slotNo", slotNo.toString(), selectedScope(bantuQuickScope)),
                         "Macro Bantu"
                     )
                 }
             }
             macroEditor.addView(txt("TOMBOL RACIKAN BANTU DI LUAR SIDEBAR", 7f, SILV, true).apply { setPadding(0, 0, 0, dp(2)) })
             macroEditor.addView(row(bantuQuickScope, addBantuQuick))
-            macroEditor.addView(txt("Dari Imzyy: tombol BANTU Sx di luar akan menjalankan slot yang sedang lu racik. Kalau slot masih kosong, tombol itu bakal membuka Builder supaya lu bisa isi dulu.", 6.8f, DIM).apply {
+            val runBantuSlot = txt("▶ JALANKAN RACIKAN S${Macro.slot(me)}", 7.2f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x333B4B3E, 0x171B241B).apply { setStroke(dp(1), 0x6677DD99) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    val slotNo = Macro.slot(me)
+                    if (!Macro.hasSteps(me, slotNo)) {
+                        Engine.say("Racikan S$slotNo masih kosong • tambah langkah dan SIMPAN dulu")
+                        showMacroComposer(slotNo)
+                    } else {
+                        closePanelAction?.invoke()
+                        h.postDelayed({ Macro.runSlot(me, slotNo) }, 280)
+                        Engine.say("Racikan S$slotNo disiapkan • sidebar ditutup, makro mulai")
+                    }
+                }
+            }
+            macroEditor.addView(runBantuSlot)
+            val addBantuEditorOutside = txt("＋ EDITOR BANTU KE LAYAR", 7.2f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x332D3641, 0x171B2228).apply { setStroke(dp(1), 0x66FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(3) }
+                setOnClickListener { addExternalControlFromSection(ExternalControl("B", "BANTU", "bantu", "ALL"), "Menu Macro Bantu") }
+            }
+            macroEditor.addView(addBantuEditorOutside)
+            macroEditor.addView(txt("Dari Imzyy: tombol BANTU Sx di luar menjalankan racikan slot yang dipilih. Tombol EDITOR BANTU hanya membuka builder. Slot kosong akan membuka builder dulu, jadi tidak menjalankan langkah kosong.", 6.8f, DIM).apply {
                 maxLines = 3; setPadding(0, dp(3), 0, dp(4))
             })
             macroEditor.addView(txt("PANDUAN CEPAT: TAP = sekali ketuk. DOUBLE = dua ketuk dengan jeda ms. MULTI = jumlah ketukan 2–10. SPAM = 1–50 ketukan berulang teratur. TAHAN = tekan lokasi beberapa ms. GESER = swipe dari X/Y ke X2/Y2. TUNGGU = jeda sebelum langkah berikutnya. Batas 120 langkah per slot; koordinat di luar layar akan ditolak sebelum makro dijalankan.", 7f, DIM).apply {
@@ -2146,7 +2853,7 @@ class FloatingService : Service() {
             val macroRunRow = row(
                 chipCell("Simpan", "✓") { Macro.save(me); status.text = "Dari Imzyy: Slot ${Macro.slot(me)} tersimpan • ${Macro.steps.size} langkah" },
                 chipCell("Jalankan", "▶") { Macro.save(me); Macro.start(me) },
-                chipCell("Stop", "■") { Macro.stop(); Engine.say("Makro dihentikan") },
+                chipCell("Stop", "■") { Macro.stop(); releaseExternalTouchHolds(); Engine.say("Makro dihentikan • semua arah dilepas") },
                 chipCell("Foto ulang", "SHOT") { shot() }
             )
             macroEditor.addView(macroRunRow)
@@ -2432,6 +3139,7 @@ class FloatingService : Service() {
         }
         flip = { rightSide = !rightSide; skinHandle(); placeHandle(); if (open) placePanel() }
         openPanelAction = { if (!open) togglePanel() }
+        closePanelAction = { if (open) togglePanel() }
 
         var dX = 0f; var dY = 0f; var sY = 0; var moved = false; var swiped = false
         handle.setOnTouchListener { _, e ->
@@ -2516,6 +3224,8 @@ class FloatingService : Service() {
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { touchCalibrationOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        TouchControlAccessibilityService.current?.releaseAll()
         try { toneGenerator?.release() } catch (_: Throwable) {}
         bubble?.let { wm.removeView(it) }; panel?.let { wm.removeView(it) }
         super.onDestroy()

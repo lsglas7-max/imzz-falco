@@ -1,0 +1,297 @@
+package com.imzyy.kosmikturbox
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.accessibilityservice.AccessibilityService.GestureResultCallback
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.widget.Toast
+import android.view.accessibility.AccessibilityEvent
+import java.util.ArrayDeque
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Touch bridge for games that do not consume Android keyboard key events.
+ * It only sends gestures explicitly configured by the user; it does not read window content.
+ */
+class TouchControlAccessibilityService : AccessibilityService() {
+    companion object {
+        @Volatile var current: TouchControlAccessibilityService? = null
+            private set
+
+        /** Last foreground package reported by window-state events; no UI text/nodes are read. */
+        @Volatile var activePackage: String = ""
+            private set
+
+        fun isEnabled(context: Context): Boolean {
+            return try {
+                val expected = ComponentName(context, TouchControlAccessibilityService::class.java)
+                    .flattenToString()
+                val enabled = Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ).orEmpty()
+                enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+            } catch (_: Throwable) { false }
+        }
+
+        fun openSettings(context: Context) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Throwable) {}
+        }
+
+        private const val SEGMENT_MS = 180L
+        private const val TAP_MS = 65L
+        private const val MAX_HELD = 6
+        private const val MAX_PENDING = 24
+    }
+
+    private data class HeldTouch(
+        val id: String,
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int
+    )
+
+    private data class OneShot(
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int,
+        val durationMs: Long,
+        val done: ((Boolean) -> Unit)? = null
+    )
+
+    private val main = Handler(Looper.getMainLooper())
+    private val wantedHeld = LinkedHashMap<String, HeldTouch>()
+    @Volatile private var heldIdsSnapshot: Set<String> = emptySet()
+    private var continuedStrokes = LinkedHashMap<String, GestureDescription.StrokeDescription>()
+    private val lastPoints = HashMap<String, Pair<Int, Int>>()
+    private val pending = ArrayDeque<OneShot>()
+    private var dispatching = false
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        current = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Read only the package identifier for app/game scoping. Never inspect text or window nodes.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString().orEmpty()
+            if (pkg.isNotBlank()) activePackage = pkg
+        }
+    }
+
+    override fun onInterrupt() {
+        releaseAll()
+    }
+
+    override fun onDestroy() {
+        releaseAll()
+        if (current === this) {
+            current = null
+            activePackage = ""
+        }
+        super.onDestroy()
+    }
+
+    fun isHolding(id: String): Boolean = heldIdsSnapshot.contains(id)
+
+    private fun publishHeldIds() {
+        heldIdsSnapshot = wantedHeld.keys.toSet()
+    }
+
+    fun tap(x: Int, y: Int): Boolean = enqueue(OneShot(x, y, x, y, TAP_MS))
+
+    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean =
+        enqueue(OneShot(x1, y1, x2, y2, durationMs.coerceIn(80, 8_000).toLong()))
+
+    private fun addHeldTouchOnMain(id: String, x1: Int, y1: Int, x2: Int, y2: Int): Boolean {
+        if (id.isBlank() || (wantedHeld.size >= MAX_HELD && !wantedHeld.containsKey(id))) return false
+        wantedHeld[id] = HeldTouch(id, x1, y1, x2, y2)
+        publishHeldIds()
+        lastPoints[id] = x2 to y2
+        dispatchNext()
+        return true
+    }
+
+    fun beginHold(id: String, x1: Int, y1: Int, x2: Int = x1, y2: Int = y1): Boolean {
+        if (id.isBlank()) return false
+        // Quick Controls normally calls this on the main thread. Handle that path synchronously
+        // so the UI only lights up after the hold has actually been queued by the service.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return addHeldTouchOnMain(id, x1, y1, x2, y2)
+        }
+        val latch = CountDownLatch(1)
+        var accepted = false
+        main.post {
+            accepted = addHeldTouchOnMain(id, x1, y1, x2, y2)
+            latch.countDown()
+        }
+        return try { latch.await(900, TimeUnit.MILLISECONDS) && accepted }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+    }
+
+    fun endHold(id: String) {
+        main.post {
+            wantedHeld.remove(id)
+            publishHeldIds()
+            dispatchNext()
+        }
+    }
+
+    fun releaseAll() {
+        main.post {
+            wantedHeld.clear()
+            publishHeldIds()
+            dispatchNext()
+        }
+    }
+
+    fun tapBlocking(x: Int, y: Int, timeoutMs: Long = 4_000): Boolean =
+        enqueueBlocking(OneShot(x, y, x, y, TAP_MS), timeoutMs)
+
+    fun swipeBlocking(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, timeoutMs: Long = 10_000): Boolean =
+        enqueueBlocking(OneShot(x1, y1, x2, y2, durationMs.coerceIn(80, 8_000).toLong()), timeoutMs)
+
+    fun holdBlocking(id: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean {
+        // Macro hold has a known duration, so use one finite stroke and wait for its result.
+        // The live Quick Bar uses beginHold/endHold to keep a joystick pointer down until release.
+        if (id.isBlank()) return false
+        val duration = durationMs.coerceIn(80, 8_000).toLong()
+        return enqueueBlocking(OneShot(x1, y1, x2, y2, duration), duration + 5_000L)
+    }
+
+    private fun enqueue(item: OneShot): Boolean {
+        main.post {
+            if (pending.size >= MAX_PENDING) return@post
+            pending.addLast(item)
+            dispatchNext()
+        }
+        return true
+    }
+
+    private fun enqueueBlocking(item: OneShot, timeoutMs: Long): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        val latch = CountDownLatch(1)
+        var result = false
+        main.post {
+            if (pending.size >= MAX_PENDING) {
+                latch.countDown()
+            } else {
+                pending.addLast(item.copy(done = { ok -> result = ok; latch.countDown() }))
+                dispatchNext()
+            }
+        }
+        return try { latch.await(timeoutMs, TimeUnit.MILLISECONDS) && result }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+    }
+
+    /**
+     * Continued strokes keep touch pointers down between short gesture batches. This lets a
+     * button remain held until ACTION_UP and permits several configured keys to be held together.
+     */
+    private fun dispatchNext() {
+        if (dispatching) return
+
+        // A continued pointer remains DOWN after its first stroke completes. Do not resend
+        // empty 180 ms gestures continuously: that would interrupt a player's other finger.
+        // Dispatch again only when a pointer is added/released or a one-shot action is queued.
+        val hasNewHeld = wantedHeld.keys.any { !continuedStrokes.containsKey(it) }
+        val hasReleasedHeld = continuedStrokes.keys.any { !wantedHeld.containsKey(it) }
+        if (pending.isEmpty() && !hasNewHeld && !hasReleasedHeld) return
+
+        val ids = LinkedHashSet<String>().apply {
+            addAll(continuedStrokes.keys)
+            addAll(wantedHeld.keys)
+        }
+        val builder = GestureDescription.Builder()
+        val nextStrokes = LinkedHashMap<String, GestureDescription.StrokeDescription>()
+        var strokeCount = 0
+
+        ids.forEach { id ->
+            if (strokeCount >= GestureDescription.getMaxStrokeCount()) return@forEach
+            val wanted = wantedHeld[id]
+            val previous = continuedStrokes[id]
+            if (wanted == null && previous == null) return@forEach
+
+            val path = Path()
+            val stroke = when {
+                previous == null && wanted != null -> {
+                    path.moveTo(wanted.x1.toFloat(), wanted.y1.toFloat())
+                    path.lineTo(wanted.x2.toFloat(), wanted.y2.toFloat())
+                    GestureDescription.StrokeDescription(path, 0, SEGMENT_MS, true)
+                }
+                previous != null -> {
+                    val point = lastPoints[id] ?: if (wanted != null) (wanted.x2 to wanted.y2) else return@forEach
+                    path.moveTo(point.first.toFloat(), point.second.toFloat())
+                    path.lineTo(point.first.toFloat(), point.second.toFloat())
+                    previous.continueStroke(path, 0, SEGMENT_MS, wanted != null)
+                }
+                else -> return@forEach
+            }
+            builder.addStroke(stroke)
+            strokeCount++
+            if (wanted != null) nextStrokes[id] = stroke
+        }
+
+        val sent = ArrayList<OneShot>()
+        while (pending.isNotEmpty() && strokeCount < GestureDescription.getMaxStrokeCount()) {
+            val item = pending.removeFirst()
+            val path = Path().apply {
+                moveTo(item.x1.toFloat(), item.y1.toFloat())
+                lineTo(item.x2.toFloat(), item.y2.toFloat())
+            }
+            builder.addStroke(GestureDescription.StrokeDescription(path, 0, item.durationMs.coerceAtLeast(1L)))
+            sent.add(item)
+            strokeCount++
+        }
+
+        if (strokeCount == 0) return
+        dispatching = true
+        val accepted = try {
+            dispatchGesture(builder.build(), object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    dispatching = false
+                    continuedStrokes = nextStrokes
+                    sent.forEach { it.done?.invoke(true) }
+                    lastPoints.keys.retainAll(continuedStrokes.keys + wantedHeld.keys)
+                    // Processes any press/release queued while this gesture was in flight.
+                    dispatchNext()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    dispatching = false
+                    continuedStrokes.clear()
+                    lastPoints.clear()
+                    wantedHeld.clear()
+                    publishHeldIds()
+                    sent.forEach { it.done?.invoke(false) }
+                    while (pending.isNotEmpty()) pending.removeFirst().done?.invoke(false)
+                    Toast.makeText(applicationContext, "Touch Engine: gesture dibatalkan oleh sistem atau aplikasi", Toast.LENGTH_SHORT).show()
+                }
+            }, main)
+        } catch (_: Throwable) { false }
+
+        if (!accepted) {
+            dispatching = false
+            continuedStrokes.clear()
+            lastPoints.clear()
+            wantedHeld.clear()
+            publishHeldIds()
+            sent.forEach { it.done?.invoke(false) }
+            while (pending.isNotEmpty()) pending.removeFirst().done?.invoke(false)
+            Toast.makeText(applicationContext, "Touch Engine: gesture tidak diterima", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+}

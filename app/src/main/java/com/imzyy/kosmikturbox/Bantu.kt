@@ -90,9 +90,76 @@ object Macro {
         return "{\n" + list.joinToString("\n") { line(it, ic, j, sp) + g } + "\n} >/dev/null 2>&1"
     }
 
+    private fun pauseMacro(ms: Long, my: Int): Boolean {
+        var remaining = ms.coerceAtLeast(0L)
+        try {
+            while (remaining > 0L && running && gen == my) {
+                val slice = minOf(remaining, 40L)
+                Thread.sleep(slice)
+                remaining -= slice
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+        }
+        return running && gen == my
+    }
+
+    private fun runTouchStep(
+        service: TouchControlAccessibilityService,
+        step: Step,
+        index: Int,
+        my: Int,
+        jitter: Int,
+        speed: Float
+    ): Boolean {
+        val x = jit(step.x, jitter)
+        val y = jit(step.y, jitter)
+        val delay = { ms: Int -> (ms / speed).toLong().coerceAtLeast(1L) }
+        return when (step.t) {
+            "TAP" -> service.tapBlocking(x, y)
+            "DOUBLE" -> service.tapBlocking(x, y) && pauseMacro(delay(step.p), my) && service.tapBlocking(x, y)
+            "MULTI" -> {
+                val count = step.p.coerceIn(2, 10)
+                var ok = true
+                repeat(count) { n ->
+                    if (ok && running && gen == my) {
+                        ok = service.tapBlocking(x, y)
+                        if (ok && n < count - 1) ok = pauseMacro(delay(70), my)
+                    }
+                }
+                ok
+            }
+            "TAHAN" -> service.holdBlocking("macro_${my}_$index", x, y, x, y, delay(step.p).toInt().coerceIn(80, 8_000))
+            "GESER" -> service.swipeBlocking(
+                x, y, jit(step.x2, jitter), jit(step.y2, jitter),
+                delay(step.p).toInt().coerceIn(80, 8_000)
+            )
+            "SPAM" -> {
+                val count = step.p.coerceIn(1, 50)
+                var ok = true
+                repeat(count) { n ->
+                    if (ok && running && gen == my) {
+                        ok = service.tapBlocking(jit(step.x, jitter), jit(step.y, jitter))
+                        if (ok && n < count - 1) ok = pauseMacro(delay(65), my)
+                    }
+                }
+                ok
+            }
+            "TUNGGU" -> pauseMacro(delay(step.p), my)
+            else -> false
+        }
+    }
+
+    // Macro uses Accessibility gestures for touch-first games; Shizuku shell remains a fallback.
     fun start(c: Context) {
         if (running) return
-        if (!Engine.ready()) { Engine.say("Shizuku belum aktif, makro nggak bisa jalan."); return }
+        val touchService = TouchControlAccessibilityService.current
+        val useTouch = touchService != null
+        if (!Engine.ready() && !useTouch) {
+            Engine.say("Aktifkan TOUCH ENGINE di Aksesibilitas atau izinkan Shizuku dulu, bro.")
+            return
+        }
         if (steps.isEmpty()) { Engine.say("Makro slot ${slot(c)} masih kosong. Racik dulu di sidebar atau tab Bantu."); return }
         if (steps.size > 120) { Engine.say("Racikan terlalu panjang • batas 120 langkah per slot"); return }
         val screen = try { c.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds } catch (_: Throwable) { null }
@@ -112,31 +179,75 @@ object Macro {
             }
         }
         val pr = Engine.prefs(c)
-        val loops = pr.getInt("mk_loop", 1).coerceIn(0, 1000); val gap = pr.getInt("mk_gap", 100).coerceIn(0, 10000)
-        val sp = pr.getFloat("mk_speed", 1f).coerceIn(0.25f, 4f)
-        val j = pr.getInt("mk_jit", 0); val dl = pr.getInt("mk_delay", 0)
-        val list = steps.toList(); val my = ++gen; running = true
-        Engine.say("Makro jalan ▶")
-        thread {
-            val sup = Engine.sh("cmd input 2>&1 | grep -ci swipe").trim().toIntOrNull() ?: 0
-            val ic = if (sup > 0) "cmd input" else "input"
-            var s = dl
-            while (s > 0 && running && gen == my) { Engine.say("Makro mulai dalam ${s}s ..."); Thread.sleep(1000); s-- }
+        val loops = pr.getInt("mk_loop", 1).coerceIn(0, 1000)
+        val gap = pr.getInt("mk_gap", 100).coerceIn(0, 10000)
+        val speed = pr.getFloat("mk_speed", 1f).coerceIn(0.25f, 4f)
+        val jitter = pr.getInt("mk_jit", 0)
+        val delay = pr.getInt("mk_delay", 0)
+        val list = steps.toList()
+        val my = ++gen
+        running = true
+        Engine.say(if (useTouch) "Makro jalan • TOUCH ENGINE ▶" else "Makro jalan • SHIZUKU ▶")
+        thread(name = "KosmikMacro-$my") {
             var i = 0
+            var failed = false
+            var failureStep = 0
+            if (delay > 0) {
+                var left = delay
+                while (left > 0 && running && gen == my) {
+                    Engine.say("Makro mulai dalam ${left}s ...")
+                    if (!pauseMacro(1000L, my)) break
+                    left--
+                }
+            }
             while (running && gen == my && (loops == 0 || i < loops)) {
                 Engine.say("Makro jalan ▶ putaran ${i + 1}" + if (loops > 0) "/$loops" else "")
-                val p = Engine.proc(script(list, ic, j, sp, gap))
-                proc = p
-                if (p == null) break
-                try { p.waitFor() } catch (_: Throwable) {}
+                if (touchService != null) {
+                    for ((index, step) in list.withIndex()) {
+                        if (!running || gen != my) break
+                        val ok = runTouchStep(touchService, step, index, my, jitter, speed)
+                        if (!ok) {
+                            failed = true
+                            failureStep = index + 1
+                            break
+                        }
+                        if (gap > 0 && step.t != "TUNGGU" && !pauseMacro((gap / speed).toLong(), my)) break
+                    }
+                } else {
+                    val sup = Engine.sh("cmd input 2>&1 | grep -ci swipe").trim().toIntOrNull() ?: 0
+                    val ic = if (sup > 0) "cmd input" else "input"
+                    val process = Engine.proc(script(list, ic, jitter, speed, gap))
+                    proc = process
+                    if (process == null) {
+                        failed = true
+                        failureStep = 0
+                    } else {
+                        val exitCode = try { process.waitFor() } catch (_: Throwable) { -1 }
+                        if (exitCode != 0 && running && gen == my) {
+                            failed = true
+                            failureStep = 0
+                        }
+                    }
+                    proc = null
+                }
+                if (failed) break
                 i++
             }
-            if (gen == my) { proc = null; running = false; Engine.say("Makro selesai ■ ($i putaran)") }
+            if (gen == my) {
+                proc = null
+                running = false
+                if (failed) {
+                    Engine.say(if (failureStep > 0) "Makro berhenti di langkah $failureStep • cek TOUCH ENGINE atau kalibrasi titik" else "Makro gagal dijalankan • cek izin Shizuku / Touch Engine")
+                } else {
+                    Engine.say("Makro selesai ■ ($i putaran)")
+                }
+            }
         }
     }
 
     fun stop() {
         running = false; gen++
+        TouchControlAccessibilityService.current?.releaseAll()
         try { proc?.destroyForcibly() } catch (_: Throwable) { try { proc?.destroy() } catch (_: Throwable) {} }
         proc = null
     }

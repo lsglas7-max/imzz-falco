@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="touch_control_service_name">Kosmik TurboX • Game Touch Controls</string>
+    <string name="touch_control_service_description">Mengirim tap, tahan, dan geser yang kamu atur sendiri untuk kontrol game. Tidak membaca isi layar atau teks aplikasi.</string>
+</resources>

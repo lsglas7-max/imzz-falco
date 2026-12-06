@@ -21,6 +21,19 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="floating game turbo panel" />
         </service>
+        <service
+            android:name=".TouchControlAccessibilityService"
+            android:label="@string/touch_control_service_name"
+            android:description="@string/touch_control_service_description"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/game_touch_accessibility_service" />
+        </service>
         <provider android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:enabled="true" android:exported="true" android:multiprocess="false"
