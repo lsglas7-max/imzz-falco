@@ -662,7 +662,7 @@ class FloatingService : Service() {
                 triggerRows.add(triggerRow)
                 triggerGrid.addView(triggerRow)
             }
-            inner.addView(triggerGrid)
+            addView(triggerGrid)
             val addTrigger = txt("＋ TAMBAH CONTROL BARU", 8f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER; background = grad(9, 0x33FFFFFF, 0x1AFFFFFF).apply { setStroke(dp(1), 0x55FFFFFF) }
                 layoutParams = LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(3) }
@@ -680,7 +680,7 @@ class FloatingService : Service() {
                     }
                 }
             }
-            inner.addView(addTrigger)
+            addView(addTrigger)
 
             addView(sec("MAKRO BANTU • RACIK LANGSUNG DI SIDEBAR"))
             val macroEditor = LinearLayout(me).apply {
@@ -843,7 +843,7 @@ class FloatingService : Service() {
                 View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
             )
             macroEditor.addView(macroRunRow)
-            inner.addView(macroEditor)
+            addView(macroEditor)
 
             addView(sec("ATUR TOMBOL TRIGGER DI SINI"))
             (1..6).forEach { triggerNo ->
