@@ -148,6 +148,38 @@ class MainActivity : ComponentActivity() {
                                             else c.startForegroundService(Intent(c, FloatingService::class.java))
                                         }
                                     }
+                                    Kartu("Panel Swipe • ukuran & gesture") {
+                                        var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 300).toFloat()) }
+                                        var handleWidth by remember { mutableStateOf(Engine.prefs(c).getInt("handle_width_dp", 32).toFloat()) }
+                                        var swipePower by remember { mutableStateOf(Engine.prefs(c).getInt("swipe_threshold_dp", 14).toFloat()) }
+                                        var tapAction by remember { mutableStateOf(Engine.prefs(c).getString("handle_tap_action", "toggle") ?: "toggle") }
+                                        var swipeClose by remember { mutableStateOf(Engine.prefs(c).getBoolean("swipe_to_close", true)) }
+                                        Text("Lebar panel: ${panelWidth.toInt()} dp", color = TX, fontSize = 12.sp)
+                                        Slider(panelWidth, { panelWidth = it }, valueRange = 260f..340f, steps = 3)
+                                        Text("Lebar area swipe: ${handleWidth.toInt()} dp", color = TX, fontSize = 12.sp)
+                                        Slider(handleWidth, { handleWidth = it }, valueRange = 24f..48f, steps = 5)
+                                        Text("Sensitivitas swipe: ${swipePower.toInt()} dp (lebih kecil = lebih sensitif)", color = TX, fontSize = 12.sp)
+                                        Slider(swipePower, { swipePower = it }, valueRange = 8f..36f, steps = 6)
+                                        Text("Aksi ketuk handle", color = TX, fontSize = 12.sp)
+                                        FlowRow {
+                                            Tombol("Buka/tutup", tapAction == "toggle") { tapAction = "toggle" }
+                                            Tombol("Buka saja", tapAction == "open") { tapAction = "open" }
+                                            Tombol("Nonaktif", tapAction == "none") { tapAction = "none" }
+                                        }
+                                        Tombol("Geser keluar untuk tutup", swipeClose) { swipeClose = !swipeClose }
+                                        Tombol("Simpan & Terapkan Panel", true) {
+                                            Engine.prefs(c).edit()
+                                                .putInt("panel_width_dp", panelWidth.toInt())
+                                                .putInt("handle_width_dp", handleWidth.toInt())
+                                                .putInt("swipe_threshold_dp", swipePower.toInt())
+                                                .putString("handle_tap_action", tapAction)
+                                                .putBoolean("swipe_to_close", swipeClose).apply()
+                                            if (Settings.canDrawOverlays(c)) {
+                                                c.startForegroundService(Intent(c, FloatingService::class.java).setAction(FloatingService.ACTION_REBUILD))
+                                                Toast.makeText(c, "Pengaturan panel diterapkan", Toast.LENGTH_SHORT).show()
+                                            } else Toast.makeText(c, "Aktifkan izin tampil di atas aplikasi dulu", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
                                     Kartu("Mode Performa" + if (pkg.isNotBlank()) " • $pkg" else " • pilih game dulu") {
                                         FlowRow { Engine.modes.forEachIndexed { i, m -> Tombol(m.nama, modeSel == i) { modeSel = i; Engine.prefs(c).edit().putInt("mode", i).apply(); Engine.applyMode(c, m) } } }
                                     }

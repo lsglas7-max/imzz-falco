@@ -12,19 +12,24 @@ import android.view.*
 import android.widget.*
 import kotlin.concurrent.thread
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import android.view.animation.DecelerateInterpolator
 
 class FloatingService : Service() {
     private lateinit var wm: WindowManager
     private var bubble: View? = null
     private var panel: LinearLayout? = null
+    private var pointer: TextView? = null
+    private var pointerLp: WindowManager.LayoutParams? = null
     private val h = Handler(Looper.getMainLooper())
     private var open = false
-    private var frames = 0
     private var n = 0
     private var polling = false
     private var rightSide = true
     private var lastHandleDown = 0L
+    private var mouseX = 0
+    private var mouseY = 0
+    private var lastMouseDispatch = 0L
     private val tv = HashMap<String, TextView>()
     private val on = HashSet<String>()
     private val cells = HashMap<String, IkonView>()
@@ -34,17 +39,21 @@ class FloatingService : Service() {
     private val LIGHT = 0xFFF5F6F8.toInt(); private val SILV = 0xFFB4B8BF.toInt(); private val INK = 0xFF0B0B0D.toInt()
     private val CY = 0xFFE6E8EC.toInt(); private val GOLD = 0xFFB4B8BF.toInt(); private val DIM = 0xFF9A9EA6.toInt()
 
-    private val fcb = object : Choreographer.FrameCallback {
-        override fun doFrame(t: Long) { frames++; if (open) Choreographer.getInstance().postFrameCallback(this) }
-    }
     private val tick = object : Runnable {
         override fun run() {
-            if (!open) return
-            tv["fps"]?.text = "$frames"; frames = 0
-            tv["bat"]?.text = getSystemService(BatteryManager::class.java)
-                .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).toString() + "%"
-            if (on.contains("mk") && !Macro.running) { on.remove("mk"); style("mk") }
-            if (n++ % 3 == 0) poll()
+            if (open) {
+                val cap = getSystemService(BatteryManager::class.java)
+                    .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                tv["bat"]?.text = if (cap in 0..100) "$cap%" else "--"
+                val batt = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+                if (tv["therm"]?.text == "--" && batt > 0) tv["therm"]?.text = "${"%.1f".format(batt / 10f)}°"
+                tv["fpscap"]?.text = if (FramePacer.isEnabled(this@FloatingService))
+                    Engine.prefs(this@FloatingService).getInt("auto_frame_cap", 0).toString() else "OFF"
+                tv["mode"]?.text = Engine.modes[Engine.prefs(this@FloatingService).getInt("mode", 1).coerceIn(0, Engine.modes.lastIndex)].nama
+                if (on.contains("mk") && !Macro.running) { on.remove("mk"); style("mk") }
+            }
+            if (n++ % 2 == 0 && (open || FramePacer.isEnabled(this@FloatingService))) poll()
             h.postDelayed(this, 1000)
         }
     }
@@ -53,14 +62,18 @@ class FloatingService : Service() {
         if (!Engine.ready() || polling) return
         polling = true
         thread {
-            val o = Engine.sh("dumpsys cpuinfo | grep -m1 TOTAL; for f in /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage /sys/kernel/gpu/gpu_busy; do [ -r \$f ] && { echo GPU:\$(cat \$f); break; }; done; ping -c1 -W1 8.8.8.8 | grep -o 'time=[0-9.]*'")
-            val cpu = Regex("([\\d.]+)% TOTAL").find(o)?.groupValues?.get(1)?.toFloatOrNull()?.toInt()
-            val gpu = Regex("GPU:(\\d+)").find(o)?.groupValues?.get(1)
-            val ping = Regex("time=([\\d.]+)").find(o)?.groupValues?.get(1)?.toFloatOrNull()?.toInt()
+            val game = Engine.pkg(this)
+            val o = Engine.sh(FrameMonitor.command(game))
+            val fps = Regex("FPS:(\\d+)").find(o)?.groupValues?.get(1)?.toIntOrNull()
+            val cpu = Regex("CPU:([\\d.]+)").find(o)?.groupValues?.get(1)?.toFloatOrNull()
+            val gpu = Regex("GPU:([\\d.]+)").find(o)?.groupValues?.get(1)?.toFloatOrNull()
+            val therm = Regex("THERM:([\\d.]+)").find(o)?.groupValues?.get(1)?.toFloatOrNull()
             h.post {
-                tv["cpu"]?.text = cpu?.let { "$it%" } ?: "--"
-                tv["gpu"]?.text = gpu?.let { "$it%" } ?: "--"
-                tv["ping"]?.text = ping?.toString() ?: "--"
+                tv["fps"]?.text = fps?.toString() ?: "--"
+                tv["cpu"]?.text = cpu?.let { "${it.roundToInt()}%" } ?: "--"
+                tv["gpu"]?.text = gpu?.let { "${it.roundToInt()}%" } ?: "--"
+                if (therm != null) tv["therm"]?.text = "${"%.1f".format(therm)}°"
+                if (fps != null && FramePacer.isEnabled(this)) FramePacer.onSample(this, fps)
                 polling = false
             }
         }
@@ -68,6 +81,64 @@ class FloatingService : Service() {
 
     override fun onBind(i: Intent?): IBinder? = null
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REBUILD && bubble != null) rebuildUi()
+        return START_STICKY
+    }
+
+    private fun rebuildUi() {
+        try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        pointer = null; pointerLp = null
+        try { bubble?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { panel?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        bubble = null; panel = null; open = false
+        tv.clear(); cells.clear(); segs.clear(); on.clear()
+        buildUi()
+    }
+
+    private fun ensurePointer() {
+        if (pointer != null) return
+        val bounds = wm.currentWindowMetrics.bounds
+        if (mouseX == 0 && mouseY == 0) { mouseX = bounds.width() / 2; mouseY = bounds.height() / 2 }
+        val v = TextView(this).apply {
+            text = "⊙"; textSize = 25f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xCC111216.toInt()); setStroke(dp(2), 0xFFF5F6F8.toInt())
+            }
+        }
+        val p = lp(mouseX - dp(16), mouseY - dp(16)).apply {
+            width = dp(32); height = dp(32)
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        try { wm.addView(v, p); pointer = v; pointerLp = p } catch (_: Throwable) { pointer = null; pointerLp = null }
+    }
+
+    private fun movePointer(dx: Float, dy: Float) {
+        val b = wm.currentWindowMetrics.bounds
+        mouseX = (mouseX + dx.roundToInt()).coerceIn(dp(8), b.width() - dp(8))
+        mouseY = (mouseY + dy.roundToInt()).coerceIn(dp(8), b.height() - dp(8))
+        ensurePointer()
+        pointerLp?.let { p ->
+            p.x = mouseX - dp(16); p.y = mouseY - dp(16)
+            try { pointer?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+        }
+    }
+
+    private fun removePointer() {
+        try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        pointer = null; pointerLp = null
+    }
+
+    private fun injectMouse(command: String) {
+        if (!on.contains("vmouse")) { Engine.say("Aktifkan Virtual Mouse dulu"); return }
+        if (!Engine.ready()) { Engine.say("Aktifkan Shizuku untuk Virtual Mouse"); return }
+        thread { Engine.sh(command) }
+    }
+
+    companion object { const val ACTION_REBUILD = "com.imzyy.kosmikturbox.REBUILD_FLOATING_PANEL" }
 
     override fun onCreate() {
         super.onCreate()
@@ -79,6 +150,7 @@ class FloatingService : Service() {
         else startForeground(1, nt)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         buildUi()
+        h.post(tick)
     }
 
     private fun lp(x: Int, y: Int) = WindowManager.LayoutParams(
@@ -111,7 +183,7 @@ class FloatingService : Service() {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         val c = IkonView(this@FloatingService, id).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
             setOnClickListener { v ->
                 v.pop()
                 if (toggle) { if (!on.remove(id)) on.add(id); style(id); f(on.contains(id)) } else f(true)
@@ -119,14 +191,14 @@ class FloatingService : Service() {
             if (onLong != null) setOnLongClickListener { v -> v.pop(); onLong(); true }
         }
         cells[id] = c; style(id)
-        addView(c); addView(txt(label, 9f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
+        addView(c); addView(txt(label, 10f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(3), 0, 0) })
     }
 
     private fun chipCell(label: String, awal: String, tap: (TextView) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         val t = txt(awal, 11f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             background = grad(12, 0x1AFFFFFF, 0x0DFFFFFF).apply { setStroke(dp(1), 0x44FFFFFF) }
             setOnClickListener { v -> v.pop(); tap(this) }
         }
@@ -148,8 +220,16 @@ class FloatingService : Service() {
 
     private fun buildUi() {
         val me = this
-        val PW = dp(236); val HW = dp(22); val HH = dp(76)
         fun screen() = wm.currentWindowMetrics.bounds
+        val density = resources.displayMetrics.density
+        val availableDp = (screen().width() / density).roundToInt()
+        val wantedWidth = Engine.prefs(this).getInt("panel_width_dp", 300).coerceIn(260, 340)
+        val PW = dp(minOf(wantedWidth, (availableDp - 46).coerceAtLeast(250)))
+        val HW = dp(Engine.prefs(this).getInt("handle_width_dp", 32).coerceIn(24, 48))
+        val HH = dp(112)
+        val swipeThreshold = dp(Engine.prefs(this).getInt("swipe_threshold_dp", 14).coerceIn(8, 36))
+        val tapAction = Engine.prefs(this).getString("handle_tap_action", "toggle") ?: "toggle"
+        val swipeClose = Engine.prefs(this).getBoolean("swipe_to_close", true)
         var flip: () -> Unit = {}
 
         // ---- panel sidebar kecil ----
@@ -174,6 +254,8 @@ class FloatingService : Service() {
         val spdVals = listOf(0.5f, 1f, 1.5f, 2f, 3f)
         fun loopLbl(v: Int) = if (v == 0) "∞" else "${v}x"
         Macro.load(this)
+        if (FramePacer.isEnabled(this)) on.add("auto")
+        if (Engine.prefs(this).getBoolean("vmouse_enabled", false)) on.add("vmouse")
 
         val allT = txt("OPTIMIZE SEMUA", 11f, Color.WHITE, true)
         val allBtn = LinearLayout(this).apply {
@@ -212,6 +294,65 @@ class FloatingService : Service() {
                 cell("shot", "Layar", false) { shot() },
                 cell("app", "Buka", false) { startActivity(Intent(me, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
                 View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
+            addView(row(
+                cell("auto", "Auto FPS", true) { FramePacer.setEnabled(me, it) },
+                cell("vmouse", "Mouse", true) { enabled ->
+                    Engine.prefs(me).edit().putBoolean("vmouse_enabled", enabled).apply()
+                    if (enabled) { ensurePointer(); Engine.say("Virtual Mouse aktif • gerakkan lewat touchpad") }
+                    else { removePointer(); Engine.say("Virtual Mouse dimatikan") }
+                },
+                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) },
+                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
+            addView(sec("VIRTUAL MOUSE • TOUCHPAD"))
+            val pad = FrameLayout(me).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(82), 1.25f).apply { topMargin = dp(6); rightMargin = dp(6) }
+                background = grad(14, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x66FFFFFF) }
+                addView(txt("DRAG TO MOVE", 10f, LIGHT, true).apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER })
+                var lastX = 0f; var lastY = 0f
+                setOnTouchListener { _, e ->
+                    when (e.action) {
+                        MotionEvent.ACTION_DOWN -> { lastX = e.rawX; lastY = e.rawY; true }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = e.rawX - lastX; val dy = e.rawY - lastY
+                            lastX = e.rawX; lastY = e.rawY
+                            if (on.contains("vmouse")) {
+                                val speed = Engine.prefs(me).getFloat("mk_VIRTUAL MOUSE SUPER FAST", 1f).coerceIn(0.25f, 2f) * 2.6f
+                                val oldX = mouseX; val oldY = mouseY
+                                movePointer(dx * speed, dy * speed)
+                                val now = SystemClock.uptimeMillis()
+                                if (now - lastMouseDispatch >= 55 && (oldX != mouseX || oldY != mouseY)) {
+                                    val sx = oldX.coerceAtLeast(0); val sy = oldY.coerceAtLeast(0)
+                                    val ex = mouseX; val ey = mouseY
+                                    lastMouseDispatch = now
+                                    injectMouse("input swipe $sx $sy $ex $ey 55")
+                                }
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                        else -> true
+                    }
+                }
+            }
+            val mouseButtons = LinearLayout(me).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, dp(82), 1f).apply { topMargin = dp(6) }
+                fun key(label: String, action: () -> Unit) {
+                    addView(txt(label, 10f, Color.WHITE, true).apply {
+                        gravity = Gravity.CENTER; background = grad(10, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x55FFFFFF) }
+                        layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(3) }
+                        setOnClickListener { pop(); action() }
+                    })
+                }
+                key("KLIK") { injectMouse("input tap $mouseX $mouseY") }
+                key("TAHAN") { injectMouse("input swipe $mouseX $mouseY $mouseX $mouseY 650") }
+            }
+            addView(row(pad, mouseButtons))
+            addView(row(
+                chipCell("Scroll", "↑") { injectMouse("input swipe $mouseX $mouseY $mouseX ${(mouseY - dp(180)).coerceAtLeast(0)} 230") },
+                chipCell("Scroll", "↓") { injectMouse("input swipe $mouseX $mouseY $mouseX ${(mouseY + dp(180)).coerceAtMost(screen().height() - 1)} 230") },
+                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) },
+                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
             addView(sec("MAKRO"))
             addView(row(
                 cell("mk", "Makro", true) { if (it) Macro.start(me) else Macro.stop() },
@@ -230,6 +371,18 @@ class FloatingService : Service() {
                     val v = spdVals[(cur + 1) % spdVals.size]
                     Engine.prefs(me).edit().putFloat("mk_speed", v).apply(); t.text = "${v}x"
                 }))
+            addView(sec("ASISTEN TRIGGER"))
+            addView(row(
+                cell("trig1", Engine.prefs(me).getString("trigger_1_name", "TRIGGER 1") ?: "TRIGGER 1", false) {
+                    Macro.runSlot(me, Engine.prefs(me).getInt("trigger_1_slot", 1))
+                },
+                cell("trig2", Engine.prefs(me).getString("trigger_2_name", "TRIGGER 2") ?: "TRIGGER 2", false) {
+                    Macro.runSlot(me, Engine.prefs(me).getInt("trigger_2_slot", 2))
+                },
+                cell("trig3", Engine.prefs(me).getString("trigger_3_name", "TRIGGER 3") ?: "TRIGGER 3", false) {
+                    Macro.runSlot(me, Engine.prefs(me).getInt("trigger_3_slot", 3))
+                },
+                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
         }
         val sc = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
@@ -247,8 +400,10 @@ class FloatingService : Service() {
                 txt("⇄", 14f, CY, true).apply { setPadding(dp(8), dp(2), dp(8), dp(2)); setOnClickListener { flip() } },
                 txt("✕", 13f, CY, true).apply { setPadding(dp(8), dp(2), dp(2), dp(2)); setOnClickListener { stopSelf() } }
             ).apply { gravity = Gravity.CENTER_VERTICAL })
-            addView(row(stat("fps", "FPS", CY), stat("gpu", "GPU", 0xFFC4C8CF.toInt()), stat("cpu", "CPU", GOLD),
-                stat("ping", "PING ms", Color.WHITE), stat("bat", "BAT", Color.WHITE)).apply { setPadding(0, dp(8), 0, 0) })
+            addView(row(stat("fps", "GAME FPS", CY), stat("gpu", "GPU", 0xFFC4C8CF.toInt()), stat("cpu", "CPU", GOLD),
+                stat("bat", "BAT", Color.WHITE)).apply { setPadding(0, dp(8), 0, 0) })
+            addView(row(stat("therm", "THERM", Color.WHITE), stat("mode", "MODE", Color.WHITE),
+                stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(5), 0, 0) })
             addView(seg)
             addView(allBtn)
             addView(res)
@@ -272,7 +427,7 @@ class FloatingService : Service() {
         }
         val handle = FrameLayout(this).apply { addView(bar); alpha = 0.9f }
         fun skinHandle() {
-            bar.layoutParams = FrameLayout.LayoutParams(dp(5), dp(48),
+            bar.layoutParams = FrameLayout.LayoutParams(dp(7), dp(72),
                 (if (rightSide) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL)
         }
 
@@ -312,7 +467,7 @@ class FloatingService : Service() {
                 placeHandle(); placePanel(); body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = dx0
                 body.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
                 handle.animate().alpha(1f).setDuration(100).start()
-                frames = 0; n = 0; Choreographer.getInstance().postFrameCallback(fcb); h.post(tick)
+                n = 0; poll()
             } else {
                 body.animate().alpha(0f).translationX(dx0).setDuration(150).withEndAction { if (!open) body.visibility = View.GONE }.start()
                 scheduleFade()
@@ -331,16 +486,22 @@ class FloatingService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - dX; val dy = e.rawY - dY
                     val inward = if (rightSide) -dx else dx
-                    if (!swiped && !moved && abs(dx) > abs(dy) && abs(dx) > dp(16)) {
+                    if (!swiped && !moved && abs(dx) > abs(dy) && abs(dx) > swipeThreshold) {
                         swiped = true
-                        if (inward > 0 && !open) togglePanel() else if (inward < 0 && open) togglePanel()
+                        if (inward > 0 && !open) togglePanel() else if (inward < 0 && open && swipeClose) togglePanel()
                     } else if (!swiped && abs(dy) > dp(8)) {
                         moved = true
                         hl.y = (sY + dy).toInt().coerceIn(0, maxOf(0, screen().height() - HH))
                         wm.updateViewLayout(handle, hl); if (open) placePanel()
                     }
                 }
-                MotionEvent.ACTION_UP -> { if (!moved && !swiped) togglePanel(); scheduleFade() }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved && !swiped) when (tapAction) {
+                        "toggle" -> togglePanel()
+                        "open" -> if (!open) togglePanel()
+                    }
+                    scheduleFade()
+                }
                 MotionEvent.ACTION_CANCEL -> scheduleFade()
             }
             true
@@ -357,18 +518,20 @@ class FloatingService : Service() {
         skinHandle(); placeHandle(); placePanel()
         wm.addView(body, pp); wm.addView(handle, hl)
         bubble = handle; panel = body
+        if (on.contains("vmouse")) ensurePointer()
         scheduleFade()
     }
 
     private fun shot() {
         if (!Engine.ready()) { Engine.say("Shizuku belum aktif, screenshot gagal."); return }
-        panel?.visibility = View.INVISIBLE; bubble?.visibility = View.INVISIBLE
+        panel?.visibility = View.INVISIBLE; bubble?.visibility = View.INVISIBLE; pointer?.visibility = View.INVISIBLE
         h.postDelayed({
             thread {
                 val b = Engine.shot()
                 if (b != null && b.size > 1000) java.io.File(filesDir, "shot.png").writeBytes(b)
                 h.post {
                     panel?.visibility = if (open) View.VISIBLE else View.GONE; bubble?.visibility = View.VISIBLE
+                    pointer?.visibility = if (on.contains("vmouse")) View.VISIBLE else View.GONE
                     if (b != null && b.size > 1000) startActivity(Intent(this, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("tab", 4))
                     else Engine.say("Screenshot gagal, cek Shizuku.")
@@ -380,6 +543,7 @@ class FloatingService : Service() {
     override fun onDestroy() {
         open = false; Engine.listener = null; Macro.stop()
         h.removeCallbacksAndMessages(null)
+        try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         bubble?.let { wm.removeView(it) }; panel?.let { wm.removeView(it) }
         super.onDestroy()
     }

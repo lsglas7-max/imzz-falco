@@ -1,9 +1,12 @@
 package com.imzyy.kosmikturbox
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.provider.Settings
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -41,6 +44,7 @@ object Macro {
     fun slot(c: Context) = Engine.prefs(c).getInt("mk_slot", 1).coerceIn(1, 3)
     private fun key(n: Int) = if (n == 1) "macro" else "macro$n"
     fun setSlot(c: Context, n: Int) { stop(); Engine.prefs(c).edit().putInt("mk_slot", n).apply(); load(c) }
+    fun runSlot(c: Context, n: Int) { setSlot(c, n.coerceIn(1, 3)); start(c) }
 
     fun load(c: Context) {
         steps.clear()
@@ -61,6 +65,9 @@ object Macro {
         val d = (s.p / sp).toInt().coerceAtLeast(30)
         return when (s.t) {
             "TAP" -> "$ic tap $x $y"
+            "DOUBLE" -> "$ic tap $x $y\nsleep ${sec(s.p / sp.toDouble())}\n$ic tap $x $y"
+            "MULTI" -> List(s.p.coerceIn(2, 10)) { "$ic tap $x $y" }
+                .joinToString("\nsleep ${sec(70.0 / sp.toDouble())}\n")
             "TAHAN" -> "$ic swipe $x $y $x $y $d"
             "GESER" -> "$ic swipe $x $y ${jit(s.x2, j)} ${jit(s.y2, j)} $d"
             "SPAM" -> {
@@ -71,6 +78,7 @@ object Macro {
                     "(" + List(cnt) { "$ic tap ${jit(s.x, j)} ${jit(s.y, j)}" }.joinToString("; ") + ") &"
                 } + "\nwait"
             }
+            "TUNGGU" -> "sleep ${sec(s.p / sp.toDouble())}"
             else -> "sleep ${sec(s.p / sp.toDouble())}"
         }
     }
@@ -210,17 +218,17 @@ object Macro {
 
     Kartu("Tombol Makro (tambah sesuka lu)") {
         FlowRow {
-            listOf("TAP", "TAHAN", "GESER", "SPAM", "TUNGGU").forEach { t ->
+            listOf("TAP", "DOUBLE", "MULTI", "TAHAN", "GESER", "SPAM", "TUNGGU").forEach { t ->
                 Tombol(t, type == t) {
                     type = t; pend = null
-                    par = when (t) { "TAHAN" -> 500f; "GESER" -> 300f; "SPAM" -> 10f; "TUNGGU" -> 500f; else -> 0f }
+                    par = when (t) { "DOUBLE" -> 100f; "MULTI" -> 3f; "TAHAN" -> 500f; "GESER" -> 300f; "SPAM" -> 10f; "TUNGGU" -> 500f; else -> 0f }
                 }
             }
         }
         if (type != "TAP") {
-            val lab = when (type) { "TAHAN" -> "Lama tahan"; "GESER" -> "Durasi geser"; "SPAM" -> "Jumlah tap"; else -> "Lama tunggu" }
+            val lab = when (type) { "DOUBLE" -> "Jeda ketuk kedua"; "MULTI" -> "Jumlah ketukan"; "TAHAN" -> "Lama tahan"; "GESER" -> "Durasi geser"; "SPAM" -> "Jumlah tap"; else -> "Lama tunggu" }
             Text("$lab: ${par.toInt()}" + if (type == "SPAM") "x" else " ms", color = TX, fontSize = 13.sp)
-            Slider(par, { par = it }, valueRange = when (type) { "TAHAN" -> 100f..3000f; "GESER" -> 100f..1500f; "SPAM" -> 2f..50f; else -> 50f..3000f })
+            Slider(par, { par = it }, valueRange = when (type) { "DOUBLE" -> 40f..500f; "MULTI" -> 2f..10f; "TAHAN" -> 100f..3000f; "GESER" -> 100f..1500f; "SPAM" -> 2f..50f; else -> 50f..3000f })
         }
         if (type == "TUNGGU") Tombol("Tambah jeda", true) { add(0, 0) }
         else Text(if (type == "GESER") "Tap titik awal, lalu titik akhir di gambar." else "Tap gambar buat nambah titik.", color = TX, fontSize = 11.sp)
@@ -228,6 +236,36 @@ object Macro {
 
     Kartu("Slot Makro • simpan sampai 3 racikan") {
         FlowRow { (1..3).forEach { n -> Tombol("Slot $n", slot == n) { slot = n; Macro.setSlot(c, n); pend = null } } }
+    }
+
+    Kartu("ASISTEN TRIGGER • tombol cepat") {
+        Text("Atur nama tombol dan slot racikan. Tombol ini akan muncul langsung di panel swipe.", color = TX, fontSize = 11.sp)
+        (1..3).forEach { n ->
+            var label by remember(n) { mutableStateOf(Engine.prefs(c).getString("trigger_${n}_name", "TRIGGER $n") ?: "TRIGGER $n") }
+            var target by remember(n) { mutableStateOf(Engine.prefs(c).getInt("trigger_${n}_slot", n).coerceIn(1, 3)) }
+            OutlinedTextField(
+                value = label,
+                onValueChange = { label = it.take(12); Engine.prefs(c).edit().putString("trigger_${n}_name", label).apply() },
+                label = { Text("Nama tombol $n") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            FlowRow {
+                (1..3).forEach { s ->
+                    Tombol("Jalankan Slot $s", target == s) {
+                        target = s
+                        Engine.prefs(c).edit().putInt("trigger_${n}_slot", s).apply()
+                    }
+                }
+            }
+        }
+        Tombol("Terapkan Trigger ke Panel", true) {
+            if (Settings.canDrawOverlays(c)) {
+                c.startForegroundService(Intent(c, FloatingService::class.java).setAction(FloatingService.ACTION_REBUILD))
+                Engine.say("Nama dan slot trigger diterapkan ke panel")
+            } else Toast.makeText(c, "Aktifkan izin tampil di atas aplikasi dulu", Toast.LENGTH_LONG).show()
+        }
+        Text("Ketuk tombol trigger di floating panel untuk menjalankan slot yang dipilih. Pastikan Shizuku aktif.", color = DIM, fontSize = 10.sp)
     }
 
     Kartu("Urutan Makro (${Macro.steps.size}) • tap baris buat hapus") {
