@@ -132,14 +132,14 @@ object Macro {
                 Macro.steps.forEach { s ->
                     if (s.t != "TUNGGU") {
                         val o = Offset(px(s.x), py(s.y))
-                        if (s.t == "GESER") drawLine(Color(0xFFFFD27A), o, Offset(px(s.x2), py(s.y2)), 4f)
-                        drawCircle(Color(0xFF8B5CFF), 22f, o); drawCircle(Color(0xFF39E6FF), 22f, o, style = Stroke(3f))
+                        if (s.t == "GESER") drawLine(Color.White, o, Offset(px(s.x2), py(s.y2)), 4f)
+                        drawCircle(Color(0xFF1C1D21), 22f, o); drawCircle(Color.White, 22f, o, style = Stroke(3f))
                     }
                 }
                 pend?.let { drawCircle(Color.White, 16f, Offset(px(it.first), py(it.second))) }
                 val a = d0; val e = d1
                 if (cropMode && a != null && e != null)
-                    drawRect(Color(0xFF39E6FF), Offset(minOf(a.x, e.x), minOf(a.y, e.y)),
+                    drawRect(Color.White, Offset(minOf(a.x, e.x), minOf(a.y, e.y)),
                         Size(Math.abs(a.x - e.x), Math.abs(a.y - e.y)), style = Stroke(4f))
             }
             if (cropMode) FlowRow {

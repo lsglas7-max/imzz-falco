@@ -40,14 +40,16 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 
-val BG = Color(0xFF070A1A); val CARD = Color(0xFF111936); val CY = Color(0xFF39E6FF)
-val VI = Color(0xFF8B5CFF); val TX = Color(0xFFE8EEFF)
+val BG = Color(0xFF050506); val CARD = Color(0xFF141416); val SILVER = Color(0xFFE6E8EC)
+val INK = Color(0xFF0B0B0D); val TX = Color(0xFFF2F3F5)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.statusBarColor = 0xFF070A1A.toInt(); window.navigationBarColor = 0xFF070A1A.toInt()
+        window.statusBarColor = 0xFF050506.toInt(); window.navigationBarColor = 0xFF050506.toInt()
         setContent { App() }
     }
 }
@@ -62,20 +64,25 @@ class MainActivity : ComponentActivity() {
     var modeSel by remember { mutableStateOf(Engine.prefs(c).getInt("mode", 1)) }
     var grafSel by remember { mutableStateOf("Standar") }
     var fontIdx by remember { mutableStateOf(Fonts.idx(c)) }
+    var dockH by remember { mutableStateOf(0) }
+    val dockDp = with(LocalDensity.current) { dockH.toDp() }
+    val scroll = rememberScrollState()
+    LaunchedEffect(tab) { scroll.scrollTo(0) }
     DisposableEffect(Unit) {
         val l = Shizuku.OnRequestPermissionResultListener { _, r -> ok = r == android.content.pm.PackageManager.PERMISSION_GRANTED }
         try { Shizuku.addRequestPermissionResultListener(l) } catch (_: Throwable) {}
         onDispose { try { Shizuku.removeRequestPermissionResultListener(l) } catch (_: Throwable) {} }
     }
-    MaterialTheme(colorScheme = darkColorScheme(primary = VI, background = BG)) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = SILVER, onPrimary = INK, secondary = STEEL,
+        background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF3A3C41))) {
         CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.merge(Fonts.style(fontIdx))) {
             Box(Modifier.fillMaxSize()) {
                 Aurora()
-                Column(Modifier.fillMaxSize().padding(horizontal = 9.dp).verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 9.dp).verticalScroll(scroll)) {
                     Column(Modifier.padding(start = 6.dp, top = 12.dp, bottom = 8.dp)) {
                         Text("KOSMIK TURBOX", style = LocalTextStyle.current.copy(
-                            brush = Brush.horizontalGradient(listOf(Color.White, CY, VI)), fontSize = 28.sp, fontWeight = FontWeight.Black))
-                        Text("GAME TURBO • BY IMZYY LITE", color = GOLD, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            brush = Brush.horizontalGradient(listOf(Color.White, Color(0xFFC9CDD3), Color(0xFF7F858E))), fontSize = 28.sp, fontWeight = FontWeight.Black))
+                        Text("GAME TURBO • BY IMZYY LITE", color = DIM, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     }
                     Crossfade(tab, animationSpec = tween(260), label = "tab") { t ->
                         Column {
@@ -96,25 +103,25 @@ class MainActivity : ComponentActivity() {
                                             } catch (e: Throwable) { Toast.makeText(c, "Shizuku nggak kedeteksi", Toast.LENGTH_SHORT).show() }
                                         }
                                     }
-                                    Row(Modifier.fillMaxWidth().height(236.dp)) {
-                                        Kartu("HP Kamu", Modifier.weight(1.1f).fillMaxHeight()) {
-                                            Text(Build.MANUFACTURER.uppercase(), color = TX, fontWeight = FontWeight.Black, fontSize = 20.sp)
-                                            Text("${Build.MODEL} • Android ${Build.VERSION.RELEASE}", color = DIM, fontSize = 11.sp)
-                                            Spacer(Modifier.height(10.dp))
-                                            FlowRow {
-                                                Tombol("Samsung", brand == "samsung") { brand = "samsung"; Engine.prefs(c).edit().putString("brand", "samsung").apply() }
-                                                Tombol("HP Lain", brand == "lain") { brand = "lain"; Engine.prefs(c).edit().putString("brand", "lain").apply() }
-                                                Tombol("Auto") { Engine.prefs(c).edit().putString("brand", "auto").apply(); brand = Engine.brand(c) }
-                                                Tombol("Terapkan") { Engine.opsiHp(c) }
-                                            }
+                                    Kartu("HP Kamu") {
+                                        Text(Build.MANUFACTURER.uppercase(), color = TX, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                                        Text("${Build.MODEL} • Android ${Build.VERSION.RELEASE}", color = DIM, fontSize = 11.sp)
+                                        Spacer(Modifier.height(10.dp))
+                                        FlowRow {
+                                            Tombol("Samsung", brand == "samsung") { brand = "samsung"; Engine.prefs(c).edit().putString("brand", "samsung").apply() }
+                                            Tombol("HP Lain", brand == "lain") { brand = "lain"; Engine.prefs(c).edit().putString("brand", "lain").apply() }
+                                            Tombol("Auto") { Engine.prefs(c).edit().putString("brand", "auto").apply(); brand = Engine.brand(c) }
+                                            Tombol("Terapkan") { Engine.opsiHp(c) }
                                         }
-                                        Kartu("Font", Modifier.weight(1f).fillMaxHeight()) {
+                                    }
+                                    Kartu("Font") {
+                                        FlowRow {
                                             Fonts.names.forEachIndexed { i, n ->
                                                 Tombol(n, fontIdx == i, Fonts.style(i)) { fontIdx = i; Engine.prefs(c).edit().putInt("font", i).apply() }
                                             }
                                         }
                                     }
-                                    Row(Modifier.fillMaxWidth().height(112.dp)) {
+                                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                                         Tile("RAM", "Bersihin memori", Modifier.weight(1f).fillMaxHeight()) { Engine.bersihkan() }
                                         Tile("COOL", "Pendingin", Modifier.weight(1f).fillMaxHeight()) { Engine.pendingin(c) }
                                         Tile("FLOAT", "Sidebar", Modifier.weight(1f).fillMaxHeight()) {
@@ -138,7 +145,7 @@ class MainActivity : ComponentActivity() {
                         Kartu("Game Terdeteksi (${games.size})") {
                             if (games.isEmpty()) Text("Belum ada game kedeteksi.", color = TX)
                             games.forEach { (n, p) ->
-                                Text((if (p == pkg) "▶ " else "• ") + n + "\n   $p", color = if (p == pkg) CY else TX, fontSize = 13.sp,
+                                Text((if (p == pkg) "▶ " else "• ") + n + "\n   $p", color = if (p == pkg) Color.White else STEEL, fontSize = 13.sp,
                                     modifier = Modifier.fillMaxWidth().clickable { pkg = p; Engine.prefs(c).edit().putString("pkg", p).apply() }.padding(vertical = 6.dp))
                             }
                         }
@@ -172,9 +179,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Kartu("Log") { Text(Engine.log.value, color = TX, fontSize = 12.sp) }
-                    Spacer(Modifier.height(104.dp))
+                    Spacer(Modifier.height(dockDp + 8.dp))
                 }
-                Dock(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
+                Dock(tab, Modifier.align(Alignment.BottomCenter).onSizeChanged { dockH = it.height }) { tab = it }
             }
         }
     }
@@ -182,13 +189,13 @@ class MainActivity : ComponentActivity() {
 
 fun scene(w: Int, h: Int): Bitmap {
     val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val cv = Canvas(b); val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    p.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0xFF1B1464.toInt(), 0xFFFF7A59.toInt(), Shader.TileMode.CLAMP)
+    p.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0xFF15161A.toInt(), 0xFF8A8F98.toInt(), Shader.TileMode.CLAMP)
     cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
-    p.color = 0xFFFFE08A.toInt(); cv.drawCircle(w * .7f, h * .4f, h * .16f, p)
-    p.color = 0xFF2A1A5E.toInt(); val path = Path(); path.moveTo(0f, h.toFloat()); path.lineTo(0f, h * .7f)
+    p.color = 0xFFF2F3F5.toInt(); cv.drawCircle(w * .7f, h * .4f, h * .16f, p)
+    p.color = 0xFF24262B.toInt(); val path = Path(); path.moveTo(0f, h.toFloat()); path.lineTo(0f, h * .7f)
     path.lineTo(w * .3f, h * .5f); path.lineTo(w * .55f, h * .72f); path.lineTo(w * .8f, h * .55f); path.lineTo(w.toFloat(), h * .7f)
     path.lineTo(w.toFloat(), h.toFloat()); path.close(); cv.drawPath(path, p)
-    p.color = 0xFF39E6FF.toInt(); p.strokeWidth = h / 90f
+    p.color = 0xFFD0D3D8.toInt(); p.strokeWidth = h / 90f
     for (i in 0..14) cv.drawLine(0f, h * .78f + i * h * .015f, w.toFloat(), h * .78f + i * h * .015f, p)
     return b
 }

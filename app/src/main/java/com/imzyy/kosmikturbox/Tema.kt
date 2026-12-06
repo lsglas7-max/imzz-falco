@@ -18,10 +18,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -29,9 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
+import kotlin.math.abs
 
-val DIM = Color(0xFF8C96B8)
-val GOLD = Color(0xFFFFD27A)
+// Palet Game Turbo: hitam grafit, abu baja, putih perak. Tanpa ungu.
+val DIM = Color(0xFF9A9EA6)
+val STEEL = Color(0xFFB4B8BF)
 
 object Fonts {
     val names = listOf("Poppins", "Rajdhani", "Bungee", "Minecraft")
@@ -51,29 +64,29 @@ object Fonts {
     fun style(i: Int) = TextStyle(fontFamily = family(i), fontWeight = FontWeight.Medium)
 }
 
-fun Modifier.glass(r: Int = 22, base: Color = Color(0x66101840)): Modifier {
+fun Modifier.glass(r: Int = 22, base: Color = Color(0x99111113)): Modifier {
     val s = RoundedCornerShape(r.dp)
     return this.clip(s).background(base)
-        .background(Brush.linearGradient(listOf(Color(0x2EFFFFFF), Color(0x0AFFFFFF))))
-        .border(1.dp, Brush.linearGradient(listOf(Color(0x80FFFFFF), Color(0x0FFFFFFF), Color(0x6639E6FF))), s)
+        .background(Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x08FFFFFF), Color(0x0DFFFFFF))))
+        .border(1.dp, Brush.linearGradient(listOf(Color(0x66FFFFFF), Color(0x0FFFFFFF), Color(0x33FFFFFF))), s)
 }
 
 @Composable fun Aurora() {
     val t by rememberInfiniteTransition(label = "a").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "t")
+        0f, 1f, infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse), label = "t")
     Canvas(Modifier.fillMaxSize()) {
         drawRect(BG)
         fun orb(c: Color, cx: Float, cy: Float, r: Float) =
             drawRect(Brush.radialGradient(listOf(c, Color.Transparent), Offset(cx, cy), r))
-        orb(Color(0x778B5CFF), size.width * (0.1f + 0.5f * t), size.height * 0.12f, size.width * 0.9f)
-        orb(Color(0x5539E6FF), size.width * (0.95f - 0.4f * t), size.height * 0.55f, size.width * 0.8f)
-        orb(Color(0x55FF4FA3), size.width * 0.2f, size.height * (0.95f - 0.25f * t), size.width * 0.8f)
+        orb(Color(0x2EFFFFFF), size.width * (0.1f + 0.6f * t), size.height * 0.08f, size.width * 0.95f)
+        orb(Color(0x1FB4B8BF), size.width * (0.95f - 0.5f * t), size.height * 0.55f, size.width * 0.85f)
+        orb(Color(0x18FFFFFF), size.width * 0.2f, size.height * (0.98f - 0.3f * t), size.width * 0.8f)
     }
 }
 
 @Composable fun Kartu(judul: String, mod: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(mod.fillMaxWidth().padding(5.dp).glass(22).padding(16.dp)) {
-        Text(judul, color = CY, fontWeight = FontWeight.Black, fontSize = 13.sp, letterSpacing = 0.5.sp)
+        Text(judul, color = SILVER, fontWeight = FontWeight.Black, fontSize = 13.sp, letterSpacing = 0.5.sp)
         Spacer(Modifier.height(10.dp)); content()
     }
 }
@@ -86,11 +99,11 @@ fun Modifier.glass(r: Int = 22, base: Color = Color(0x66101840)): Modifier {
     val s = RoundedCornerShape(14.dp)
     Box(Modifier.padding(end = 6.dp, bottom = 6.dp).graphicsLayer { scaleX = sc; scaleY = sc }.clip(s)
         .background(Color(0x1AFFFFFF))
-        .background(Brush.horizontalGradient(listOf(VI.copy(alpha = a), Color(0xFF2D7BFF).copy(alpha = a))))
-        .border(1.dp, Color.White.copy(alpha = 0.12f + 0.3f * a), s)
+        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = a), Color(0xFFB4B8BF).copy(alpha = a))))
+        .border(1.dp, Color.White.copy(alpha = 0.14f + 0.4f * a), s)
         .clickable(interactionSource = ip, indication = null) { f() }
         .padding(horizontal = 14.dp, vertical = 9.dp)) {
-        Text(t, color = TX, fontSize = 13.sp, fontWeight = FontWeight.Bold, style = LocalTextStyle.current.merge(st))
+        Text(t, color = lerp(TX, INK, a), fontSize = 13.sp, fontWeight = FontWeight.Bold, style = LocalTextStyle.current.merge(st))
     }
 }
 
@@ -99,23 +112,130 @@ fun Modifier.glass(r: Int = 22, base: Color = Color(0x66101840)): Modifier {
     val pr by ip.collectIsPressedAsState()
     val sc by animateFloatAsState(if (pr) 0.94f else 1f, spring(dampingRatio = 0.6f), label = "t")
     Box(mod.padding(5.dp).graphicsLayer { scaleX = sc; scaleY = sc }.glass(22)
-        .clickable(interactionSource = ip, indication = null) { f() }.padding(14.dp)) {
+        .clickable(interactionSource = ip, indication = null) { f() }
+        .heightIn(min = 96.dp).padding(14.dp)) {
         Column(Modifier.align(Alignment.BottomStart)) {
             Text(big, color = TX, fontWeight = FontWeight.Black, fontSize = 20.sp)
             Text(sub, color = DIM, fontSize = 11.sp)
         }
-        Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(CY, CircleShape))
+        Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(SILVER, CircleShape))
     }
 }
 
+// ---------- NAVBAR LIQUID GLASS ----------
+
+private val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu")
+
+@Composable private fun TabIcon(i: Int, col: Color, mod: Modifier = Modifier) {
+    Canvas(mod) {
+        val w = size.width; val h = size.height
+        val st = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (i) {
+            0 -> {
+                val p = Path().apply {
+                    moveTo(w * 0.12f, h * 0.5f); lineTo(w * 0.5f, h * 0.15f); lineTo(w * 0.88f, h * 0.5f)
+                    moveTo(w * 0.24f, h * 0.44f); lineTo(w * 0.24f, h * 0.85f)
+                    lineTo(w * 0.76f, h * 0.85f); lineTo(w * 0.76f, h * 0.44f)
+                }
+                drawPath(p, col, style = st)
+            }
+            1 -> {
+                drawRoundRect(col, Offset(w * 0.08f, h * 0.28f), Size(w * 0.84f, h * 0.48f), CornerRadius(w * 0.24f), style = st)
+                drawLine(col, Offset(w * 0.28f, h * 0.52f), Offset(w * 0.44f, h * 0.52f), st.width, StrokeCap.Round)
+                drawLine(col, Offset(w * 0.36f, h * 0.44f), Offset(w * 0.36f, h * 0.6f), st.width, StrokeCap.Round)
+                drawCircle(col, w * 0.05f, Offset(w * 0.66f, h * 0.47f))
+                drawCircle(col, w * 0.05f, Offset(w * 0.78f, h * 0.57f))
+            }
+            2 -> {
+                val ys = listOf(0.25f, 0.5f, 0.75f); val xs = listOf(0.64f, 0.34f, 0.7f)
+                ys.forEachIndexed { k, y ->
+                    drawLine(col, Offset(w * 0.1f, h * y), Offset(w * 0.9f, h * y), st.width, StrokeCap.Round)
+                    drawCircle(col, w * 0.1f, Offset(w * xs[k], h * y))
+                }
+            }
+            3 -> {
+                val p = Path().apply {
+                    moveTo(w * 0.26f, h * 0.14f); lineTo(w * 0.26f, h * 0.8f); lineTo(w * 0.44f, h * 0.64f)
+                    lineTo(w * 0.58f, h * 0.9f); lineTo(w * 0.7f, h * 0.84f); lineTo(w * 0.56f, h * 0.58f)
+                    lineTo(w * 0.8f, h * 0.56f); close()
+                }
+                drawPath(p, col, style = st)
+            }
+            else -> {
+                drawCircle(col, w * 0.4f, Offset(w * 0.5f, h * 0.5f), style = st)
+                drawLine(col, Offset(w * 0.5f, h * 0.46f), Offset(w * 0.5f, h * 0.68f), st.width, StrokeCap.Round)
+                drawCircle(col, w * 0.05f, Offset(w * 0.5f, h * 0.32f))
+            }
+        }
+    }
+}
+
+// Badan kaca, kilau yang berjalan, lensa indikator yang mengalir antar tab, dan rim berkilau.
+private fun DrawScope.glassDock(pos: Float, target: Int, n: Int, sweep: Float) {
+    val w = size.width; val h = size.height; val r = h / 2f
+    val rr = CornerRadius(r, r)
+    val outline = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, r, r)) }
+
+    drawRoundRect(Brush.verticalGradient(listOf(Color(0xE0303136), Color(0xF00E0E10))), size = size, cornerRadius = rr)
+
+    clipPath(outline) {
+        // kilau diagonal yang terus berjalan
+        val bw = w * 0.16f
+        val cx = -w * 0.25f + w * 1.5f * sweep
+        drawRect(Brush.linearGradient(
+            listOf(Color.Transparent, Color(0x1EFFFFFF), Color(0x38FFFFFF), Color(0x1EFFFFFF), Color.Transparent),
+            start = Offset(cx - bw, 0f), end = Offset(cx + bw, h * 0.5f)))
+        // pantulan atas dan bayangan bawah
+        drawRect(Brush.verticalGradient(listOf(Color(0x30FFFFFF), Color(0x08FFFFFF), Color.Transparent), startY = 0f, endY = h * 0.6f))
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0x55000000)), startY = h * 0.55f, endY = h))
+
+        // lensa indikator: melar saat bergerak, lalu mengendap
+        val padX = 6.dp.toPx(); val padY = 6.dp.toPx()
+        val iw = (w - 2 * padX) / n
+        val dist = abs(pos - target).coerceAtMost(1f)
+        val pw = iw - 4.dp.toPx() + iw * 0.45f * dist
+        val left = padX + (pos + 0.5f) * iw - pw / 2f
+        val ph = h - 2 * padY
+        val prr = CornerRadius(ph / 2f, ph / 2f)
+        drawRoundRect(Brush.verticalGradient(listOf(Color(0x5CFFFFFF), Color(0x1AFFFFFF)), startY = padY, endY = padY + ph),
+            Offset(left, padY), Size(pw, ph), prr)
+        drawRoundRect(Brush.verticalGradient(listOf(Color(0x70FFFFFF), Color.Transparent), startY = padY, endY = padY + ph * 0.55f),
+            Offset(left + ph * 0.14f, padY + 2.dp.toPx()), Size(pw - ph * 0.28f, ph * 0.5f), CornerRadius(ph / 4f, ph / 4f))
+        drawRoundRect(Brush.linearGradient(listOf(Color(0xD9FFFFFF), Color(0x14FFFFFF), Color(0x70FFFFFF)),
+            start = Offset(left, padY), end = Offset(left + pw, padY + ph)),
+            Offset(left, padY), Size(pw, ph), prr, style = Stroke(1.2.dp.toPx()))
+    }
+
+    // rim kaca + garis specular di tepi atas
+    drawRoundRect(Brush.linearGradient(listOf(Color(0x99FFFFFF), Color(0x10FFFFFF), Color(0x40FFFFFF)),
+        start = Offset(0f, 0f), end = Offset(w, h)), size = size, cornerRadius = rr, style = Stroke(1.dp.toPx()))
+    drawLine(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xAAFFFFFF), Color.Transparent), startX = w * 0.12f, endX = w * 0.88f),
+        Offset(r, 1.5.dp.toPx()), Offset(w - r, 1.5.dp.toPx()), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
+}
+
 @Composable fun Dock(tab: Int, mod: Modifier, set: (Int) -> Unit) {
-    Row(mod.padding(horizontal = 14.dp, vertical = 12.dp).fillMaxWidth().glass(26, Color(0xE60B1230)).padding(5.dp)) {
-        listOf("Beranda", "Game", "Grafik", "Makro", "Bantu").forEachIndexed { i, t ->
-            val a by animateFloatAsState(if (tab == i) 1f else 0f, tween(260), label = "d")
-            Box(Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                .background(Brush.horizontalGradient(listOf(VI.copy(alpha = a), CY.copy(alpha = a * 0.8f))))
-                .clickable { set(i) }.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
-                Text(t, color = if (tab == i) Color.White else DIM, fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1)
+    val n = TABS.size
+    val pos = remember { Animatable(tab.toFloat()) }
+    LaunchedEffect(tab) { pos.animateTo(tab.toFloat(), spring(dampingRatio = 0.68f, stiffness = 300f)) }
+    val sweep = rememberInfiniteTransition(label = "sw").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(5600, easing = LinearEasing)), label = "sw")
+
+    Box(mod.fillMaxWidth()
+        .background(Brush.verticalGradient(listOf(Color.Transparent, BG.copy(alpha = 0.92f))))
+        .padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 12.dp)) {
+        Box(Modifier.fillMaxWidth().height(68.dp).drawBehind { glassDock(pos.value, tab, n, sweep.value) }.padding(horizontal = 6.dp)) {
+            Row(Modifier.fillMaxSize()) {
+                TABS.forEachIndexed { i, t ->
+                    val a by animateFloatAsState(if (tab == i) 1f else 0f, tween(240), label = "d")
+                    val col = lerp(DIM, Color.White, a)
+                    Column(Modifier.weight(1f).fillMaxHeight()
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { set(i) },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        TabIcon(i, col, Modifier.size(22.dp))
+                        Spacer(Modifier.height(3.dp))
+                        Text(t, color = col, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
     }

@@ -29,8 +29,9 @@ class FloatingService : Service() {
     private val cells = HashMap<String, TextView>()
     private val segs = ArrayList<TextView>()
 
-    private val VI = 0xFF8B5CFF.toInt(); private val CY = 0xFF39E6FF.toInt()
-    private val GOLD = 0xFFFFD27A.toInt(); private val DIM = 0xFF8C96B8.toInt()
+    // palet Game Turbo: grafit, abu baja, putih perak (tanpa ungu)
+    private val LIGHT = 0xFFF5F6F8.toInt(); private val SILV = 0xFFB4B8BF.toInt(); private val INK = 0xFF0B0B0D.toInt()
+    private val CY = 0xFFE6E8EC.toInt(); private val GOLD = 0xFFB4B8BF.toInt(); private val DIM = 0xFF9A9EA6.toInt()
 
     private val fcb = object : Choreographer.FrameCallback {
         override fun doFrame(t: Long) { frames++; if (open) Choreographer.getInstance().postFrameCallback(this) }
@@ -109,9 +110,10 @@ class FloatingService : Service() {
         val a = on.contains(id)
         cells[id]?.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            if (a) { colors = intArrayOf(VI, 0xFF2D7BFF.toInt()); setStroke(dp(2), CY) }
+            if (a) { colors = intArrayOf(LIGHT, SILV); setStroke(dp(2), 0xFFFFFFFF.toInt()) }
             else { setColor(0x2EFFFFFF); setStroke(dp(1), 0x33FFFFFF) }
         }
+        cells[id]?.setTextColor(if (a) INK else Color.WHITE)
     }
 
     private fun cell(id: String, ic: String, label: String, toggle: Boolean, f: (Boolean) -> Unit) = LinearLayout(this).apply {
@@ -133,8 +135,8 @@ class FloatingService : Service() {
 
     private fun selectSeg(i: Int) {
         segs.forEachIndexed { k, t ->
-            t.background = if (k == i) grad(12, VI, CY) else null
-            t.setTextColor(if (k == i) Color.WHITE else DIM)
+            t.background = if (k == i) grad(12, LIGHT, SILV) else null
+            t.setTextColor(if (k == i) INK else DIM)
         }
     }
 
@@ -157,14 +159,14 @@ class FloatingService : Service() {
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; minimumWidth = dp(300); setPadding(dp(14), dp(10), dp(14), dp(12))
-            background = LayerDrawable(arrayOf(grad(22, VI, CY), grad(21, 0xF2090D22.toInt(), 0xF2101640.toInt()))).apply {
+            background = LayerDrawable(arrayOf(grad(22, 0x99FFFFFF.toInt(), 0x22FFFFFF), grad(21, 0xF2101012.toInt(), 0xF21B1C1F.toInt()))).apply {
                 setLayerInset(1, dp(2), dp(2), dp(2), dp(2))
             }
             addView(row(
                 txt("KOSMIK TURBOX", 12f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
                 txt("By Imzyy Lite  ", 10f, GOLD),
                 txt("TUTUP", 10f, CY, true).apply { setOnClickListener { stopSelf() } }))
-            addView(row(stat("fps", "FPS", CY), stat("gpu", "GPU", VI), stat("cpu", "CPU", GOLD)).apply { setPadding(0, dp(8), 0, dp(4)) })
+            addView(row(stat("fps", "FPS", CY), stat("gpu", "GPU", 0xFFC4C8CF.toInt()), stat("cpu", "CPU", GOLD)).apply { setPadding(0, dp(8), 0, dp(4)) })
             addView(row(big("ping", "ms jaringan"), big("bat", "% baterai")))
             addView(sc.apply { (layoutParams as? LinearLayout.LayoutParams) })
             addView(row(
@@ -191,7 +193,7 @@ class FloatingService : Service() {
         val SW = dp(54)
         fun screen() = wm.currentWindowMetrics.bounds
         fun circle(fill: Int, st: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill); setStroke(dp(1), st) }
-        fun actv() = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(VI, 0xFF2D7BFF.toInt())).apply { shape = GradientDrawable.OVAL; setStroke(dp(1), CY) }
+        fun actv() = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(LIGHT, SILV)).apply { shape = GradientDrawable.OVAL; setStroke(dp(1), 0xFFFFFFFF.toInt()) }
         val sp = lp(0, dp(220)); val pp = lp(0, dp(220))
         fun isRight() = sp.x + SW / 2 > screen().width() / 2
         fun placePanel() {
@@ -219,8 +221,8 @@ class FloatingService : Service() {
             }
         }
         val grip = txt("KT", 14f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(VI, CY)).apply { shape = GradientDrawable.OVAL }
+            gravity = Gravity.CENTER; setTextColor(INK)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(LIGHT, SILV)).apply { shape = GradientDrawable.OVAL }
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
         }
         val modeBtn = mini(Engine.modes[Engine.prefs(this).getInt("mode", 1)].nama.take(3).uppercase()) { v ->
@@ -231,11 +233,12 @@ class FloatingService : Service() {
         val mkBtn = mini("MK") { v ->
             if (Macro.running) Macro.stop() else Macro.start(me)
             v.background = if (Macro.running) actv() else circle(0x33FFFFFF, 0x44FFFFFF)
+            v.setTextColor(if (Macro.running) INK else Color.WHITE)
         }
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; minimumWidth = SW
             setPadding(dp(7), dp(8), dp(7), dp(8))
-            background = grad(22, 0xDD0B1230.toInt(), 0xDD1A2254.toInt()).apply { setStroke(dp(1), 0x55FFFFFF) }
+            background = grad(22, 0xDD0E0E10.toInt(), 0xDD1E1F23.toInt()).apply { setStroke(dp(1), 0x55FFFFFF) }
             addView(grip); addView(modeBtn)
             addView(mini("RAM") { Engine.bersihkan() }); addView(mini("COOL") { Engine.pendingin(me) }); addView(mkBtn)
         }
