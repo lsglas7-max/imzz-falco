@@ -74,12 +74,10 @@ object Macro {
             "TAHAN" -> "$ic swipe $x $y $x $y $d"
             "GESER" -> "$ic swipe $x $y ${jit(s.x2, j)} ${jit(s.y2, j)} $d"
             "SPAM" -> {
-                // tap paralel di 4 jalur, jauh lebih rapat dibanding tap berurutan
-                val n = s.p.coerceIn(1, 50); val w = minOf(4, n)
-                (1..w).joinToString("\n") { k ->
-                    val cnt = n / w + (if (k <= n % w) 1 else 0)
-                    "(" + List(cnt) { "$ic tap ${jit(s.x, j)} ${jit(s.y, j)}" }.joinToString("; ") + ") &"
-                } + "\nwait"
+                // Stable sequential taps: avoid racing several input shell processes at once.
+                val n = s.p.coerceIn(1, 50)
+                List(n) { "$ic tap ${jit(s.x, j)} ${jit(s.y, j)}" }
+                    .joinToString("\nsleep ${sec(65.0 / sp.toDouble())}\n")
             }
             "TUNGGU" -> "sleep ${sec(s.p / sp.toDouble())}"
             else -> "sleep ${sec(s.p / sp.toDouble())}"
@@ -96,8 +94,25 @@ object Macro {
         if (running) return
         if (!Engine.ready()) { Engine.say("Shizuku belum aktif, makro nggak bisa jalan."); return }
         if (steps.isEmpty()) { Engine.say("Makro slot ${slot(c)} masih kosong. Racik dulu di sidebar atau tab Bantu."); return }
+        if (steps.size > 120) { Engine.say("Racikan terlalu panjang • batas 120 langkah per slot"); return }
+        val screen = try { c.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds } catch (_: Throwable) { null }
+        if (screen != null) {
+            val invalid = steps.indexOfFirst { step ->
+                when (step.t) {
+                    "TUNGGU" -> false
+                    "TAP", "DOUBLE", "MULTI", "SPAM", "TAHAN" -> step.x !in 0 until screen.width() || step.y !in 0 until screen.height()
+                    "GESER" -> step.x !in 0 until screen.width() || step.y !in 0 until screen.height() ||
+                        step.x2 !in 0 until screen.width() || step.y2 !in 0 until screen.height()
+                    else -> true
+                }
+            }
+            if (invalid >= 0) {
+                Engine.say("Langkah ${invalid + 1} di luar layar / jenis aksi tidak dikenal • edit koordinat dulu")
+                return
+            }
+        }
         val pr = Engine.prefs(c)
-        val loops = pr.getInt("mk_loop", 1); val gap = pr.getInt("mk_gap", 100)
+        val loops = pr.getInt("mk_loop", 1).coerceIn(0, 1000); val gap = pr.getInt("mk_gap", 100).coerceIn(0, 10000)
         val sp = pr.getFloat("mk_speed", 1f).coerceIn(0.25f, 4f)
         val j = pr.getInt("mk_jit", 0); val dl = pr.getInt("mk_delay", 0)
         val list = steps.toList(); val my = ++gen; running = true
@@ -122,7 +137,7 @@ object Macro {
 
     fun stop() {
         running = false; gen++
-        try { proc?.destroy() } catch (_: Throwable) {}
+        try { proc?.destroyForcibly() } catch (_: Throwable) { try { proc?.destroy() } catch (_: Throwable) {} }
         proc = null
     }
 }
@@ -161,6 +176,10 @@ object Macro {
     val ky = if (b == null || fromShot) 1f else (if (b.width > b.height) sm else big).toFloat() / b.height
 
     fun add(sx: Int, sy: Int) {
+        if (Macro.steps.size >= 120) {
+            Toast.makeText(c, "Maksimal 120 langkah per slot", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (type == "GESER") {
             val p0 = pend
             if (p0 == null) pend = sx to sy
@@ -174,7 +193,7 @@ object Macro {
             Tombol("Screenshot terakhir") { loadShot() }
             Tombol(if (cropMode) "Mode: CROP" else "Mode: TITIK", cropMode) { cropMode = !cropMode; d0 = null; d1 = null }
         }
-        Text("Ambil screenshot dari tombol SHOT di floating window, atau masukin gambar dari galeri.", color = TX, fontSize = 11.sp)
+        Text("Dari Imzyy: tekan SHOT dari sidebar saat game terbuka. Pilih jenis aksi, lalu tap titik pada screenshot. Untuk GESER, tap titik awal lalu titik akhir. Kalau belum ada screenshot, pakai editor koordinat manual di sidebar. Setiap slot menyimpan urutannya sendiri.", color = TX, fontSize = 11.sp)
         if (b == null) Text("Belum ada gambar.", color = TX) else {
             val img = remember(b) { b.asImageBitmap() }
             val cl = crop[0]; val ct = crop[1]; val cw = crop[2]; val chh = crop[3]

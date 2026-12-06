@@ -130,6 +130,15 @@ printf 'THERM:%s\n' "§{THERM:-NA}"
 """.trimIndent().replace('§', '$')
     }
 
+    /** Lightweight foreground-package probe used while external shortcut buttons are armed. */
+    fun foregroundPackageCommand(): String = """
+FOCUS=§(dumpsys activity activities 2>/dev/null | grep 'topResumedActivity' | grep -v 'null' | head -n 1)
+if [ -z "§FOCUS" ]; then FOCUS=§(dumpsys activity activities 2>/dev/null | grep 'mResumedActivity' | grep -v 'null' | head -n 1); fi
+if [ -z "§FOCUS" ]; then FOCUS=§(dumpsys window windows 2>/dev/null | grep 'mCurrentFocus' | head -n 1); fi
+APP=§(printf '%s\n' "§FOCUS" | grep -Eo '[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+/' | head -n 1 | cut -d/ -f1)
+printf 'FOREGROUND_PKG:%s\n' "§APP"
+""".trimIndent().replace('§', '$')
+
     fun stopCapture() {
         val shouldStop = synchronized(captureLock) {
             if (!timestatsStarted) false else { timestatsStarted = false; true }

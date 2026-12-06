@@ -23,7 +23,11 @@ import android.widget.*
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.cos
+import kotlin.math.PI
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -73,6 +77,7 @@ private class CursorGlyphView(context: android.content.Context) : View(context) 
 }
 
 private data class FloatingKeyControl(val name: String, val spec: String)
+private data class ExternalControl(val type: String, val label: String, val payload: String, val scope: String)
 private data class FloatingGameUsage(val packageName: String, val label: String, val millis: Long)
 private data class FloatingMenyalaUsage(val todayMillis: Long, val games: List<FloatingGameUsage>, val evolutionMillis: Long)
 
@@ -89,6 +94,7 @@ class FloatingService : Service() {
     private var macroEditorStatus: TextView? = null
     private var openPanelAction: (() -> Unit)? = null
     private var scrollMacroAction: (() -> Unit)? = null
+    private var scrollSectionAction: ((String) -> Unit)? = null
     private var toneGenerator: ToneGenerator? = null
     private val h = Handler(Looper.getMainLooper())
     private val displayManager by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
@@ -126,6 +132,23 @@ class FloatingService : Service() {
     private var menyalaCurrentSection = false
     private val menyalaPeriodButtons = LinkedHashMap<String, TextView>()
     private var macroStatus: TextView? = null
+    private val macroSlotViews = HashMap<Int, TextView>()
+    private var refreshMacroStepsAction: (() -> Unit)? = null
+    private var externalBar: LinearLayout? = null
+    private var externalBarLp: WindowManager.LayoutParams? = null
+    private var externalBarSignature = ""
+    private var externalToggleText: TextView? = null
+    private var refreshExternalRowsAction: (() -> Unit)? = null
+    private var refreshFloatingOptionsAction: (() -> Unit)? = null
+    private var foregroundPackage = ""
+    private var foregroundIsGame = false
+    private var foregroundPollPending = false
+    private var menyalaMotionAnimator: ValueAnimator? = null
+    private var menyalaGlowView: View? = null
+    private var menyalaGlowOuterView: View? = null
+    private var menyalaMotionParticles = emptyList<TextView>()
+    private var menyalaCurrentStage = 0
+    private var menyalaMotionStage = -1
     private val triggerLabelViews = HashMap<String, TextView>()
     private var open = false
     private var polling = false
@@ -159,7 +182,9 @@ class FloatingService : Service() {
                 if (on.contains("mk") && !Macro.running) { on.remove("mk"); style("mk") }
             }
             if (open && menyalaCurrentSection && SystemClock.elapsedRealtime() - menyalaRefreshAt >= 60_000L) refreshMenyalaData()
+            val externalArmed = externalControlsArmed()
             if (open || monitorOpen || FramePacer.isEnabled(this@FloatingService)) poll()
+            else if (externalArmed) pollForegroundOnly()
             else FrameMonitor.stopCapture()
             h.postDelayed(this, 1000)
         }
@@ -172,6 +197,9 @@ class FloatingService : Service() {
             monitorTexts["game"]?.text = "--"; monitorTexts["app"]?.text = "--"
             monitorTexts["cpu"]?.text = "--"; monitorTexts["gpu"]?.text = "--"
             monitorTexts["package"]?.text = "Shizuku belum diberi izin"
+            foregroundPackage = ""
+            foregroundIsGame = false
+            syncExternalControls()
             polling = false
             return
         }
@@ -216,7 +244,15 @@ class FloatingService : Service() {
                         monitorTexts["game"]?.text = "--"; monitorTexts["app"]?.text = "--"
                         monitorTexts["cpu"]?.text = "--"; monitorTexts["gpu"]?.text = "--"
                         monitorTexts["package"]?.text = "Monitor error: ${error.take(90)}"
+                        foregroundPackage = ""
+                        foregroundIsGame = false
+                        syncExternalControls()
                         return@post
+                    }
+                    if (appPackage.isNotBlank()) {
+                        foregroundPackage = appPackage
+                        foregroundIsGame = isGame
+                        syncExternalControls()
                     }
                     val gameFps = if (isGame) appFps else null
                     if (isGame && appPackage.isNotBlank() && appPackage != lastDetectedGamePackage) {
@@ -270,6 +306,261 @@ class FloatingService : Service() {
         }
     }
 
+    private fun externalControlsArmed(): Boolean =
+        Engine.prefs(this).getBoolean("external_controls_enabled", false) && readExternalControls().isNotEmpty()
+
+    private fun pollForegroundOnly() {
+        if (foregroundPollPending) return
+        if (!Engine.ready()) {
+            foregroundPackage = ""
+            foregroundIsGame = false
+            syncExternalControls()
+            return
+        }
+        foregroundPollPending = true
+        FrameMonitor.stopCapture()
+        thread {
+            val output = try { Engine.sh(FrameMonitor.foregroundPackageCommand()) } catch (_: Throwable) { "" }
+            val pkg = Regex("FOREGROUND_PKG:([A-Za-z0-9_.]+)").find(output)?.groupValues?.get(1).orEmpty()
+            h.post {
+                foregroundPackage = pkg
+                foregroundIsGame = pkg.isNotBlank() && Engine.isGamePackage(this@FloatingService, pkg)
+                syncExternalControls()
+                foregroundPollPending = false
+            }
+        }
+    }
+
+    private fun readExternalControls(): MutableList<ExternalControl> {
+        val raw = Engine.prefs(this).getString("external_controls", "") ?: ""
+        return raw.lineSequence().mapNotNull { line ->
+            val p = line.split("|", limit = 4)
+            if (p.size != 4) null else ExternalControl(p[0], p[1].take(18), p[2], p[3])
+        }.filter { item ->
+            item.label.isNotBlank() && item.scope in setOf("ALL", "GAME", "APPS") &&
+                ((item.type == "M" && item.payload.toIntOrNull() in 1..3) ||
+                 (item.type == "K" && validKeySpec(item.payload)) ||
+                 (item.type == "B" && item.payload == "bantu") ||
+                 (item.type == "S" && item.payload == "stop"))
+        }.take(12).toMutableList()
+    }
+
+    private fun saveExternalControls(items: List<ExternalControl>) {
+        val raw = items.take(12).joinToString("\n") { item ->
+            val label = item.label.replace("|", " ").replace("\n", " ").take(18)
+            "${item.type}|$label|${item.payload}|${item.scope}"
+        }
+        Engine.prefs(this).edit().putString("external_controls", raw).apply()
+        externalBarSignature = ""
+        syncExternalControls()
+    }
+
+    private fun targetScopeSpinner(prefKey: String): Spinner {
+        val values = arrayOf("GAME SAJA", "APP / UI HP SAJA", "SEMUA APLIKASI")
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@FloatingService, android.R.layout.simple_spinner_dropdown_item, values)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(38))
+        }
+        val saved = Engine.prefs(this).getString(prefKey, "GAME") ?: "GAME"
+        spinner.setSelection(when (saved) { "APPS" -> 1; "ALL" -> 2; else -> 0 }, false)
+        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val scope = when (position) { 0 -> "GAME"; 1 -> "APPS"; else -> "ALL" }
+                Engine.prefs(this@FloatingService).edit().putString(prefKey, scope).apply()
+            }
+        }
+        return spinner
+    }
+
+    private fun selectedScope(spinner: Spinner): String = when (spinner.selectedItemPosition) {
+        0 -> "GAME"; 1 -> "APPS"; else -> "ALL"
+    }
+
+    /** Adds a real launchable control to the external overlay from its own editor section. */
+    private fun addExternalControlFromSection(control: ExternalControl, source: String) {
+        val current = readExternalControls()
+        if (current.any { it.type == control.type && it.label.equals(control.label, true) && it.payload == control.payload && it.scope == control.scope }) {
+            Engine.say("${control.label} sudah ada di tombol luar • ubah target atau pakai tombol yang tersimpan")
+            return
+        }
+        if (current.size >= 12) {
+            Engine.say("Quick Controls penuh • hapus satu tombol dulu (maksimal 12)")
+            return
+        }
+        current.add(control)
+        Engine.prefs(this).edit().putBoolean("external_controls_enabled", true).apply()
+        saveExternalControls(current)
+        externalToggleText?.text = "QUICK BAR: ON • KETUK UNTUK SEMBUNYIKAN"
+        refreshExternalRowsAction?.invoke()
+        refreshFloatingOptionsAction?.invoke()
+        if (Engine.ready()) {
+            pollForegroundOnly()
+            Engine.say("${control.label} dari $source ditambahkan • target ${control.scope} • tutup sidebar untuk pakai")
+        } else {
+            Engine.say("${control.label} disimpan • izinkan Shizuku agar deteksi game dan kontrol bisa aktif")
+        }
+    }
+
+    private fun scopeAllows(scope: String): Boolean = when (scope) {
+        "GAME" -> foregroundPackage.isNotBlank() && foregroundIsGame
+        "APPS" -> foregroundPackage.isNotBlank() && !foregroundIsGame
+        else -> true
+    }
+
+    private fun removeExternalControlBar() {
+        try { externalBar?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        externalBar = null
+        externalBarLp = null
+        externalBarSignature = ""
+    }
+
+    private fun syncExternalControls() {
+        if (!::wm.isInitialized) return
+        if (!externalControlsArmed()) {
+            removeExternalControlBar()
+            return
+        }
+        val all = readExternalControls()
+        val visible = all.filter { scopeAllows(it.scope) }
+        if (open || visible.isEmpty()) {
+            externalBar?.visibility = View.GONE
+            return
+        }
+        val signature = visible.joinToString(";") { "${it.type}:${it.label}:${it.payload}:${it.scope}" }
+        if (externalBar != null && externalBarSignature == signature) {
+            externalBar?.visibility = View.VISIBLE
+            return
+        }
+        removeExternalControlBar()
+        createExternalControlBar(visible, signature)
+    }
+
+    private fun createExternalControlBar(items: List<ExternalControl>, signature: String) {
+        val bounds = wm.currentWindowMetrics.bounds
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7), dp(5), dp(7), dp(6))
+            background = LayerDrawable(arrayOf(grad(13, 0xAAFFFFFF.toInt(), 0x22FFFFFF), grad(12, 0xF20E0F12.toInt(), 0xF21D1E22.toInt()))).apply {
+                setLayerInset(1, dp(1), dp(1), dp(1), dp(1))
+            }
+            elevation = dp(14).toFloat()
+        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val grip = txt("⠿ QUICK CONTROLS • DRAG", 7.2f, SILV, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(24), 1f)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val hide = txt("×", 15f, Color.WHITE, true).apply {
+            setPadding(dp(7), 0, dp(3), 0)
+            setOnClickListener {
+                Engine.prefs(this@FloatingService).edit().putBoolean("external_controls_enabled", false).apply()
+                externalToggleText?.text = "QUICK BAR: OFF • KETUK UNTUK TAMPILKAN"
+                removeExternalControlBar()
+                Engine.say("Tombol luar disembunyikan • aktifkan lagi dari menu QUICK")
+            }
+        }
+        header.addView(grip); header.addView(hide); root.addView(header)
+        val scroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        items.forEach { item ->
+            val button: View = if (item.type == "K") {
+                // Minecraft-Java-inspired raised keycap: visible name on top, actual key chord below.
+                txt("${item.label.uppercase().take(9)}\n${item.payload.uppercase().take(11)}", 7.8f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(3), dp(4), dp(3))
+                    setLineSpacing(-dp(1).toFloat(), 1f)
+                    layoutParams = LinearLayout.LayoutParams(dp(58), dp(48)).apply { rightMargin = dp(5) }
+                    background = grad(7, 0xFF59616B.toInt(), 0xFF343B45.toInt(), 0xFF20252C.toInt()).apply {
+                        setStroke(dp(2), 0xFFB5BDC7.toInt())
+                    }
+                    elevation = dp(4).toFloat()
+                    contentDescription = "PC key ${item.label}, ${item.payload}. Ketuk untuk tekan, tahan untuk long press."
+                    tooltipText = "${item.label} • ${item.payload}"
+                    setOnClickListener {
+                        if (!scopeAllows(item.scope)) Engine.say("${item.label} hanya aktif pada target ${item.scope}")
+                        else if (!Engine.ready()) Engine.say("Izinkan Shizuku dulu untuk menjalankan PC Key")
+                        else { dispatchFloatingKey(FloatingKeyControl(item.label, item.payload)); clickTone(item.payload) }
+                    }
+                    setOnLongClickListener {
+                        if (!scopeAllows(item.scope)) Engine.say("${item.label} hanya aktif pada target ${item.scope}")
+                        else if (!Engine.ready()) Engine.say("Izinkan Shizuku dulu untuk menjalankan PC Key")
+                        else { dispatchFloatingKey(FloatingKeyControl(item.label, item.payload), hold = true); clickTone(item.payload) }
+                        true
+                    }
+                }
+            } else {
+                val label = when (item.type) { "M" -> "▶ ${item.label}"; "B" -> "✎ ${item.label}"; "S" -> "■ ${item.label}"; else -> item.label }
+                txt(label, 8.5f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(11), dp(8), dp(11), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(-2, dp(36)).apply { rightMargin = dp(5) }
+                    background = grad(9, 0x554A535F, 0x33252A31).apply { setStroke(dp(1), 0x88FFFFFF.toInt()) }
+                    setOnClickListener {
+                        if (!scopeAllows(item.scope)) {
+                            Engine.say("Tombol ${item.label} tidak aktif untuk aplikasi ini")
+                        } else when (item.type) {
+                            "B" -> {
+                                openPanelAction?.invoke()
+                                h.postDelayed({ scrollSectionAction?.invoke("bantu") }, 260)
+                            }
+                            "S" -> {
+                                Macro.stop()
+                                Engine.say("Makro dihentikan dari Quick Controls ■")
+                            }
+                            "M" -> {
+                                val slotNo = item.payload.toIntOrNull() ?: 1
+                                if (!Macro.hasSteps(this@FloatingService, slotNo)) showMacroComposer(slotNo)
+                                else if (!Engine.ready()) Engine.say("Izinkan Shizuku dulu untuk menjalankan makro")
+                                else Macro.runSlot(this@FloatingService, slotNo)
+                            }
+                        }
+                    }
+                    setOnLongClickListener {
+                        openPanelAction?.invoke()
+                        h.postDelayed({ scrollSectionAction?.invoke(when (item.type) { "M", "S" -> "macro"; "B" -> "bantu"; else -> "keys" }) }, 250)
+                        true
+                    }
+                }
+            }
+            buttons.addView(button)
+        }
+        scroller.addView(buttons); root.addView(scroller)
+        val lp = lp(
+            Engine.prefs(this).getInt("external_bar_x", dp(12)).coerceIn(0, (bounds.width() - dp(170)).coerceAtLeast(0)),
+            Engine.prefs(this).getInt("external_bar_y", (bounds.height() - dp(100)).coerceAtLeast(dp(8))).coerceIn(0, (bounds.height() - dp(70)).coerceAtLeast(0))
+        ).apply { width = WindowManager.LayoutParams.WRAP_CONTENT; height = WindowManager.LayoutParams.WRAP_CONTENT }
+        var downX = 0f; var downY = 0f; var startX = lp.x; var startY = lp.y; var moved = false
+        grip.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startX = lp.x; startY = lp.y; moved = false; true }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX; val dy = event.rawY - downY
+                    if (abs(dx) > dp(3) || abs(dy) > dp(3)) moved = true
+                    if (moved) {
+                        lp.x = (startX + dx).roundToInt().coerceIn(0, (wm.currentWindowMetrics.bounds.width() - dp(160)).coerceAtLeast(0))
+                        lp.y = (startY + dy).roundToInt().coerceIn(0, (wm.currentWindowMetrics.bounds.height() - dp(65)).coerceAtLeast(0))
+                        try { wm.updateViewLayout(root, lp) } catch (_: Throwable) {}
+                    }; true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved) Engine.prefs(this).edit().putInt("external_bar_x", lp.x).putInt("external_bar_y", lp.y).apply()
+                    true
+                }
+                else -> true
+            }
+        }
+        try {
+            wm.addView(root, lp)
+            externalBar = root; externalBarLp = lp; externalBarSignature = signature
+        } catch (_: Throwable) {
+            externalBar = null; externalBarLp = null; externalBarSignature = ""
+        }
+    }
+
     override fun onBind(i: Intent?): IBinder? = null
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -306,11 +597,15 @@ class FloatingService : Service() {
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
         pointer = null; pointerLp = null; cursorOverlay = null; cursorLp = null
         macroEditorCard = null; macroScrollView = null; macroEditorStatus = null
-        openPanelAction = null; scrollMacroAction = null
+        openPanelAction = null; scrollMacroAction = null; scrollSectionAction = null; refreshMacroStepsAction = null
+        externalToggleText = null
+        refreshExternalRowsAction = null; refreshFloatingOptionsAction = null
+        removeExternalControlBar()
+        menyalaMotionAnimator?.cancel(); menyalaMotionAnimator = null
         try { bubble?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { panel?.let { wm.removeView(it) } } catch (_: Throwable) {}
         bubble = null; panel = null; open = false
-        tv.clear(); cells.clear(); segs.clear(); on.clear(); triggerLabelViews.clear()
+        tv.clear(); cells.clear(); segs.clear(); on.clear(); triggerLabelViews.clear(); macroSlotViews.clear()
         buildUi()
         if (keepMonitor) showMonitor(true)
     }
@@ -554,6 +849,11 @@ class FloatingService : Service() {
             try { pointer?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
         }
         syncCursorPosition()
+        externalBarLp?.let { p ->
+            p.x = p.x.coerceIn(0, (b.width() - dp(160)).coerceAtLeast(0))
+            p.y = p.y.coerceIn(0, (b.height() - dp(65)).coerceAtLeast(0))
+            try { externalBar?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+        }
     }
 
     private fun showMacroComposer(slot: Int?) {
@@ -561,7 +861,8 @@ class FloatingService : Service() {
         if (!open) openPanelAction?.invoke()
         h.postDelayed({
             scrollMacroAction?.invoke()
-            macroEditorStatus?.text = "Dari Imzyy: slot ${Macro.slot(this)} • ${Macro.steps.size} langkah. Pilih aksi, isi koordinat atau ambil screenshot, lalu tekan TAMBAH. Jangan lupa simpan sebelum dijalankan."
+            refreshMacroStepsAction?.invoke()
+            macroEditorStatus?.text = "Dari Imzyy: slot ${Macro.slot(this)} • ${Macro.steps.size} langkah. Pilih aksi, atur titik/durasi, lalu TAMBAH dan SIMPAN."
         }, 320)
     }
 
@@ -727,6 +1028,100 @@ class FloatingService : Service() {
         else -> 0
     }
 
+    private fun styleMenyalaGlow(stage: Int) {
+        val tint = when (stage) {
+            0 -> 0xFF83D9FF.toInt()
+            1 -> 0xFF65C9F2.toInt()
+            2 -> 0xFFFFA24D.toInt()
+            else -> 0xFFFF654D.toInt()
+        }
+        val outerTint = (tint and 0x00FFFFFF) or (0x55 shl 24)
+        menyalaGlowOuterView?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x082D3540)
+            setStroke(dp(1), outerTint)
+        }
+        menyalaGlowView?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x182D3540)
+            setStroke(dp(if (stage >= 2) 2 else 1), tint)
+        }
+        menyalaMotionParticles.forEachIndexed { index, particle ->
+            particle.setTextColor(if (stage < 2) tint else if (index % 2 == 0) 0xFFFFD58A.toInt() else tint)
+        }
+    }
+
+    private fun startMenyalaMotion() {
+        if (menyalaMotionAnimator?.isRunning == true && menyalaMotionStage == menyalaCurrentStage) return
+        menyalaMotionAnimator?.cancel()
+        val icon = menyalaIconText ?: return
+        val ring = menyalaGlowView ?: return
+        val outer = menyalaGlowOuterView ?: return
+        val particles = menyalaMotionParticles
+        val stage = menyalaCurrentStage
+        menyalaMotionStage = stage
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = when (stage) { 0 -> 2200L; 1 -> 1700L; 2 -> 720L; else -> 920L }
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = LinearInterpolator()
+            addUpdateListener { value ->
+                val phase = value.animatedValue as Float
+                val wave = sin(phase * 2.0 * PI).toFloat()
+                val stageNow = menyalaCurrentStage
+                val amplitude = when (stageNow) { 0 -> 0.028f; 1 -> 0.052f; 2 -> 0.105f; else -> 0.085f }
+                icon.scaleX = 1f + amplitude * wave
+                icon.scaleY = 1f + amplitude * wave
+                icon.rotation = when (stageNow) {
+                    0 -> 2.5f * wave
+                    1 -> 4.5f * wave
+                    2 -> 3.8f * wave + 1.2f * sin(phase * 7.0 * PI).toFloat()
+                    else -> 7f * wave + 1.8f * sin(phase * 11.0 * PI).toFloat()
+                }
+                icon.translationY = when (stageNow) { 0 -> -dp(1) * wave; 1 -> dp(3) * wave; 2 -> -dp(3) * wave; else -> dp(2) * wave }
+                val pulse = 0.5f + 0.5f * wave
+                ring.alpha = 0.36f + 0.42f * pulse
+                ring.scaleX = 0.90f + 0.16f * pulse
+                ring.scaleY = ring.scaleX
+                outer.alpha = 0.22f + 0.38f * (1f - pulse)
+                outer.scaleX = 0.88f + 0.22f * pulse
+                outer.scaleY = outer.scaleX
+                particles.forEachIndexed { index, particle ->
+                    val angle = phase * 2.0 * PI * (if (stageNow >= 2) 1.8 else 0.8) + index * (2.0 * PI / particles.size)
+                    val radius = dp(12 + if (stageNow == 3) 7 else if (stageNow == 2) 4 else 1).toFloat()
+                    val orbitX = cos(angle).toFloat() * radius
+                    val orbitY = sin(angle).toFloat() * radius
+                    val flicker = (0.5f + 0.5f * sin(angle * (if (stageNow >= 2) 3.0 else 1.0))).toFloat()
+                    particle.alpha = when (stageNow) {
+                        0 -> 0.22f + 0.30f * flicker
+                        1 -> 0.30f + 0.48f * flicker
+                        2 -> 0.25f + 0.72f * flicker
+                        else -> 0.18f + 0.82f * flicker
+                    }
+                    particle.translationX = orbitX
+                    particle.translationY = orbitY
+                    particle.rotation = (phase * 260f + index * 57f) % 360f
+                    val size = 0.72f + 0.45f * flicker
+                    particle.scaleX = size
+                    particle.scaleY = size
+                }
+            }
+        }
+        menyalaMotionAnimator = animator
+        styleMenyalaGlow(menyalaCurrentStage)
+        animator.start()
+    }
+
+    private fun stopMenyalaMotion() {
+        menyalaMotionAnimator?.cancel()
+        menyalaMotionAnimator = null
+        menyalaMotionStage = -1
+        menyalaIconText?.apply { scaleX = 1f; scaleY = 1f; rotation = 0f; translationY = 0f }
+        menyalaGlowView?.apply { alpha = 0.35f; scaleX = 1f; scaleY = 1f }
+        menyalaGlowOuterView?.apply { alpha = 0.25f; scaleX = 1f; scaleY = 1f }
+        menyalaMotionParticles.forEach { it.alpha = 0f; it.translationY = 0f; it.translationX = 0f; it.rotation = 0f }
+    }
+
     private fun styleMenyalaPeriods() {
         menyalaPeriodButtons.forEach { (period, button) ->
             val selected = period == menyalaPeriod
@@ -765,6 +1160,9 @@ class FloatingService : Service() {
                 val todayMinutes = data.todayMillis / 60_000L
                 val creditedToday = todayMinutes.coerceAtMost(30L)
                 val stage = stageForMenyala(data.evolutionMillis)
+                menyalaCurrentStage = stage
+                styleMenyalaGlow(stage)
+                if (open && menyalaCurrentSection) startMenyalaMotion()
                 val stageName = when (stage) { 0 -> "ICE CORE"; 1 -> "MELTING ICE"; 2 -> "FLAME CORE"; else -> "COSMIC VOLCANO" }
                 val stageIcon = when (stage) { 0 -> "🧊"; 1 -> "💧"; 2 -> "🔥"; else -> "🌋" }
                 menyalaStageText?.text = stageName
@@ -1111,6 +1509,9 @@ class FloatingService : Service() {
                 setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
             }
             val savedKeyRows = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(3), 0, 0) }
+            val pcQuickScope = targetScopeSpinner("pc_keys_quick_scope").apply {
+                layoutParams = LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(3) }
+            }
             var editingKeyIndex = -1
             val keyPreviewBox = LinearLayout(me).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1158,6 +1559,7 @@ class FloatingService : Service() {
                 savedKeyRows.visibility = if (visible) View.VISIBLE else View.GONE
                 savedControlsToggle.text = if (visible) "SEMBUNYIKAN QUICK KEYS" else "TAMPILKAN QUICK KEYS"
             }
+            var refreshExternalOptions: (() -> Unit)? = null
             val saveKeyButton = txt("＋ SIMPAN & TAMPILKAN TOMBOL", 8f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER; background = grad(9, 0x443B424C, 0x221C2027).apply { setStroke(dp(1), 0x77FFFFFF) }
                 layoutParams = LinearLayout.LayoutParams(-1, dp(35)).apply { topMargin = dp(3) }
@@ -1180,6 +1582,14 @@ class FloatingService : Service() {
                         background = grad(7, 0x333A4A3A, 0x22151F18).apply { setStroke(dp(1), 0x6677DD99) }
                         setOnClickListener { dispatchFloatingKey(control); clickTone(control.spec) }
                     }
+                    val addOutside = txt("＋ LUAR", 7.2f, Color.WHITE, true).apply {
+                        gravity = Gravity.CENTER; setPadding(dp(6), dp(5), dp(6), dp(5))
+                        background = grad(7, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
+                        setOnClickListener {
+                            val scope = selectedScope(pcQuickScope)
+                            addExternalControlFromSection(ExternalControl("K", control.name, control.spec, scope), "PC Keys")
+                        }
+                    }
                     val delete = txt("HAPUS", 7.5f, 0xFFFFB7B7.toInt(), true).apply {
                         gravity = Gravity.CENTER; setPadding(dp(8), dp(5), dp(8), dp(5))
                         background = grad(7, 0x332D1518, 0x22150D0F).apply { setStroke(dp(1), 0x66FF7777) }
@@ -1189,18 +1599,21 @@ class FloatingService : Service() {
                                 editingKeyIndex = -1; keyNameField.setText(""); keySpecField.setText("")
                                 saveKeyButton.text = "＋ SIMPAN & TAMPILKAN TOMBOL"
                             } else if (editingKeyIndex > index) editingKeyIndex--
-                            saveFloatingKeys(next); renderSavedKeys(); Engine.say("Tombol ${control.name} dihapus")
+                            saveFloatingKeys(next); renderSavedKeys(); refreshExternalOptions?.invoke()
+                            Engine.say("Tombol ${control.name} dihapus • daftar Quick Buttons diperbarui")
                         }
                     }
-                    savedKeyRows.addView(row(name, run, delete))
+                    savedKeyRows.addView(row(name, run, addOutside, delete))
                 }
                 savedKeyRows.visibility = if (Engine.prefs(me).getBoolean("pc_saved_controls_visible", true)) View.VISIBLE else View.GONE
             }
             addView(row(keyNameField, keySpecField).apply { setPadding(0, dp(3), 0, 0) })
             addView(keyPreviewBox)
             addView(savedControlsToggle)
-            addView(txt("Dari Imzyy: ketuk keycap satu per satu untuk bikin kombinasi, misalnya C lalu V jadi C+V. Isi nama tombol, tekan SIMPAN, lalu QUICK KEYS bisa dipakai langsung di sidebar. EDIT untuk ubah, HAPUS untuk buang, dan sembunyikan QUICK KEYS kapan aja. SPACE, WASD, SHIFT, CTRL, klik dan scroll tersedia; kombinasi serentak perlu Android 14+. Cursor-only cuma mengikuti touchpad panel; Android tidak memberi overlay biasa akses untuk membaca semua sentuhan game di luar panel.", 7f, DIM).apply {
-                maxLines = 5; setPadding(dp(2), dp(3), dp(2), dp(3))
+            addView(txt("TARGET PC KEYS LUAR • pilih GAME agar keycap hanya muncul saat game yang dikenali sedang aktif", 7f, SILV, true).apply { setPadding(dp(2), dp(5), dp(2), 0) })
+            addView(pcQuickScope)
+            addView(txt("Dari Imzyy: ketuk keycap untuk meracik kombinasi, misalnya C lalu V jadi C+V. Isi nama tombol dan SIMPAN. Di daftar tombol, tekan ＋ LUAR untuk memasukkannya ke overlay; pilih GAME SAJA supaya muncul hanya ketika package game terdeteksi. EDIT untuk ubah, HAPUS untuk buang. Di keycap luar: ketuk = kirim key, tahan = long press sekitar 650 ms. Game harus menerima input keyboard eksternal agar tombol bisa dipakai.", 7f, DIM).apply {
+                maxLines = 6; setPadding(dp(2), dp(3), dp(2), dp(3))
             })
             saveKeyButton.setOnClickListener {
                 val label = keyNameField.text.toString().trim().replace("|", "").take(16)
@@ -1222,12 +1635,145 @@ class FloatingService : Service() {
                     saveKeyButton.text = "＋ SIMPAN & TAMPILKAN TOMBOL"
                     renderSavedKeys(); keyNameField.setText(""); keySpecField.setText("")
                     finishPanelEditing(keySpecField)
+                    refreshExternalOptions?.invoke()
                 }
             }
             addView(saveKeyButton)
             addView(savedKeyRows)
             renderSavedKeys()
+
+            // External shortcut configuration: each macro/key gets its own app/game scope.
+            addView(anchoredSection("floating", "FLOATING BUTTONS • TOMBOL DI LUAR SIDEBAR"))
+            val externalCard = LinearLayout(me).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(7), dp(6), dp(7), dp(7))
+                background = grad(11, 0x252D343D, 0x12171C22).apply { setStroke(dp(1), 0x44FFFFFF) }
+            }
+            externalCard.addView(txt("Dari Imzyy: ini tempat bikin tombol luar sidebar. Pilih S1-S3 buat menjalankan makro; slot kosong akan langsung membuka BUILDER. Pilih BANTU buat buka editor, STOP buat menghentikan racikan, atau PC Key tersimpan buat kirim tombol. Tentukan target GAME / APP-UI / SEMUA, tekan TAMBAH, aktifkan Quick Bar, lalu tutup sidebar. Bar bisa digeser; × menyembunyikan.", 7f, DIM).apply { maxLines = 6; setPadding(0, 0, 0, dp(5)) })
+            val externalOptions = ArrayList<Pair<String, ExternalControl>>()
+            (1..3).forEach { slotNo ->
+                externalOptions.add("MAKRO • SLOT $slotNo" to ExternalControl("M", "S$slotNo", slotNo.toString(), "GAME"))
+            }
+            externalOptions.add("MAKRO BANTU • BUKA EDITOR" to ExternalControl("B", "BANTU", "bantu", "ALL"))
+            externalOptions.add("MAKRO • STOP / HENTIKAN" to ExternalControl("S", "STOP", "stop", "ALL"))
+            readFloatingKeys().forEach { key ->
+                externalOptions.add("PC KEY • ${key.name} [${key.spec}]" to ExternalControl("K", key.name, key.spec, "GAME"))
+            }
+            val externalPicker = Spinner(me).apply {
+                adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item,
+                    externalOptions.map { it.first }.ifEmpty { listOf("Buat PC Key dulu di menu KEYS") })
+                layoutParams = LinearLayout.LayoutParams(-1, dp(38))
+            }
+            refreshExternalOptions = {
+                externalOptions.clear()
+                (1..3).forEach { slotNo ->
+                    externalOptions.add("MAKRO • SLOT $slotNo" to ExternalControl("M", "S$slotNo", slotNo.toString(), "GAME"))
+                }
+                externalOptions.add("MAKRO BANTU • BUKA EDITOR" to ExternalControl("B", "BANTU", "bantu", "ALL"))
+                externalOptions.add("MAKRO • STOP / HENTIKAN" to ExternalControl("S", "STOP", "stop", "ALL"))
+                readFloatingKeys().forEach { key ->
+                    externalOptions.add("PC KEY • ${key.name} [${key.spec}]" to ExternalControl("K", key.name, key.spec, "GAME"))
+                }
+                externalPicker.adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item,
+                    externalOptions.map { it.first }.ifEmpty { listOf("Buat PC Key dulu di menu KEYS") })
+            }
+            refreshFloatingOptionsAction = { refreshExternalOptions?.invoke() }
+            val externalScope = Spinner(me).apply {
+                adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item,
+                    arrayOf("GAME SAJA", "APLIKASI / UI HP SAJA", "SEMUA APLIKASI"))
+                layoutParams = LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(3) }
+            }
+            externalCard.addView(externalPicker)
+            externalCard.addView(externalScope)
+            lateinit var externalEnabledButton: TextView
+            val addExternal = txt("＋ TAMBAH KE FLOATING BUTTONS", 8f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x443B424C, 0x221C2027).apply { setStroke(dp(1), 0x66FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    if (externalOptions.isEmpty()) {
+                        Engine.say("Buat dan simpan PC Key dulu di menu KEYS")
+                    } else {
+                        val template = externalOptions.getOrNull(externalPicker.selectedItemPosition)?.second
+                        if (template == null) Engine.say("Pilih tombol yang valid dulu") else {
+                            val scope = when (externalScope.selectedItemPosition) { 0 -> "GAME"; 1 -> "APPS"; else -> "ALL" }
+                            val current = readExternalControls()
+                            if (current.size >= 12) Engine.say("Maksimal 12 tombol luar")
+                            else if (current.any { it.type == template.type && it.label.equals(template.label, true) && it.payload == template.payload && it.scope == scope }) {
+                                Engine.say("Tombol itu sudah ada di daftar")
+                            } else {
+                                current.add(template.copy(scope = scope))
+                                saveExternalControls(current)
+                                externalEnabledButton.text = "QUICK BAR: ON"
+                                Engine.prefs(me).edit().putBoolean("external_controls_enabled", true).apply()
+                                Engine.say("${template.label} ditambahkan • tutup sidebar untuk melihat tombol luar")
+                                syncExternalControls()
+                            }
+                        }
+                    }
+                }
+            }
+            externalCard.addView(addExternal)
+            externalEnabledButton = txt(
+                if (Engine.prefs(me).getBoolean("external_controls_enabled", false)) "QUICK BAR: ON • KETUK UNTUK SEMBUNYIKAN" else "QUICK BAR: OFF • KETUK UNTUK TAMPILKAN",
+                7.5f, LIGHT, true
+            ).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x33343C46, 0x1A1A2028).apply { setStroke(dp(1), 0x55FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    val next = !Engine.prefs(me).getBoolean("external_controls_enabled", false)
+                    Engine.prefs(me).edit().putBoolean("external_controls_enabled", next).apply()
+                    text = if (next) "QUICK BAR: ON • KETUK UNTUK SEMBUNYIKAN" else "QUICK BAR: OFF • KETUK UNTUK TAMPILKAN"
+                    if (next) pollForegroundOnly() else removeExternalControlBar()
+                    Engine.say(if (next) "Quick Bar diaktifkan • sidebar ditutup untuk menampilkan" else "Quick Bar disembunyikan")
+                }
+            }
+            externalToggleText = externalEnabledButton
+            externalCard.addView(externalEnabledButton)
+            val externalRows = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(4), 0, 0) }
+            fun renderExternalRows() {
+                externalRows.removeAllViews()
+                readExternalControls().forEachIndexed { index, item ->
+                    val scopeName = when (item.scope) { "GAME" -> "GAME"; "APPS" -> "APP/UI"; else -> "ALL" }
+                    val itemType = when (item.type) { "M" -> "MACRO S${item.payload}"; "B" -> "EDITOR BANTU"; "S" -> "STOP MACRO"; else -> "PC ${item.payload}" }
+                    val title = txt("${item.label}  •  $itemType", 7.5f, Color.WHITE, true).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f)
+                        gravity = Gravity.CENTER_VERTICAL; maxLines = 1
+                    }
+                    val scopeButton = txt(scopeName, 7f, SILV, true).apply {
+                        gravity = Gravity.CENTER; setPadding(dp(6), dp(4), dp(6), dp(4))
+                        background = grad(7, 0x333A414A, 0x221A1E24)
+                        setOnClickListener {
+                            val next = readExternalControls()
+                            if (index in next.indices) {
+                                val old = next[index]
+                                val newScope = when (old.scope) { "GAME" -> "APPS"; "APPS" -> "ALL"; else -> "GAME" }
+                                next[index] = old.copy(scope = newScope)
+                                saveExternalControls(next); renderExternalRows()
+                            }
+                        }
+                    }
+                    val deleteExternal = txt("×", 14f, 0xFFFFB7B7.toInt(), true).apply {
+                        setPadding(dp(7), dp(3), dp(3), dp(3))
+                        setOnClickListener {
+                            val next = readExternalControls(); if (index in next.indices) next.removeAt(index)
+                            saveExternalControls(next); renderExternalRows()
+                            Engine.say("Tombol luar dihapus")
+                        }
+                    }
+                    externalRows.addView(row(title, scopeButton, deleteExternal))
+                }
+                externalEnabledButton.text = if (Engine.prefs(me).getBoolean("external_controls_enabled", false))
+                    "QUICK BAR: ON • KETUK UNTUK SEMBUNYIKAN" else "QUICK BAR: OFF • KETUK UNTUK TAMPILKAN"
+            }
+            refreshExternalRowsAction = { renderExternalRows() }
+            externalCard.addView(externalRows)
+            renderExternalRows()
+            addView(externalCard)
+
             addView(anchoredSection("macro", "MAKRO • SLOT & RACIKAN"))
+            var refreshMacroRows: (() -> Unit)? = null
             addView(txt("Dari Imzyy: pilih S1, S2, atau S3 dulu. Setelah itu masuk ke MAKRO BANTU untuk menyusun urutan aksi. Tiap slot punya racikan sendiri. SIMPAN setelah selesai, lalu pilih slot itu dan tekan MAKRO untuk menjalankan. ULANG mengatur jumlah putaran, SPEED mengatur jeda/kecepatan, dan STOP langsung menghentikan rangkaian. Slot kosong memang tidak menjalankan apa-apa.", 7f, DIM).apply { maxLines = 6; setPadding(dp(2), dp(2), dp(2), dp(3)) })
             val macroSlotsRow = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL }
             (1..3).forEach { slotNo ->
@@ -1237,17 +1783,37 @@ class FloatingService : Service() {
                     setOnClickListener {
                         Macro.setSlot(me, slotNo)
                         macroEditorStatus?.text = "Dari Imzyy: Slot $slotNo dipilih • ${Macro.steps.size} langkah. Pilih aksi, tambah urutan, lalu SIMPAN."
+                        refreshMacroRows?.invoke()
                         Engine.say("Slot $slotNo dipilih • ${Macro.stepCount(me, slotNo)} langkah")
                     }
                 }
+                macroSlotViews[slotNo] = slotButton
                 macroSlotsRow.addView(slotButton)
             }
             addView(macroSlotsRow)
+            val macroQuickScope = targetScopeSpinner("macro_quick_scope").apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(4) }
+            }
+            val addMacroQuick = txt("＋ SLOT AKTIF KE LAYAR", 7.2f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(7), dp(4), dp(7), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
+                background = grad(8, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
+                setOnClickListener {
+                    val slotNo = Macro.slot(me)
+                    addExternalControlFromSection(
+                        ExternalControl("M", "MACRO S$slotNo", slotNo.toString(), selectedScope(macroQuickScope)),
+                        "Menu Makro"
+                    )
+                }
+            }
+            addView(txt("TOMBOL MAKRO DI LUAR SIDEBAR • TARGET", 7f, SILV, true).apply { setPadding(dp(2), dp(4), 0, 0) })
+            addView(row(macroQuickScope, addMacroQuick))
             addView(row(
                 cell("mk", "Makro", true) { if (it) Macro.start(me) else Macro.stop() },
                 chipCell("Slot", "S${Macro.slot(me)}") { t ->
                     val n = Macro.slot(me) % 3 + 1
                     Macro.setSlot(me, n); on.remove("mk"); style("mk")
+                    refreshMacroRows?.invoke()
                     t.text = "S$n"; Engine.say("Makro slot $n • ${Macro.steps.size} langkah")
                 },
                 chipCell("Ulang", loopLbl(Engine.prefs(me).getInt("mk_loop", 1))) { t ->
@@ -1310,13 +1876,34 @@ class FloatingService : Service() {
             }
             val macroType = Spinner(me).apply {
                 adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item,
-                    arrayOf("TAP", "DOUBLE", "MULTI", "SPAM", "TAHAN", "GESER"))
+                    arrayOf("TAP", "DOUBLE", "MULTI", "SPAM", "TAHAN", "GESER", "TUNGGU"))
                 setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
             }
-            macroEditor.addView(txt("DARI IMZYY: RACIK MAKRO LANGSUNG DI SINI, CUY. 1) Buka game dan tekan SHOT di bagian ALAT supaya screenshot masuk ke preview. 2) Pilih jenis aksi dari daftar. 3) Ketuk posisi pada gambar untuk menandai titik; kalau mau presisi, isi X dan Y manual. 4) Untuk GESER, sentuh titik awal lalu tarik ke titik akhir pada preview. 5) Isi jumlah atau durasi, lalu tekan TAMBAH DARI PREVIEW / TAMBAH DARI KOORDINAT. 6) Ulangi untuk menyusun langkah berikutnya. 7) Pilih S1/S2/S3, periksa jumlah langkah, lalu SIMPAN. Kembali ke bagian MAKRO dan tekan MAKRO untuk mulai; STOP untuk berhenti. Semuanya tetap di sidebar yang sama.", 7.2f, LIGHT).apply {
-                maxLines = 9; setPadding(0, 0, 0, dp(5))
+            macroEditor.addView(txt("DARI IMZYY: BUILDER INI BUAT NYUSUN URUTAN, BUKAN TOMBOL PAJANGAN. 1) Pilih SLOT S1/S2/S3. 2) Tekan SHOT saat game terlihat untuk mengambil screenshot. 3) Pilih TAP/DOUBLE/MULTI/SPAM/TAHAN/GESER/TUNGGU. 4) TAP gambar untuk koordinat; GESER perlu titik awal dan akhir. 5) Atur durasi/jumlah, lalu TAMBAH. 6) Cek daftar langkah; pakai ↑/↓ untuk urutkan, ⧉ untuk duplikat, × untuk hapus. 7) Tekan SIMPAN. Untuk menjalankan, tutup sidebar lalu ketuk tombol S1/S2/S3 di Quick Bar atau tekan MAKRO di menu. Slot kosong membuka builder otomatis. Tombol STOP menghentikan proses.", 7.2f, LIGHT).apply {
+                maxLines = 10; setPadding(0, 0, 0, dp(5))
             })
-            macroEditor.addView(txt("JENIS AKSI: TAP = sekali • DOUBLE = dua kali • MULTI = 2–10 ketukan • SPAM = 1–50 ketukan berulang • TAHAN = tekan lama (ms) • GESER = swipe dari X/Y ke X2/Y2 • TUNGGU = jeda antar-langkah. Tips: mulai dari racikan pendek, uji di area aman game, dan STOP kalau urutan tidak sesuai.", 7f, DIM).apply {
+            val bantuQuickScope = targetScopeSpinner("bantu_quick_scope").apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { rightMargin = dp(4) }
+            }
+            val addBantuQuick = txt("＋ RACIKAN S${Macro.slot(me)} KE LAYAR", 7.2f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(6), dp(4), dp(6), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
+                background = grad(8, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
+                setOnClickListener {
+                    val slotNo = Macro.slot(me)
+                    text = "＋ RACIKAN S$slotNo KE LAYAR"
+                    addExternalControlFromSection(
+                        ExternalControl("M", "BANTU S$slotNo", slotNo.toString(), selectedScope(bantuQuickScope)),
+                        "Macro Bantu"
+                    )
+                }
+            }
+            macroEditor.addView(txt("TOMBOL RACIKAN BANTU DI LUAR SIDEBAR", 7f, SILV, true).apply { setPadding(0, 0, 0, dp(2)) })
+            macroEditor.addView(row(bantuQuickScope, addBantuQuick))
+            macroEditor.addView(txt("Dari Imzyy: tombol BANTU Sx di luar akan menjalankan slot yang sedang lu racik. Kalau slot masih kosong, tombol itu bakal membuka Builder supaya lu bisa isi dulu.", 6.8f, DIM).apply {
+                maxLines = 3; setPadding(0, dp(3), 0, dp(4))
+            })
+            macroEditor.addView(txt("PANDUAN CEPAT: TAP = sekali ketuk. DOUBLE = dua ketuk dengan jeda ms. MULTI = jumlah ketukan 2–10. SPAM = 1–50 ketukan berulang teratur. TAHAN = tekan lokasi beberapa ms. GESER = swipe dari X/Y ke X2/Y2. TUNGGU = jeda sebelum langkah berikutnya. Batas 120 langkah per slot; koordinat di luar layar akan ditolak sebelum makro dijalankan.", 7f, DIM).apply {
                 maxLines = 6; setPadding(0, 0, 0, dp(5))
             })
             macroEditor.addView(macroType, LinearLayout.LayoutParams(-1, dp(38)))
@@ -1350,10 +1937,11 @@ class FloatingService : Service() {
                         "MULTI" -> "3"
                         "SPAM" -> "10"
                         "TAHAN", "GESER" -> "350"
+                        "TUNGGU" -> "500"
                         else -> "0"
                     }
                     durationField.setText(preset)
-                    durationField.hint = if (action == "MULTI" || action == "SPAM") "Jumlah" else "Durasi ms"
+                    durationField.hint = if (action == "MULTI" || action == "SPAM") "Jumlah" else if (action == "TUNGGU") "Jeda ms" else "Durasi ms"
                 }
             }
             macroEditor.addView(row(durationField, txt("Durasi / jeda (ms)", 7.5f, DIM).apply {
@@ -1374,8 +1962,87 @@ class FloatingService : Service() {
             macroStatus = status
             macroEditorStatus = status
             macroEditorCard = macroEditor
+            val macroStepRows = LinearLayout(me).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(3), 0, dp(3))
+            }
+            val macroSummary = txt("0 / 120 LANGKAH • SLOT ${Macro.slot(me)}", 7f, SILV, true).apply {
+                setPadding(0, dp(3), 0, dp(2))
+            }
+            macroEditor.addView(txt("URUTAN LANGKAH • DUPLIKAT / PINDAH / HAPUS", 7f, SILV, true).apply { setPadding(0, dp(4), 0, dp(2)) })
+            macroEditor.addView(macroSummary)
+            macroEditor.addView(macroStepRows)
+            fun renderMacroSteps() {
+                macroStepRows.removeAllViews()
+                macroSlotViews.forEach { (n, view) -> view.text = "S$n • ${Macro.stepCount(me, n)}" }
+                val tapCount = Macro.steps.count { it.t == "TAP" || it.t == "DOUBLE" || it.t == "MULTI" || it.t == "SPAM" }
+                val dragCount = Macro.steps.count { it.t == "GESER" }
+                val waitCount = Macro.steps.count { it.t == "TUNGGU" }
+                macroSummary.text = "${Macro.steps.size} / 120 LANGKAH • TAP $tapCount • GESER $dragCount • JEDA $waitCount • SLOT ${Macro.slot(me)}"
+                if (Macro.steps.isEmpty()) {
+                    macroStepRows.addView(txt("Belum ada langkah. Tambahkan dari screenshot, koordinat, atau tombol TUNGGU.", 7f, DIM).apply { maxLines = 2 })
+                } else {
+                    Macro.steps.forEachIndexed { index, step ->
+                        val detail = if (step.t == "TUNGGU") "${step.p} ms" else if (step.t == "GESER")
+                            "${step.x},${step.y} → ${step.x2},${step.y2} • ${step.p} ms"
+                        else "${step.x},${step.y}" + if (step.p > 0) " • ${step.p}" else ""
+                        val label = txt("${index + 1}. ${step.t} • $detail", 7f, Color.WHITE, true).apply {
+                            layoutParams = LinearLayout.LayoutParams(0, dp(29), 1f)
+                            gravity = Gravity.CENTER_VERTICAL; maxLines = 1
+                        }
+                        val up = txt("↑", 10f, LIGHT, true).apply {
+                            setPadding(dp(6), dp(4), dp(6), dp(4))
+                            setOnClickListener {
+                                if (index > 0) {
+                                    val item = Macro.steps.removeAt(index); Macro.steps.add(index - 1, item); Macro.save(me)
+                                    renderMacroSteps(); status.text = "Langkah dipindah ke atas"
+                                }
+                            }
+                        }
+                        val down = txt("↓", 10f, LIGHT, true).apply {
+                            setPadding(dp(6), dp(4), dp(6), dp(4))
+                            setOnClickListener {
+                                if (index < Macro.steps.lastIndex) {
+                                    val item = Macro.steps.removeAt(index); Macro.steps.add(index + 1, item); Macro.save(me)
+                                    renderMacroSteps(); status.text = "Langkah dipindah ke bawah"
+                                }
+                            }
+                        }
+                        val duplicateStep = txt("⧉", 9f, LIGHT, true).apply {
+                            setPadding(dp(5), dp(4), dp(5), dp(4))
+                            setOnClickListener {
+                                if (Macro.steps.size >= 120) status.text = "Batas 120 langkah per slot sudah tercapai"
+                                else {
+                                    Macro.steps.add(index + 1, Step(step.t, step.x, step.y, step.x2, step.y2, step.p))
+                                    Macro.save(me); renderMacroSteps()
+                                    status.text = "Langkah ${index + 1} berhasil diduplikat"
+                                }
+                            }
+                        }
+                        val deleteStep = txt("×", 12f, 0xFFFFB7B7.toInt(), true).apply {
+                            setPadding(dp(6), dp(4), dp(3), dp(4))
+                            setOnClickListener {
+                                Macro.steps.removeAt(index); Macro.save(me); renderMacroSteps()
+                                status.text = "Langkah ${index + 1} dihapus • ${Macro.steps.size} tersisa"
+                            }
+                        }
+                        macroStepRows.addView(row(label, up, down, duplicateStep, deleteStep).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            if (index % 2 == 0) background = grad(6, 0x221F252D, 0x1115191F)
+                            setPadding(dp(3), 0, dp(2), 0)
+                        })
+                    }
+                }
+            }
+            refreshMacroRows = { renderMacroSteps() }
+            refreshMacroStepsAction = refreshMacroRows
+            renderMacroSteps()
             var swipeStart: Pair<Int, Int>? = null
             fun addFromPoint(a: Pair<Int, Int>, b: Pair<Int, Int>? = null) {
+                if (Macro.steps.size >= 120) {
+                    status.text = "Batas 120 langkah per slot sudah tercapai • hapus langkah dulu"
+                    return
+                }
                 val action = macroType.selectedItem?.toString() ?: "TAP"
                 val raw = durationField.text.toString().toIntOrNull() ?: 0
                 val param = when (action) {
@@ -1383,14 +2050,16 @@ class FloatingService : Service() {
                     "SPAM" -> raw.coerceIn(1, 50)
                     "DOUBLE" -> raw.coerceIn(30, 2000)
                     "TAHAN", "GESER" -> raw.coerceIn(30, 10000)
+                    "TUNGGU" -> raw.coerceIn(50, 10000)
                     else -> 0
                 }
-                val step = if (action == "GESER") {
-                    val end = b ?: return
-                    Step("GESER", a.first, a.second, end.first, end.second, param)
-                } else Step(action, a.first, a.second, 0, 0, param)
-                Macro.steps.add(step); Macro.save(me)
-                x1Field.setText(a.first.toString()); y1Field.setText(a.second.toString())
+                val step = when (action) {
+                    "GESER" -> { val end = b ?: return; Step("GESER", a.first, a.second, end.first, end.second, param) }
+                    "TUNGGU" -> Step("TUNGGU", 0, 0, 0, 0, param)
+                    else -> Step(action, a.first, a.second, 0, 0, param)
+                }
+                Macro.steps.add(step); Macro.save(me); renderMacroSteps()
+                if (action != "TUNGGU") { x1Field.setText(a.first.toString()); y1Field.setText(a.second.toString()) }
                 if (b != null) { x2Field.setText(b.first.toString()); y2Field.setText(b.second.toString()) }
                 status.text = "Dari Imzyy: ${step.t} masuk • Slot ${Macro.slot(me)} sekarang ${Macro.steps.size} langkah. Tambah lagi atau tekan Jalankan."
             }
@@ -1409,7 +2078,9 @@ class FloatingService : Service() {
                     MotionEvent.ACTION_DOWN -> { swipeStart = point(); true }
                     MotionEvent.ACTION_UP -> {
                         val end = point(); val start = swipeStart; swipeStart = null
-                        if (start != null && end != null) {
+                        if (macroType.selectedItem?.toString() == "TUNGGU") {
+                            status.text = "TUNGGU tidak butuh titik • atur Jeda ms lalu tekan TAMBAH DARI KOORDINAT."
+                        } else if (start != null && end != null) {
                             if (macroType.selectedItem?.toString() == "GESER") addFromPoint(start, end) else addFromPoint(end)
                         }
                         true
@@ -1422,29 +2093,39 @@ class FloatingService : Service() {
             val slotButtons = row(
                 chipCell("Slot", "S${Macro.slot(me)}") { chip ->
                     val next = Macro.slot(me) % 3 + 1; Macro.setSlot(me, next); chip.text = "S$next"
-                    status.text = "Slot $next dipilih • ${Macro.steps.size} langkah"
+                    renderMacroSteps(); status.text = "Slot $next dipilih • ${Macro.steps.size} langkah"
                 },
                 chipCell("Tambah jeda", "+") {
-                    val entered = durationField.text.toString().toIntOrNull() ?: 0
-                    val ms = if (entered <= 0) 500 else entered.coerceIn(50, 10000)
-                    Macro.steps.add(Step("TUNGGU", 0, 0, 0, 0, ms)); Macro.save(me)
-                    status.text = "Jeda $ms ms ditambahkan • ${Macro.steps.size} langkah"
+                    if (Macro.steps.size >= 120) status.text = "Batas 120 langkah per slot sudah tercapai"
+                    else {
+                        val entered = durationField.text.toString().toIntOrNull() ?: 0
+                        val ms = if (entered <= 0) 500 else entered.coerceIn(50, 10000)
+                        Macro.steps.add(Step("TUNGGU", 0, 0, 0, 0, ms)); Macro.save(me); renderMacroSteps()
+                        status.text = "Jeda $ms ms ditambahkan • ${Macro.steps.size} langkah"
+                    }
                 },
                 chipCell("Undo", "↶") {
                     if (Macro.steps.isNotEmpty()) { Macro.steps.removeAt(Macro.steps.lastIndex); Macro.save(me) }
-                    status.text = "Slot ${Macro.slot(me)} • ${Macro.steps.size} langkah"
+                    renderMacroSteps(); status.text = "Slot ${Macro.slot(me)} • ${Macro.steps.size} langkah"
                 },
-                chipCell("Hapus", "×") { Macro.steps.clear(); Macro.save(me); status.text = "Slot dikosongkan" }
+                chipCell("Hapus", "×") { Macro.steps.clear(); Macro.save(me); renderMacroSteps(); status.text = "Slot dikosongkan" }
             )
             macroEditor.addView(slotButtons)
             val addManual = txt("TAMBAH DARI KOORDINAT", 8f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER; background = grad(9, 0x33FFFFFF, 0x1AFFFFFF).apply { setStroke(dp(1), 0x55FFFFFF) }
                 layoutParams = LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(4) }
                 setOnClickListener {
-                    val x = x1Field.text.toString().toIntOrNull(); val y = y1Field.text.toString().toIntOrNull()
-                    val x2 = x2Field.text.toString().toIntOrNull() ?: 0; val y2 = y2Field.text.toString().toIntOrNull() ?: 0
                     val action = macroType.selectedItem?.toString() ?: "TAP"
                     val raw = durationField.text.toString().toIntOrNull() ?: 0
+                    if (action == "TUNGGU") {
+                        if (Macro.steps.size >= 120) { status.text = "Batas 120 langkah per slot sudah tercapai"; return@setOnClickListener }
+                        val ms = raw.coerceIn(50, 10000)
+                        Macro.steps.add(Step("TUNGGU", 0, 0, 0, 0, ms)); Macro.save(me); renderMacroSteps()
+                        status.text = "Jeda $ms ms ditambahkan • ${Macro.steps.size} langkah"
+                        return@setOnClickListener
+                    }
+                    val x = x1Field.text.toString().toIntOrNull(); val y = y1Field.text.toString().toIntOrNull()
+                    val x2 = x2Field.text.toString().toIntOrNull() ?: 0; val y2 = y2Field.text.toString().toIntOrNull() ?: 0
                     val param = when (action) {
                         "MULTI" -> raw.coerceIn(2, 10)
                         "SPAM" -> raw.coerceIn(1, 50)
@@ -1453,10 +2134,11 @@ class FloatingService : Service() {
                         else -> 0
                     }
                     if (x == null || y == null) status.text = "Koordinat X/Y belum valid"
+                    else if (Macro.steps.size >= 120) status.text = "Batas 120 langkah per slot sudah tercapai"
                     else {
                         Macro.steps.add(if (action == "GESER") Step("GESER", x, y, x2, y2, param)
                             else Step(action, x, y, 0, 0, param))
-                        Macro.save(me); status.text = "${action} ditambahkan • ${Macro.steps.size} langkah"
+                        Macro.save(me); renderMacroSteps(); status.text = "${action} ditambahkan • ${Macro.steps.size} langkah"
                     }
                 }
             }
@@ -1545,9 +2227,29 @@ class FloatingService : Service() {
         }
         menyalaCard.addView(row(introLine, soundButton, skipIntro).apply { gravity = Gravity.CENTER_VERTICAL })
         val stageRow = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(2)) }
-        val stageIcon = txt("🧊", 28f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)); gravity = Gravity.CENTER }
+        val stageVisual = FrameLayout(me).apply { layoutParams = LinearLayout.LayoutParams(dp(66), dp(66)).apply { rightMargin = dp(8) } }
+        val outerRing = View(me).apply { background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL; setColor(0x082D3540); setStroke(dp(1), 0x5583D9FF)
+        } }
+        menyalaGlowOuterView = outerRing
+        stageVisual.addView(outerRing, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
+        val glowRing = View(me).apply { background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL; setColor(0x182D3540); setStroke(dp(1), 0xFF83D9FF.toInt())
+        } }
+        menyalaGlowView = glowRing
+        stageVisual.addView(glowRing, FrameLayout.LayoutParams(dp(50), dp(50), Gravity.CENTER))
+        val stageIcon = txt("🧊", 29f, Color.WHITE, true).apply { gravity = Gravity.CENTER }
         menyalaIconText = stageIcon
-        stageRow.addView(stageIcon)
+        stageVisual.addView(stageIcon, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
+        val particles = listOf("✦", "✧", "•", "✹", "✧", "·").mapIndexed { index, glyph ->
+            txt(glyph, if (index % 3 == 0) 12f else 9f, if (index % 2 == 0) 0xFFFFD08A.toInt() else 0xFFFF9A62.toInt(), true).apply {
+                alpha = 0f
+                gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+            }.also { stageVisual.addView(it) }
+        }
+        menyalaMotionParticles = particles
+        stageRow.addView(stageVisual)
         val stageColumn = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
         val stageLabel = txt("ICE CORE", 10f, Color.WHITE, true)
         menyalaStageText = stageLabel
@@ -1593,6 +2295,7 @@ class FloatingService : Service() {
         }
         macroScrollView = sc
         scrollMacroAction = { sc.post { macroEditorCard?.let { sc.smoothScrollTo(0, it.top) } } }
+        scrollSectionAction = { key -> sectionAnchors[key]?.let { anchor -> sc.post { sc.smoothScrollTo(0, anchor.top.coerceAtLeast(0)) } } }
 
         val cosmicNav = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1601,7 +2304,7 @@ class FloatingService : Service() {
             background = grad(12, 0x33292D34, 0x2214161B)
         }
         val cosmicNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(3), dp(2), dp(3), dp(2)) }
-        val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "⌖ MOUSE" to "mouse", "⌘ KEYS" to "keys", "▣ MACRO" to "macro", "✧ BANTU" to "bantu", "◎ TRIGGER" to "trigger", "🔥 MENYALA" to "menyala")
+        val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "⌖ MOUSE" to "mouse", "⌘ PC KEYS" to "keys", "▤ QUICK" to "floating", "▣ MACRO" to "macro", "✧ BUILDER" to "bantu", "◎ TRIGGER" to "trigger", "🔥 MENYALA" to "menyala")
         val cosmicNavViews = LinkedHashMap<String, TextView>()
         var selectedNav = "turbo"
         fun styleCosmicNav() {
@@ -1622,8 +2325,12 @@ class FloatingService : Service() {
                     if (key == "menyala") {
                         menyalaCurrentSection = true
                         startMenyalaIntroIfNeeded()
+                        startMenyalaMotion()
                         refreshMenyalaData()
-                    } else menyalaCurrentSection = false
+                    } else {
+                        menyalaCurrentSection = false
+                        stopMenyalaMotion()
+                    }
                 }
             }
             cosmicNavViews[key] = navItem
@@ -1706,15 +2413,20 @@ class FloatingService : Service() {
             open = !open
             val dx0 = dp(28).toFloat() * (if (rightSide) 1 else -1)
             if (open) {
+                externalBar?.visibility = View.GONE
                 placeHandle(); placePanel(); body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = dx0
                 body.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
                 handle.animate().alpha(1f).setDuration(100).start()
                 poll()
-                if (menyalaCurrentSection) refreshMenyalaData()
+                if (menyalaCurrentSection) { startMenyalaMotion(); refreshMenyalaData() }
             } else {
                 try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(body.windowToken, 0) } catch (_: Throwable) {}
                 panelInputFocus(false)
-                body.animate().alpha(0f).translationX(dx0).setDuration(150).withEndAction { if (!open) body.visibility = View.GONE }.start()
+                stopMenyalaMotion()
+                body.animate().alpha(0f).translationX(dx0).setDuration(150).withEndAction {
+                    if (!open) body.visibility = View.GONE
+                    syncExternalControls()
+                }.start()
                 scheduleFade()
             }
         }
@@ -1767,6 +2479,7 @@ class FloatingService : Service() {
         if (on.contains("vmouse")) ensurePointer()
         if (on.contains("cursor")) { ensureCursor(); syncCursorPosition() }
         if (on.contains("monitor")) { createMonitorCard(); monitorOpen = monitorCard != null }
+        syncExternalControls()
         scheduleFade()
     }
 
@@ -1797,6 +2510,8 @@ class FloatingService : Service() {
     override fun onDestroy() {
         open = false; Engine.listener = null; Macro.stop(); FrameMonitor.stopCapture()
         h.removeCallbacksAndMessages(null)
+        stopMenyalaMotion()
+        removeExternalControlBar()
         try { displayManager.unregisterDisplayListener(displayListener) } catch (_: Throwable) {}
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}

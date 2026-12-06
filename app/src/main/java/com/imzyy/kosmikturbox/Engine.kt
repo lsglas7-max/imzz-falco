@@ -68,11 +68,15 @@ object Engine {
             val label = c.packageManager.getApplicationLabel(app).toString().lowercase()
             val p = packageName.lowercase()
             val gameHints = listOf("roblox", "minecraft", "pubg", "freefire", "free fire", "mobile legends", "mlbb", "genshin", "call of duty", "codm")
+            // Android Java-game launchers (e.g. Pojav/Zalith/Fold Craft) are game frontends,
+            // not replacement HOME launchers; the HOME package was excluded above.
+            val javaGameLauncherHints = listOf("pojav", "zalith", "mcinabox", "foldcraft", "tungsten.fcl", "boardwalk", "minecraftjava")
             (app.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0 ||
                 app.category == android.content.pm.ApplicationInfo.CATEGORY_GAME ||
                 label.contains("game") || label.contains("gaming") ||
                 p.contains("game") || p.contains("gaming") ||
-                gameHints.any { label.contains(it) || p.contains(it.replace(" ", "")) }
+                gameHints.any { label.contains(it) || p.contains(it.replace(" ", "")) } ||
+                javaGameLauncherHints.any { label.replace(" ", "").contains(it) || p.contains(it) }
         } catch (_: Throwable) { false }
     }
 
