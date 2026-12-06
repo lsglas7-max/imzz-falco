@@ -1128,7 +1128,7 @@ class FloatingService : Service() {
                 tokens.forEach { (label, token) ->
                     val cap = txt(label, 7.5f, Color.WHITE, true).apply {
                         gravity = Gravity.CENTER
-                        background = grad(6, 0xFF363B44.toInt(), 0xFF1B1F25.toInt()).apply { setStroke(dp(1), 0x88FFFFFF) }
+                        background = grad(6, 0xFF363B44.toInt(), 0xFF1B1F25.toInt()).apply { setStroke(dp(1), 0x88FFFFFF.toInt()) }
                         layoutParams = LinearLayout.LayoutParams(if (token == "SPACE") dp(74) else dp(24), dp(27)).apply { rightMargin = dp(2); topMargin = dp(3) }
                         setOnClickListener { appendPreviewKey(token); Engine.say("Key $token masuk ke racikan tombol • simpan untuk dipakai") }
                     }
@@ -1515,7 +1515,7 @@ class FloatingService : Service() {
         }
 
         // Menyala native section: lives entirely inside this swipe sidebar; never launches MainActivity.
-        addView(anchoredSection("menyala", "MENYALA • GAME HISTORY & EVOLUSI"))
+        inner.addView(anchoredSection("menyala", "MENYALA • GAME HISTORY & EVOLUSI"))
         val menyalaCard = LinearLayout(me).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(7), dp(8), dp(8))
             background = grad(12, 0x33272E38, 0x1115191F).apply { setStroke(dp(1), 0x55FFFFFF) }
@@ -1578,7 +1578,7 @@ class FloatingService : Service() {
             setOnClickListener { refreshMenyalaData() }
         }
         menyalaCard.addView(refreshMenyala)
-        addView(menyalaCard)
+        inner.addView(menyalaCard)
         styleMenyalaPeriods()
         refreshMenyalaData()
 
