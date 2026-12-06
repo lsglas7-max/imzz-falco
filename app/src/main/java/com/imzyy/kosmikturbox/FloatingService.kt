@@ -1181,7 +1181,7 @@ class FloatingService : Service() {
     private fun startTouchCalibration(needsEndPoint: Boolean, onPicked: (Int, Int, Int, Int) -> Unit) {
         try { touchCalibrationOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
         touchCalibrationOverlay = null
-        if (open) togglePanel()
+        if (open) closePanelAction?.invoke()
 
         val guide = txt(
             if (needsEndPoint) "KALIBRASI TOUCH\n1 • KETUK TITIK AWAL\n2 • KETUK TITIK ARAH\n(titik diambil dalam pixel layar)"
@@ -1208,14 +1208,14 @@ class FloatingService : Service() {
                     else {
                         try { wm.removeView(root) } catch (_: Throwable) {}
                         touchCalibrationOverlay = null
-                        if (!open) togglePanel()
+                        if (!open) openPanelAction?.invoke()
                         h.postDelayed({ onPicked(x, y, x, y) }, 180)
                     }
                 } else {
                     val start = first!!
                     try { wm.removeView(root) } catch (_: Throwable) {}
                     touchCalibrationOverlay = null
-                    if (!open) togglePanel()
+                    if (!open) openPanelAction?.invoke()
                     h.postDelayed({ onPicked(start.first, start.second, x, y) }, 180)
                 }
             }
@@ -1236,7 +1236,7 @@ class FloatingService : Service() {
         } catch (_: Throwable) {
             touchCalibrationOverlay = null
             Engine.say("Gagal membuka kalibrasi • cek izin tampil di atas aplikasi")
-            if (!open) togglePanel()
+            if (!open) openPanelAction?.invoke()
         }
     }
 
@@ -2220,7 +2220,7 @@ class FloatingService : Service() {
                     touchXField.text.toString().toIntOrNull() ?: 0,
                     touchYField.text.toString().toIntOrNull() ?: 0,
                     touchX2Field.text.toString().toIntOrNull() ?: 0,
-                    touchY2Field.text.toIntOrNull() ?: 0,
+                    touchY2Field.text.toString().toIntOrNull() ?: 0,
                     touchDurationField.text.toString().toIntOrNull()?.coerceIn(80, 8_000) ?: 650,
                     profilePackage
                 )
