@@ -1,6 +1,7 @@
 package com.imzyy.kosmikturbox
 
 import android.app.*
+import android.app.usage.UsageStatsManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
@@ -13,6 +14,10 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.*
+import android.provider.Settings
+import android.animation.ValueAnimator
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.view.*
 import android.widget.*
 import kotlin.concurrent.thread
@@ -25,6 +30,7 @@ import android.media.ToneGenerator
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.Editable
+import java.util.Calendar
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 
@@ -67,6 +73,8 @@ private class CursorGlyphView(context: android.content.Context) : View(context) 
 }
 
 private data class FloatingKeyControl(val name: String, val spec: String)
+private data class FloatingGameUsage(val packageName: String, val label: String, val millis: Long)
+private data class FloatingMenyalaUsage(val todayMillis: Long, val games: List<FloatingGameUsage>, val evolutionMillis: Long)
 
 class FloatingService : Service() {
     private lateinit var wm: WindowManager
@@ -76,11 +84,6 @@ class FloatingService : Service() {
     private var pointerLp: WindowManager.LayoutParams? = null
     private var cursorOverlay: View? = null
     private var cursorLp: WindowManager.LayoutParams? = null
-    private var macroDock: LinearLayout? = null
-    private var macroDockLp: WindowManager.LayoutParams? = null
-    private var dockKeyRow: LinearLayout? = null
-    private val dockMacroButtons = HashMap<Int, TextView>()
-    private val dockTriggerButtons = HashMap<Int, TextView>()
     private var macroEditorCard: View? = null
     private var macroScrollView: ScrollView? = null
     private var macroEditorStatus: TextView? = null
@@ -107,6 +110,21 @@ class FloatingService : Service() {
     private var monitorIcon: ImageView? = null
     private var monitorIconPackage = ""
     private var macroPreview: ImageView? = null
+    private var pcKeyPreviewContainer: View? = null
+    private var menyalaIntroText: TextView? = null
+    private var menyalaStageText: TextView? = null
+    private var menyalaIconText: TextView? = null
+    private var menyalaProgressText: TextView? = null
+    private var menyalaSummaryText: TextView? = null
+    private var menyalaHistoryRows: LinearLayout? = null
+    private var menyalaRefreshAt = 0L
+    private var menyalaPeriod = "Hari"
+    private var menyalaIntroAnimator: ValueAnimator? = null
+    private var menyalaIntroGeneration = 0
+    private var menyalaRefreshGeneration = 0
+    private var menyalaLastStage = -1
+    private var menyalaCurrentSection = false
+    private val menyalaPeriodButtons = LinkedHashMap<String, TextView>()
     private var macroStatus: TextView? = null
     private val triggerLabelViews = HashMap<String, TextView>()
     private var open = false
@@ -128,7 +146,7 @@ class FloatingService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
-            if (macroDock != null) refreshControlDock()
+            // Macro dan Macro Bantu tetap berada di sidebar; tidak ada dock overlay terpisah.
             if (open || monitorOpen) {
                 val cap = getSystemService(BatteryManager::class.java)
                     .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -140,6 +158,7 @@ class FloatingService : Service() {
                 tv["mode"]?.text = Engine.modes[Engine.prefs(this@FloatingService).getInt("mode", 1).coerceIn(0, Engine.modes.lastIndex)].nama
                 if (on.contains("mk") && !Macro.running) { on.remove("mk"); style("mk") }
             }
+            if (open && menyalaCurrentSection && SystemClock.elapsedRealtime() - menyalaRefreshAt >= 60_000L) refreshMenyalaData()
             if (open || monitorOpen || FramePacer.isEnabled(this@FloatingService)) poll()
             else FrameMonitor.stopCapture()
             h.postDelayed(this, 1000)
@@ -285,9 +304,7 @@ class FloatingService : Service() {
         monitorCard = null; monitorLp = null; monitorTexts.clear(); monitorIcon = null; monitorIconPackage = ""; monitorOpen = false
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
-        try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
         pointer = null; pointerLp = null; cursorOverlay = null; cursorLp = null
-        macroDock = null; macroDockLp = null; dockKeyRow = null; dockMacroButtons.clear(); dockTriggerButtons.clear()
         macroEditorCard = null; macroScrollView = null; macroEditorStatus = null
         openPanelAction = null; scrollMacroAction = null
         try { bubble?.let { wm.removeView(it) } } catch (_: Throwable) {}
@@ -450,7 +467,6 @@ class FloatingService : Service() {
             "${it.name.replace("|", "").replace("\n", " ").take(16)}|${it.spec}"
         }
         Engine.prefs(this).edit().putString("floating_key_controls", encoded).apply()
-        refreshDockKeyControls()
     }
 
     private val keyCodes = mapOf(
@@ -527,228 +543,9 @@ class FloatingService : Service() {
         thread { Engine.sh(script) }
     }
 
-    private fun addDockButton(
-        parent: LinearLayout,
-        label: String,
-        spec: String,
-        onLongClick: (() -> Unit)? = null,
-        onClick: () -> Unit
-    ): TextView {
-        val button = txt(label, 8f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            minWidth = dp(48)
-            background = grad(9, 0x44363A42, 0x221D2026).apply { setStroke(dp(1), 0x66FFFFFF) }
-            layoutParams = LinearLayout.LayoutParams(-2, dp(42)).apply { rightMargin = dp(4) }
-            setOnClickListener { pop(); clickTone(spec); onClick() }
-            if (onLongClick != null) setOnLongClickListener {
-                pop(); clickTone(spec); onLongClick(); true
-            }
-        }
-        parent.addView(button)
-        return button
-    }
-
-    private fun refreshControlDock() {
-        for (n in 1..3) {
-            val count = Macro.stepCount(this, n)
-            dockMacroButtons[n]?.text = "S$n · $count"
-        }
-        val triggerCount = Engine.prefs(this).getInt("trigger_count", 3).coerceIn(3, 6)
-        if (macroDock != null && dockTriggerButtons.size != triggerCount) {
-            try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
-            macroDock = null; macroDockLp = null; dockKeyRow = null
-            dockMacroButtons.clear(); dockTriggerButtons.clear()
-            createControlDock()
-            return
-        }
-        dockTriggerButtons.forEach { (n, button) ->
-            button.text = Engine.prefs(this).getString("trigger_${n}_name", "TR$n")
-                ?.take(9).orEmpty().ifBlank { "TR$n" }
-        }
-    }
-
-    private fun refreshDockKeyControls() {
-        val row = dockKeyRow ?: return
-        row.removeAllViews()
-        readFloatingKeys().forEach { control ->
-            if (control.spec == "WASD") {
-                listOf("W", "A", "S", "D").forEach { direction ->
-                    val key = FloatingKeyControl(control.name, direction)
-                    addDockButton(row, "${control.name.take(5)} $direction", direction,
-                        onLongClick = { dispatchFloatingKey(key, hold = true) }) {
-                        dispatchFloatingKey(key)
-                    }
-                }
-            } else {
-                val canHold = control.spec.split("+").size == 1 && keyCode(control.spec) != null
-                addDockButton(row, "${control.name} · ${control.spec}", control.spec,
-                    onLongClick = if (canHold) ({ dispatchFloatingKey(control, hold = true) }) else null) {
-                    dispatchFloatingKey(control)
-                }
-            }
-        }
-        row.visibility = if (row.childCount == 0) View.GONE else View.VISIBLE
-    }
-
-    private fun createControlDock() {
-        if (macroDock != null || !Engine.prefs(this).getBoolean("macro_control_dock_enabled_v156", false)) return
-        val bounds = wm.currentWindowMetrics.bounds
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(7), dp(6), dp(7), dp(6))
-            background = LayerDrawable(arrayOf(grad(14, 0xAAFFFFFF.toInt(), 0x22FFFFFF), grad(13, 0xF2101115.toInt(), 0xF21D1F24.toInt()))).apply {
-                setLayerInset(1, dp(1), dp(1), dp(1), dp(1))
-            }
-            elevation = dp(16).toFloat()
-        }
-        val header = txt("IMZYY CONTROL  •  GESER UNTUK PINDAH", 7.5f, SILV, true).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(3), dp(1), dp(3), dp(5))
-        }
-        fun horizontal(content: LinearLayout, height: Int = 44) = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            layoutParams = LinearLayout.LayoutParams(-1, dp(height)).apply { topMargin = dp(3) }
-            addView(content)
-        }
-
-        // Row 1: slot makro selalu kelihatan dan boleh diketuk untuk run / racik.
-        val slotRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (n in 1..3) {
-            val chip = txt("S$n · ${Macro.stepCount(this@FloatingService, n)}", 9f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER
-                background = grad(9, 0x44363A42, 0x221D2026).apply { setStroke(dp(1), 0x77FFFFFF) }
-                // HorizontalScrollView measures its child with an unspecified width;
-                // zero-width weighted buttons can collapse to 0 px, so use fixed chips.
-                layoutParams = LinearLayout.LayoutParams(dp(84), dp(40)).apply { rightMargin = dp(4) }
-                setOnClickListener {
-                    pop(); clickTone("MACRO")
-                    if (Macro.hasSteps(this@FloatingService, n)) {
-                        Macro.runSlot(this@FloatingService, n)
-                        Engine.say("Makro Slot $n jalan • ${Macro.stepCount(this@FloatingService, n)} langkah")
-                    } else {
-                        showMacroComposer(n)
-                        Engine.say("Slot $n masih kosong • racik dulu, bro")
-                    }
-                }
-            }
-            dockMacroButtons[n] = chip
-            slotRow.addView(chip)
-        }
-
-        // Row 2: macro normal, editor Bantu, dan stop dipisah supaya tidak tersembunyi.
-        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        addDockButton(actionRow, "MAKRO ▶", "MACRO_RUN") {
-            val activeSlot = Macro.slot(this)
-            if (Macro.hasSteps(this, activeSlot)) Macro.runSlot(this, activeSlot)
-            else showMacroComposer(activeSlot)
-        }
-        addDockButton(actionRow, "BANTU / RACIK", "MACRO_HELP") {
-            showMacroComposer(null)
-            Engine.say("Dari Imzyy: pilih aksi, atur titik, lalu simpan racikan lu")
-        }
-        addDockButton(actionRow, "STOP ■", "MACRO_STOP") { Macro.stop(); Engine.say("Makro dihentikan") }
-
-        // Row 3: trigger yang dipetakan ke slot pilihan.
-        val triggerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val triggerCount = Engine.prefs(this).getInt("trigger_count", 3).coerceIn(3, 6)
-        for (triggerNo in 1..triggerCount) {
-            val label = Engine.prefs(this).getString("trigger_${triggerNo}_name", "TR$triggerNo")?.take(9).orEmpty().ifBlank { "TR$triggerNo" }
-            val triggerButton = addDockButton(triggerRow, label, "TRIGGER") {
-                val targetSlot = Engine.prefs(this).getInt("trigger_${triggerNo}_slot", triggerNo.coerceAtMost(3)).coerceIn(1, 3)
-                if (Macro.hasSteps(this, targetSlot)) Macro.runSlot(this, targetSlot)
-                else showMacroComposer(targetSlot)
-            }
-            dockTriggerButtons[triggerNo] = triggerButton
-        }
-
-        val keyScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            layoutParams = LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(3) }
-            dockKeyRow = LinearLayout(this@FloatingService).apply { orientation = LinearLayout.HORIZONTAL }
-            addView(dockKeyRow)
-        }
-
-        root.addView(header)
-        root.addView(horizontal(slotRow, 42))
-        root.addView(horizontal(actionRow, 42))
-        if (triggerRow.childCount > 0) root.addView(horizontal(triggerRow, 42))
-        root.addView(keyScroll)
-
-        val width = minOf(dp(340), bounds.width() - dp(16)).coerceAtLeast(dp(220))
-        val maxX = (bounds.width() - width).coerceAtLeast(0)
-        val ratioX = Engine.prefs(this).getFloat("dock_x_ratio", 0.05f).coerceIn(0f, 1f)
-        val ratioY = Engine.prefs(this).getFloat("dock_y_ratio", 0.54f).coerceIn(0f, 1f)
-        val p = lp((maxX * ratioX).roundToInt(), (bounds.height() * ratioY).roundToInt())
-            .apply { this.width = width; height = WindowManager.LayoutParams.WRAP_CONTENT }
-        var downX = 0f; var downY = 0f; var baseX = 0; var baseY = 0; var dragged = false
-        header.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX; downY = event.rawY; baseX = p.x; baseY = p.y; dragged = false; true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - downX; val dy = event.rawY - downY
-                    if (abs(dx) > dp(3) || abs(dy) > dp(3)) dragged = true
-                    if (dragged) {
-                        val b = wm.currentWindowMetrics.bounds
-                        p.x = (baseX + dx.roundToInt()).coerceIn(0, (b.width() - p.width).coerceAtLeast(0))
-                        val maxY = (b.height() - (root.height.takeIf { it > 0 } ?: dp(180))).coerceAtLeast(0)
-                        p.y = (baseY + dy.roundToInt()).coerceIn(0, maxY)
-                        try { wm.updateViewLayout(root, p) } catch (_: Throwable) {}
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    val b = wm.currentWindowMetrics.bounds
-                    val mx = (b.width() - p.width).coerceAtLeast(1)
-                    val my = (b.height() - (root.height.takeIf { it > 0 } ?: dp(180))).coerceAtLeast(1)
-                    Engine.prefs(this).edit().putFloat("dock_x_ratio", p.x.toFloat() / mx)
-                        .putFloat("dock_y_ratio", p.y.toFloat() / my).apply()
-                    true
-                }
-                else -> true
-            }
-        }
-        try {
-            wm.addView(root, p)
-            macroDock = root; macroDockLp = p
-            root.post {
-                val b = wm.currentWindowMetrics.bounds
-                p.x = p.x.coerceIn(0, (b.width() - p.width).coerceAtLeast(0))
-                p.y = p.y.coerceIn(0, (b.height() - root.height).coerceAtLeast(0))
-                try { wm.updateViewLayout(root, p) } catch (_: Throwable) {}
-                refreshDockKeyControls(); refreshControlDock()
-            }
-        } catch (t: Throwable) {
-            macroDock = null; macroDockLp = null; dockKeyRow = null
-            Engine.say("Control Dock gagal tampil • cek izin tampil di atas aplikasi")
-        }
-    }
-
-    private fun showControlDock(show: Boolean) {
-        Engine.prefs(this).edit().putBoolean("macro_control_dock_enabled_v156", show).apply()
-        if (show) createControlDock() else {
-            try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
-            macroDock = null; macroDockLp = null; dockKeyRow = null
-            dockMacroButtons.clear(); dockTriggerButtons.clear()
-        }
-    }
-
     private fun repositionFloatingControls() {
         if (!::wm.isInitialized) return
         val b = wm.currentWindowMetrics.bounds
-        macroDockLp?.let { p ->
-            p.width = minOf(dp(340), (b.width() - dp(16)).coerceAtLeast(dp(220)))
-            val mx = (b.width() - p.width).coerceAtLeast(0)
-            val dockHeight = macroDock?.height?.takeIf { it > 0 } ?: dp(180)
-            val my = (b.height() - dockHeight).coerceAtLeast(0)
-            p.x = (mx * Engine.prefs(this).getFloat("dock_x_ratio", 0.05f).coerceIn(0f, 1f)).roundToInt()
-            p.y = (my * Engine.prefs(this).getFloat("dock_y_ratio", 0.54f).coerceIn(0f, 1f)).roundToInt()
-            try { macroDock?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
-        }
         val pointerSize = dp(44)
         pointerLp?.let { p ->
             p.x = p.x.coerceIn(0, (b.width() - pointerSize).coerceAtLeast(0))
@@ -849,6 +646,203 @@ class FloatingService : Service() {
         }
     }
 
+    private fun hasMenyalaUsageAccess(): Boolean = try {
+        // Project minSdk is 30, so the public Q+ app-op check is available.
+        val ops = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+        ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+    } catch (_: Throwable) { false }
+
+    private fun menyalaPeriodStart(now: Long, period: String): Long = Calendar.getInstance().apply {
+        timeInMillis = now
+        when (period) {
+            "Menit" -> add(Calendar.MINUTE, -1)
+            "Jam" -> add(Calendar.HOUR_OF_DAY, -1)
+            "Minggu" -> add(Calendar.DAY_OF_YEAR, -6)
+            "Bulan" -> add(Calendar.MONTH, -1)
+            "Tahun" -> add(Calendar.YEAR, -1)
+            else -> { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+        }
+    }.timeInMillis
+
+    private fun menyalaDayStart(time: Long): Long = Calendar.getInstance().apply {
+        timeInMillis = time
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    private fun readFloatingMenyala(period: String): FloatingMenyalaUsage {
+        val manager = getSystemService(UsageStatsManager::class.java)
+            ?: return FloatingMenyalaUsage(0L, emptyList(), 0L)
+        val now = System.currentTimeMillis()
+        val todayStart = menyalaDayStart(now)
+        fun query(start: Long): List<FloatingGameUsage> {
+            val stats = try { manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, now) } catch (_: Throwable) { null }
+                ?: return emptyList()
+            return stats.asSequence()
+                .filter { it.totalTimeInForeground > 0L && Engine.isGamePackage(this, it.packageName) }
+                .groupBy { it.packageName }
+                .mapNotNull { (pkg, rows) ->
+                    val millis = rows.sumOf { it.totalTimeInForeground }
+                    if (millis <= 0L) null else {
+                        val label = try {
+                            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                        } catch (_: Throwable) { pkg }
+                        FloatingGameUsage(pkg, label, millis)
+                    }
+                }.sortedByDescending { it.millis }
+        }
+        val today = query(todayStart)
+        val selected = query(menyalaPeriodStart(now, period))
+        val yearStart = Calendar.getInstance().apply { timeInMillis = now; add(Calendar.DAY_OF_YEAR, -365) }.timeInMillis
+        val yearly = try { manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, yearStart, now) ?: emptyList() }
+            catch (_: Throwable) { emptyList() }
+        val evolution = yearly.asSequence()
+            .filter { it.totalTimeInForeground > 0L && Engine.isGamePackage(this, it.packageName) }
+            .groupBy { menyalaDayStart(it.lastTimeUsed) }.values
+            .sumOf { dayRows -> dayRows.sumOf { it.totalTimeInForeground }.coerceAtMost(30L * 60_000L) }
+        return FloatingMenyalaUsage(today.sumOf { it.millis }, selected, evolution)
+    }
+
+    private fun formatMenyalaTime(millis: Long): String {
+        val minutes = (millis / 60_000L).coerceAtLeast(0L)
+        val years = minutes / 525_600L
+        val months = (minutes % 525_600L) / 43_800L
+        val weeks = (minutes % 43_800L) / 10_080L
+        val days = (minutes % 10_080L) / 1_440L
+        val hours = (minutes % 1_440L) / 60L
+        val mins = minutes % 60L
+        return when {
+            years > 0 -> "${years} th ${months} bln"
+            months > 0 -> "${months} bln ${days} hr"
+            weeks > 0 -> "${weeks} mgg ${days} hr"
+            days > 0 -> "${days} hr ${hours} jam"
+            hours > 0 -> "${hours} jam ${mins} mnt"
+            else -> "${mins} menit"
+        }
+    }
+
+    private fun stageForMenyala(millis: Long): Int = when {
+        millis >= 4L * 60L * 60_000L -> 3
+        millis >= 90L * 60_000L -> 2
+        millis >= 30L * 60_000L -> 1
+        else -> 0
+    }
+
+    private fun styleMenyalaPeriods() {
+        menyalaPeriodButtons.forEach { (period, button) ->
+            val selected = period == menyalaPeriod
+            button.background = if (selected) grad(7, 0xFFE6E8EC.toInt(), 0xFFB4B8BF.toInt())
+                else grad(7, 0x222D333B, 0x11191D23)
+            button.setTextColor(if (selected) INK else LIGHT)
+        }
+    }
+
+    private fun refreshMenyalaData() {
+        val rowsView = menyalaHistoryRows ?: return
+        val generation = ++menyalaRefreshGeneration
+        val period = menyalaPeriod
+        menyalaRefreshAt = SystemClock.elapsedRealtime()
+        rowsView.removeAllViews()
+        if (!hasMenyalaUsageAccess()) {
+            menyalaSummaryText?.text = "Usage Access belum aktif • statistik game belum bisa dibaca"
+            rowsView.addView(txt("Aktifkan Usage Access supaya Kosmik bisa membaca durasi aplikasi game dan menampilkan ikonnya. Data tetap lokal di perangkat.", 7.2f, DIM).apply { maxLines = 4 })
+            rowsView.addView(txt("BUKA PENGATURAN USAGE ACCESS", 7.5f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = grad(8, 0x333A414A, 0x221A1E24).apply { setStroke(dp(1), 0x55FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(4) }
+                setOnClickListener {
+                    try { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    catch (_: Throwable) { Engine.say("Pengaturan Usage Access tidak bisa dibuka") }
+                }
+            })
+            return
+        }
+        rowsView.addView(txt("Memuat riwayat $period…", 7.2f, DIM))
+        thread {
+            val data = readFloatingMenyala(period)
+            h.post {
+                if (generation != menyalaRefreshGeneration || period != menyalaPeriod) return@post
+                val history = menyalaHistoryRows ?: return@post
+                history.removeAllViews()
+                val todayMinutes = data.todayMillis / 60_000L
+                val creditedToday = todayMinutes.coerceAtMost(30L)
+                val stage = stageForMenyala(data.evolutionMillis)
+                val stageName = when (stage) { 0 -> "ICE CORE"; 1 -> "MELTING ICE"; 2 -> "FLAME CORE"; else -> "COSMIC VOLCANO" }
+                val stageIcon = when (stage) { 0 -> "🧊"; 1 -> "💧"; 2 -> "🔥"; else -> "🌋" }
+                menyalaStageText?.text = stageName
+                menyalaIconText?.text = stageIcon
+                menyalaProgressText?.text = "Progress hari ini: $creditedToday / 30 menit • statistik aktual ${formatMenyalaTime(data.todayMillis)}"
+                menyalaSummaryText?.text = "Periode $period • ${data.games.size} game • total ${formatMenyalaTime(data.games.sumOf { it.millis })}"
+                if (stage != menyalaLastStage) {
+                    menyalaLastStage = stage
+                    menyalaIconText?.animate()?.cancel()
+                    menyalaIconText?.scaleX = 0.7f; menyalaIconText?.scaleY = 0.7f
+                    menyalaIconText?.animate()?.scaleX(1f)?.scaleY(1f)?.rotationBy(if (stage == 3) 18f else 0f)?.setDuration(380)?.start()
+                    if (stage > 0 && Engine.prefs(this@FloatingService).getBoolean("menyala_sound", true)) clickTone("MENYALA")
+                }
+                if (data.games.isEmpty()) {
+                    history.addView(txt("Belum ada game yang tercatat pada periode ini. Coba pilih periode lain atau cek Usage Access.", 7.1f, DIM).apply { maxLines = 3 })
+                } else {
+                    data.games.take(8).forEachIndexed { index, game ->
+                        val line = LinearLayout(this@FloatingService).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(3), dp(4), dp(3), dp(4))
+                            if (index % 2 == 0) background = grad(6, 0x221F252D, 0x1115191F)
+                        }
+                        val icon = ImageView(this@FloatingService).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(27), dp(27)).apply { rightMargin = dp(7) }
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            try { setImageDrawable(packageManager.getApplicationIcon(game.packageName)) } catch (_: Throwable) {}
+                        }
+                        val nameCol = LinearLayout(this@FloatingService).apply {
+                            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                            addView(txt(game.label, 7.4f, Color.WHITE, true).apply { maxLines = 1 })
+                            addView(txt(game.packageName, 6.2f, DIM).apply { maxLines = 1 })
+                        }
+                        line.addView(icon); line.addView(nameCol)
+                        line.addView(txt(formatMenyalaTime(game.millis), 7f, SILV, true))
+                        history.addView(line)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startMenyalaIntroIfNeeded() {
+        if (Engine.prefs(this).getBoolean("menyala_intro_seen", false)) return
+        if (menyalaIntroAnimator?.isRunning == true) return
+        val textView = menyalaIntroText ?: return
+        menyalaIntroGeneration++
+        val generation = menyalaIntroGeneration
+        val lines = listOf(
+            "Selamat datang, cuy!",
+            "Ini menu Menyala, ya Boy/Girl!",
+            "Lu bisa cek riwayat game langsung dari sidebar ini.",
+            "Nikmati animasinya, jangan lupa istirahat juga."
+        )
+        fun showLine(index: Int) {
+            if (generation != menyalaIntroGeneration) return
+            if (index >= lines.size) {
+                textView.text = "Menyala siap • history ada di bawah."
+                Engine.prefs(this).edit().putBoolean("menyala_intro_seen", true).apply()
+                menyalaIntroAnimator = null
+                return
+            }
+            val line = lines[index]
+            if (Engine.prefs(this).getBoolean("menyala_sound", true)) clickTone("INTRO")
+            val animator = ValueAnimator.ofInt(0, line.length).apply {
+                duration = (line.length * 30L).coerceAtLeast(420L)
+                addUpdateListener { value -> if (generation == menyalaIntroGeneration) textView.text = line.take(value.animatedValue as Int) }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (generation == menyalaIntroGeneration) h.postDelayed({ showLine(index + 1) }, 420L)
+                    }
+                })
+            }
+            menyalaIntroAnimator = animator
+            animator.start()
+        }
+        showLine(0)
+    }
+
     companion object { const val ACTION_REBUILD = "com.imzyy.kosmikturbox.REBUILD_FLOATING_PANEL" }
 
     override fun onCreate() {
@@ -860,7 +854,6 @@ class FloatingService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, nt, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, nt)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        // Floating macro dock is opt-in: enable it from the sidebar when the user needs it.
         displayManager.registerDisplayListener(displayListener, h)
         buildUi()
         h.post(tick)
@@ -972,7 +965,7 @@ class FloatingService : Service() {
         if (FramePacer.isEnabled(this)) on.add("auto")
         if (Engine.prefs(this).getBoolean("vmouse_enabled", false)) on.add("vmouse")
         if (Engine.prefs(this).getBoolean("cursor_enabled", false)) on.add("cursor")
-        if (Engine.prefs(this).getBoolean("macro_control_dock_enabled_v156", false)) on.add("dock")
+        if (Engine.prefs(this).getBoolean("pc_key_preview_enabled", true)) on.add("dock")
         if (Engine.prefs(this).getBoolean("monitor_enabled", false)) on.add("monitor")
 
         val allT = txt("OPTIMIZE SEMUA", 10f, Color.WHITE, true)
@@ -1026,18 +1019,19 @@ class FloatingService : Service() {
                 },
                 cell("cursor", "Cursor", true) { enabled ->
                     Engine.prefs(me).edit().putBoolean("cursor_enabled", enabled).apply()
-                    if (enabled) { ensureCursor(); syncCursorPosition(); Engine.say("Cursor aktif • mengikuti gerakan touchpad") }
+                    if (enabled) { ensureCursor(); syncCursorPosition(); Engine.say("Cursor-only aktif • gerakkan lewat touchpad, Virtual Mouse tidak perlu dinyalakan") }
                     else { removeCursor(); Engine.say("Cursor disembunyikan") }
                 },
-                cell("dock", "Macro Dock", true) { enabled ->
-                    showControlDock(enabled)
-                    Engine.say(if (enabled) "Tombol makro mengambang ditampilkan" else "Tombol makro mengambang disembunyikan")
+                cell("dock", "Key Preview", true) { enabled ->
+                    Engine.prefs(me).edit().putBoolean("pc_key_preview_enabled", enabled).apply()
+                    pcKeyPreviewContainer?.visibility = if (enabled) View.VISIBLE else View.GONE
+                    Engine.say(if (enabled) "Preview kontrol PC ditampilkan" else "Preview kontrol PC disembunyikan")
                 }))
-            addView(anchoredSection("mouse", "VIRTUAL MOUSE • TOUCHPAD"))
+            addView(anchoredSection("mouse", "VIRTUAL MOUSE • TOUCHPAD / CURSOR-ONLY"))
             val pad = FrameLayout(me).apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(56), 1.25f).apply { topMargin = dp(4); rightMargin = dp(5) }
                 background = grad(14, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x66FFFFFF) }
-                addView(txt("DRAG TO MOVE", 10f, LIGHT, true).apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER })
+                addView(txt("GERAKKAN CURSOR / MOUSE", 8.5f, LIGHT, true).apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER })
                 var lastX = 0f; var lastY = 0f
                 setOnTouchListener { _, e ->
                     when (e.action) {
@@ -1078,6 +1072,7 @@ class FloatingService : Service() {
                 key("TAHAN") { injectMouse("input mouse swipe $mouseX $mouseY $mouseX $mouseY 650") }
             }
             addView(row(pad, mouseButtons))
+            addView(txt("Dari Imzyy: Cursor bisa aktif sendiri. Matikan tombol Mouse untuk mode cursor-only; gerakkan touchpad ini untuk menggeser kursor tanpa mengirim klik atau swipe ke game.", 7f, DIM).apply { maxLines = 3; setPadding(dp(2), dp(3), dp(2), 0) })
             addView(row(
                 chipCell("Scroll", "↑") { injectMouse("input mouse scroll $mouseX $mouseY --axis VSCROLL,2") },
                 chipCell("Scroll", "↓") { injectMouse("input mouse scroll $mouseX $mouseY --axis VSCROLL,-2") },
@@ -1100,7 +1095,7 @@ class FloatingService : Service() {
                     Engine.prefs(me).edit().putBoolean("key_sounds_enabled", next).apply(); t.text = if (next) "ON" else "OFF"
                 },
                 View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
-            addView(anchoredSection("keys", "CUSTOM PC KEYS • SIMPAN & TAMPILKAN DI LUAR SIDEBAR"))
+            addView(anchoredSection("keys", "CUSTOM PC KEYS • MINECRAFT JAVA CONTROL EDITOR"))
             val keyNameField = EditText(me).apply {
                 hint = "Nama tombol • contoh: Lompat"; setSingleLine(true); textSize = 9f
                 setTextColor(Color.WHITE); setHintTextColor(DIM); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -1117,6 +1112,52 @@ class FloatingService : Service() {
             }
             val savedKeyRows = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(3), 0, 0) }
             var editingKeyIndex = -1
+            val keyPreviewBox = LinearLayout(me).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(5), dp(5), dp(5), dp(5))
+                background = grad(10, 0x332B3038, 0x11171B21).apply { setStroke(dp(1), 0x55FFFFFF) }
+            }
+            fun appendPreviewKey(token: String) {
+                val current = keySpecField.text.toString().trim().uppercase().replace(" ", "")
+                val next = when { current.isBlank() -> token; current.split("+").size >= 4 -> current; else -> "$current+$token" }
+                keySpecField.setText(next)
+                if (keyNameField.text.isNullOrBlank()) keyNameField.setText(when (token) { "SPACE" -> "Lompat"; "SHIFT" -> "Sneak"; "CTRL" -> "Sprint"; "LEFT_CLICK" -> "Attack"; "RIGHT_CLICK" -> "Use Item"; "W" -> "Maju"; "A" -> "Kiri"; "S" -> "Mundur"; "D" -> "Kanan"; else -> token })
+            }
+            fun keycapRow(tokens: List<Pair<String, String>>, rowNo: Int) {
+                val line = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                tokens.forEach { (label, token) ->
+                    val cap = txt(label, 7.5f, Color.WHITE, true).apply {
+                        gravity = Gravity.CENTER
+                        background = grad(6, 0xFF363B44.toInt(), 0xFF1B1F25.toInt()).apply { setStroke(dp(1), 0x88FFFFFF) }
+                        layoutParams = LinearLayout.LayoutParams(if (token == "SPACE") dp(74) else dp(24), dp(27)).apply { rightMargin = dp(2); topMargin = dp(3) }
+                        setOnClickListener { appendPreviewKey(token); Engine.say("Key $token masuk ke racikan tombol • simpan untuk dipakai") }
+                    }
+                    line.addView(cap)
+                }
+                keyPreviewBox.addView(line)
+            }
+            keyPreviewBox.addView(txt("PREVIEW CONTROL • MINECRAFT JAVA", 7.5f, SILV, true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(2)) })
+            keycapRow(listOf("Q" to "Q", "W" to "W", "E" to "E", "R" to "R", "T" to "T", "1" to "1", "2" to "2", "3" to "3"), 0)
+            keycapRow(listOf("CTRL" to "CTRL", "A" to "A", "S" to "S", "D" to "D", "F" to "F", "G" to "G"), 1)
+            keycapRow(listOf("SHIFT" to "SHIFT", "Z" to "Z", "X" to "X", "C" to "C", "V" to "V", "B" to "B"), 2)
+            keycapRow(listOf("SPACE" to "SPACE", "LMB" to "LEFT_CLICK", "RMB" to "RIGHT_CLICK"), 3)
+            val keyPreviewToggle = txt("TAP KEYCAP UNTUK SUSUN KOMBINASI • RESET SPEC", 7f, LIGHT, true).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(5), 0, dp(2))
+                setOnClickListener { keySpecField.setText(""); Engine.say("Racikan key direset") }
+            }
+            keyPreviewBox.addView(keyPreviewToggle)
+            pcKeyPreviewContainer = keyPreviewBox
+            keyPreviewBox.visibility = if (Engine.prefs(me).getBoolean("pc_key_preview_enabled", true)) View.VISIBLE else View.GONE
+            val savedControlsToggle = txt(if (Engine.prefs(me).getBoolean("pc_saved_controls_visible", true)) "SEMBUNYIKAN QUICK KEYS" else "TAMPILKAN QUICK KEYS", 7.5f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = grad(8, 0x332D333B, 0x11191E24).apply { setStroke(dp(1), 0x55FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(4) }
+            }
+            savedControlsToggle.setOnClickListener {
+                val visible = !Engine.prefs(me).getBoolean("pc_saved_controls_visible", true)
+                Engine.prefs(me).edit().putBoolean("pc_saved_controls_visible", visible).apply()
+                savedKeyRows.visibility = if (visible) View.VISIBLE else View.GONE
+                savedControlsToggle.text = if (visible) "SEMBUNYIKAN QUICK KEYS" else "TAMPILKAN QUICK KEYS"
+            }
             val saveKeyButton = txt("＋ SIMPAN & TAMPILKAN TOMBOL", 8f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER; background = grad(9, 0x443B424C, 0x221C2027).apply { setStroke(dp(1), 0x77FFFFFF) }
                 layoutParams = LinearLayout.LayoutParams(-1, dp(35)).apply { topMargin = dp(3) }
@@ -1134,6 +1175,11 @@ class FloatingService : Service() {
                             Engine.say("Mode edit ${control.name} • ubah nama atau kode lalu simpan")
                         }
                     }
+                    val run = txt("▶", 9f, Color.WHITE, true).apply {
+                        gravity = Gravity.CENTER; setPadding(dp(8), dp(4), dp(8), dp(4))
+                        background = grad(7, 0x333A4A3A, 0x22151F18).apply { setStroke(dp(1), 0x6677DD99) }
+                        setOnClickListener { dispatchFloatingKey(control); clickTone(control.spec) }
+                    }
                     val delete = txt("HAPUS", 7.5f, 0xFFFFB7B7.toInt(), true).apply {
                         gravity = Gravity.CENTER; setPadding(dp(8), dp(5), dp(8), dp(5))
                         background = grad(7, 0x332D1518, 0x22150D0F).apply { setStroke(dp(1), 0x66FF7777) }
@@ -1146,12 +1192,15 @@ class FloatingService : Service() {
                             saveFloatingKeys(next); renderSavedKeys(); Engine.say("Tombol ${control.name} dihapus")
                         }
                     }
-                    savedKeyRows.addView(row(name, delete))
+                    savedKeyRows.addView(row(name, run, delete))
                 }
+                savedKeyRows.visibility = if (Engine.prefs(me).getBoolean("pc_saved_controls_visible", true)) View.VISIBLE else View.GONE
             }
             addView(row(keyNameField, keySpecField).apply { setPadding(0, dp(3), 0, 0) })
-            addView(txt("Tombol: SPACE, ENTER, ESC, SHIFT, CTRL, ALT, WASD, A–Z, 0–9, panah, LEFT_CLICK, RIGHT_CLICK (fallback tombol B gamepad), SCROLL_UP/DOWN. Kombinasi seperti C+V jadi satu tombol (serentak di Android 14+). Tekan lama tombol tunggal untuk input panjang.", 7f, DIM).apply {
-                maxLines = 3; setPadding(dp(2), dp(3), dp(2), dp(3))
+            addView(keyPreviewBox)
+            addView(savedControlsToggle)
+            addView(txt("Dari Imzyy: ketuk keycap satu per satu untuk bikin kombinasi, misalnya C lalu V jadi C+V. Isi nama tombol, tekan SIMPAN, lalu QUICK KEYS bisa dipakai langsung di sidebar. EDIT untuk ubah, HAPUS untuk buang, dan sembunyikan QUICK KEYS kapan aja. SPACE, WASD, SHIFT, CTRL, klik dan scroll tersedia; kombinasi serentak perlu Android 14+. Cursor-only cuma mengikuti touchpad panel; Android tidak memberi overlay biasa akses untuk membaca semua sentuhan game di luar panel.", 7f, DIM).apply {
+                maxLines = 5; setPadding(dp(2), dp(3), dp(2), dp(3))
             })
             saveKeyButton.setOnClickListener {
                 val label = keyNameField.text.toString().trim().replace("|", "").take(16)
@@ -1167,7 +1216,7 @@ class FloatingService : Service() {
                         Engine.say("Maksimal 16 tombol custom")
                     } else {
                         items.add(FloatingKeyControl(label, spec)); saveFloatingKeys(items)
-                        Engine.say("Tombol $label disimpan dan tampil di Control Dock")
+                        Engine.say("Tombol $label disimpan • gunakan dari QUICK KEYS di sidebar")
                     }
                     editingKeyIndex = -1
                     saveKeyButton.text = "＋ SIMPAN & TAMPILKAN TOMBOL"
@@ -1178,7 +1227,22 @@ class FloatingService : Service() {
             addView(saveKeyButton)
             addView(savedKeyRows)
             renderSavedKeys()
-            addView(anchoredSection("macro", "MAKRO"))
+            addView(anchoredSection("macro", "MAKRO • SLOT & RACIKAN"))
+            addView(txt("Dari Imzyy: pilih S1, S2, atau S3 dulu. Setelah itu masuk ke MAKRO BANTU untuk menyusun urutan aksi. Tiap slot punya racikan sendiri. SIMPAN setelah selesai, lalu pilih slot itu dan tekan MAKRO untuk menjalankan. ULANG mengatur jumlah putaran, SPEED mengatur jeda/kecepatan, dan STOP langsung menghentikan rangkaian. Slot kosong memang tidak menjalankan apa-apa.", 7f, DIM).apply { maxLines = 6; setPadding(dp(2), dp(2), dp(2), dp(3)) })
+            val macroSlotsRow = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL }
+            (1..3).forEach { slotNo ->
+                val slotButton = txt("S$slotNo • ${Macro.stepCount(me, slotNo)}", 8f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER; background = grad(8, 0x33363D46, 0x221A1D23).apply { setStroke(dp(1), 0x66FFFFFF) }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) }
+                    setOnClickListener {
+                        Macro.setSlot(me, slotNo)
+                        macroEditorStatus?.text = "Dari Imzyy: Slot $slotNo dipilih • ${Macro.steps.size} langkah. Pilih aksi, tambah urutan, lalu SIMPAN."
+                        Engine.say("Slot $slotNo dipilih • ${Macro.stepCount(me, slotNo)} langkah")
+                    }
+                }
+                macroSlotsRow.addView(slotButton)
+            }
+            addView(macroSlotsRow)
             addView(row(
                 cell("mk", "Makro", true) { if (it) Macro.start(me) else Macro.stop() },
                 chipCell("Slot", "S${Macro.slot(me)}") { t ->
@@ -1238,7 +1302,7 @@ class FloatingService : Service() {
             }
             addView(addTrigger)
 
-            addView(anchoredSection("bantu", "MAKRO BANTU • RACIK LANGSUNG DI SIDEBAR"))
+            addView(anchoredSection("bantu", "MAKRO BANTU • EDITOR RACIKAN DI SIDEBAR"))
             val macroEditor = LinearLayout(me).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(7), dp(6), dp(7), dp(7))
@@ -1249,8 +1313,11 @@ class FloatingService : Service() {
                     arrayOf("TAP", "DOUBLE", "MULTI", "SPAM", "TAHAN", "GESER"))
                 setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
             }
-            macroEditor.addView(txt("Dari Imzyy: Pilih aksi → tap titik di screenshot atau isi X/Y → tekan TAMBAH. Slot kosong baru bisa jalan setelah ada langkah racikan. Tekan SIMPAN, lalu Jalankan.", 7.5f, LIGHT).apply {
-                maxLines = 4; setPadding(0, 0, 0, dp(5))
+            macroEditor.addView(txt("DARI IMZYY: RACIK MAKRO LANGSUNG DI SINI, CUY. 1) Buka game dan tekan SHOT di bagian ALAT supaya screenshot masuk ke preview. 2) Pilih jenis aksi dari daftar. 3) Ketuk posisi pada gambar untuk menandai titik; kalau mau presisi, isi X dan Y manual. 4) Untuk GESER, sentuh titik awal lalu tarik ke titik akhir pada preview. 5) Isi jumlah atau durasi, lalu tekan TAMBAH DARI PREVIEW / TAMBAH DARI KOORDINAT. 6) Ulangi untuk menyusun langkah berikutnya. 7) Pilih S1/S2/S3, periksa jumlah langkah, lalu SIMPAN. Kembali ke bagian MAKRO dan tekan MAKRO untuk mulai; STOP untuk berhenti. Semuanya tetap di sidebar yang sama.", 7.2f, LIGHT).apply {
+                maxLines = 9; setPadding(0, 0, 0, dp(5))
+            })
+            macroEditor.addView(txt("JENIS AKSI: TAP = sekali • DOUBLE = dua kali • MULTI = 2–10 ketukan • SPAM = 1–50 ketukan berulang • TAHAN = tekan lama (ms) • GESER = swipe dari X/Y ke X2/Y2 • TUNGGU = jeda antar-langkah. Tips: mulai dari racikan pendek, uji di area aman game, dan STOP kalau urutan tidak sesuai.", 7f, DIM).apply {
+                maxLines = 6; setPadding(0, 0, 0, dp(5))
             })
             macroEditor.addView(macroType, LinearLayout.LayoutParams(-1, dp(38)))
             fun field(hint: String, initial: String, weight: Float = 1f) = EditText(me).apply {
@@ -1446,6 +1513,75 @@ class FloatingService : Service() {
             }
             status.text = "Dari Imzyy: Slot ${Macro.slot(me)} • ${Macro.steps.size} langkah. Racik titik, simpan, lalu tekan Jalankan."
         }
+
+        // Menyala native section: lives entirely inside this swipe sidebar; never launches MainActivity.
+        addView(anchoredSection("menyala", "MENYALA • GAME HISTORY & EVOLUSI"))
+        val menyalaCard = LinearLayout(me).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(7), dp(8), dp(8))
+            background = grad(12, 0x33272E38, 0x1115191F).apply { setStroke(dp(1), 0x55FFFFFF) }
+        }
+        val introLine = txt("Selamat datang, cuy!", 8.5f, Color.WHITE, true).apply {
+            maxLines = 3; setPadding(0, 0, dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        menyalaIntroText = introLine
+        val soundButton = txt(if (Engine.prefs(me).getBoolean("menyala_sound", true)) "SFX ON" else "SFX OFF", 7.5f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; background = grad(7, 0x333A414A, 0x221A1E24).apply { setStroke(dp(1), 0x55FFFFFF) }
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setOnClickListener {
+                val next = !Engine.prefs(me).getBoolean("menyala_sound", true)
+                Engine.prefs(me).edit().putBoolean("menyala_sound", next).apply()
+                text = if (next) "SFX ON" else "SFX OFF"
+            }
+        }
+        val skipIntro = txt("SKIP INTRO", 7.5f, SILV, true).apply {
+            gravity = Gravity.CENTER; setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = grad(7, 0x222D333B, 0x11191D23).apply { setStroke(dp(1), 0x44FFFFFF) }
+            setOnClickListener {
+                menyalaIntroGeneration++; menyalaIntroAnimator?.cancel(); menyalaIntroAnimator = null
+                introLine.text = "Intro dilewati • langsung cek Menyala lu."
+                Engine.prefs(me).edit().putBoolean("menyala_intro_seen", true).apply()
+            }
+        }
+        menyalaCard.addView(row(introLine, soundButton, skipIntro).apply { gravity = Gravity.CENTER_VERTICAL })
+        val stageRow = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(2)) }
+        val stageIcon = txt("🧊", 28f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)); gravity = Gravity.CENTER }
+        menyalaIconText = stageIcon
+        stageRow.addView(stageIcon)
+        val stageColumn = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        val stageLabel = txt("ICE CORE", 10f, Color.WHITE, true)
+        menyalaStageText = stageLabel
+        val progressLabel = txt("Progress visual hari ini: 0 / 30 menit", 7f, DIM)
+        menyalaProgressText = progressLabel
+        stageColumn.addView(stageLabel); stageColumn.addView(progressLabel); stageRow.addView(stageColumn)
+        menyalaCard.addView(stageRow)
+        val summary = txt("Riwayat game: menunggu izin Usage Access…", 7f, DIM).apply { maxLines = 2; setPadding(0, dp(2), 0, dp(4)) }
+        menyalaSummaryText = summary; menyalaCard.addView(summary)
+        val periods = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        menyalaPeriodButtons.clear()
+        listOf("Menit", "Jam", "Hari", "Minggu", "Bulan", "Tahun").forEach { period ->
+            val b = txt(period, 6.5f, LIGHT, true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(5), dp(5), dp(5), dp(5))
+                layoutParams = LinearLayout.LayoutParams(0, dp(28), 1f).apply { rightMargin = dp(2) }
+                setOnClickListener { menyalaPeriod = period; styleMenyalaPeriods(); refreshMenyalaData() }
+            }
+            menyalaPeriodButtons[period] = b; periods.addView(b)
+        }
+        menyalaCard.addView(periods)
+        val historyRows = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(4), 0, 0) }
+        menyalaHistoryRows = historyRows; menyalaCard.addView(historyRows)
+        val usageHelp = txt("Riwayat lokal • butuh Usage Access. Total sesi tercatat; animasi evolusi dibatasi agar nggak mendorong main kelamaan.", 6.8f, DIM).apply { maxLines = 3; setPadding(0, dp(5), 0, 0) }
+        menyalaCard.addView(usageHelp)
+        val refreshMenyala = txt("↻ REFRESH RIWAYAT", 7.5f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; background = grad(8, 0x333A414A, 0x221A1E24).apply { setStroke(dp(1), 0x55FFFFFF) }
+            layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(5) }
+            setOnClickListener { refreshMenyalaData() }
+        }
+        menyalaCard.addView(refreshMenyala)
+        addView(menyalaCard)
+        styleMenyalaPeriods()
+        refreshMenyalaData()
+
         val sc = ScrollView(this).apply {
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = false
@@ -1482,14 +1618,12 @@ class FloatingService : Service() {
                 layoutParams = LinearLayout.LayoutParams(-2, -1).apply { rightMargin = dp(3) }
                 setOnClickListener {
                     selectedNav = key; styleCosmicNav()
+                    sectionAnchors[key]?.let { anchor -> sc.post { sc.smoothScrollTo(0, anchor.top.coerceAtLeast(0)) } }
                     if (key == "menyala") {
-                        try {
-                            startActivity(Intent(this@FloatingService, MainActivity::class.java)
-                                .putExtra("tab", 5).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        } catch (_: Throwable) { Engine.say("Menu Menyala belum bisa dibuka") }
-                    } else {
-                        sectionAnchors[key]?.let { anchor -> sc.post { sc.smoothScrollTo(0, anchor.top.coerceAtLeast(0)) } }
-                    }
+                        menyalaCurrentSection = true
+                        startMenyalaIntroIfNeeded()
+                        refreshMenyalaData()
+                    } else menyalaCurrentSection = false
                 }
             }
             cosmicNavViews[key] = navItem
@@ -1576,6 +1710,7 @@ class FloatingService : Service() {
                 body.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
                 handle.animate().alpha(1f).setDuration(100).start()
                 poll()
+                if (menyalaCurrentSection) refreshMenyalaData()
             } else {
                 try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(body.windowToken, 0) } catch (_: Throwable) {}
                 panelInputFocus(false)
@@ -1631,7 +1766,6 @@ class FloatingService : Service() {
         bubble = handle; panel = body
         if (on.contains("vmouse")) ensurePointer()
         if (on.contains("cursor")) { ensureCursor(); syncCursorPosition() }
-        if (on.contains("dock")) createControlDock()
         if (on.contains("monitor")) { createMonitorCard(); monitorOpen = monitorCard != null }
         scheduleFade()
     }
@@ -1639,7 +1773,7 @@ class FloatingService : Service() {
     private fun shot() {
         if (!Engine.ready()) { Engine.say("Shizuku belum aktif, screenshot gagal."); return }
         panel?.visibility = View.INVISIBLE; bubble?.visibility = View.INVISIBLE; pointer?.visibility = View.INVISIBLE
-        cursorOverlay?.visibility = View.INVISIBLE; macroDock?.visibility = View.INVISIBLE; monitorCard?.visibility = View.INVISIBLE
+        cursorOverlay?.visibility = View.INVISIBLE; monitorCard?.visibility = View.INVISIBLE
         h.postDelayed({
             thread {
                 val b = Engine.shot()
@@ -1648,7 +1782,6 @@ class FloatingService : Service() {
                     panel?.visibility = if (open) View.VISIBLE else View.GONE; bubble?.visibility = View.VISIBLE
                     pointer?.visibility = if (on.contains("vmouse")) View.VISIBLE else View.GONE
                     cursorOverlay?.visibility = if (on.contains("cursor")) View.VISIBLE else View.GONE
-                    macroDock?.visibility = if (Engine.prefs(this@FloatingService).getBoolean("macro_control_dock_enabled_v156", false)) View.VISIBLE else View.GONE
                     monitorCard?.visibility = if (monitorOpen) View.VISIBLE else View.GONE
                     if (b != null && b.size > 1000) {
                         val saved = java.io.File(filesDir, "shot.png")
@@ -1667,7 +1800,6 @@ class FloatingService : Service() {
         try { displayManager.unregisterDisplayListener(displayListener) } catch (_: Throwable) {}
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
-        try { macroDock?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { toneGenerator?.release() } catch (_: Throwable) {}
         bubble?.let { wm.removeView(it) }; panel?.let { wm.removeView(it) }
