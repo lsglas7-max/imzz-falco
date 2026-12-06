@@ -12,10 +12,12 @@ import android.os.*
 import android.view.*
 import android.widget.*
 import kotlin.concurrent.thread
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 
 class FloatingService : Service() {
     private lateinit var wm: WindowManager
-    private var bubble: TextView? = null
+    private var bubble: View? = null
     private var panel: LinearLayout? = null
     private val h = Handler(Looper.getMainLooper())
     private var open = false
@@ -86,7 +88,7 @@ class FloatingService : Service() {
     private fun grad(r: Int, vararg c: Int) = GradientDrawable(GradientDrawable.Orientation.TL_BR, c).apply { cornerRadius = dp(r).toFloat() }
     private fun txt(s: String, sz: Float, col: Int, bold: Boolean = false) = TextView(this).apply {
         text = s; textSize = sz; setTextColor(col)
-        typeface = if (bold) Typeface.create("sans-serif-condensed", Typeface.BOLD) else Typeface.DEFAULT
+        typeface = Fonts.tf(this@FloatingService, bold)
     }
 
     private fun stat(id: String, label: String, col: Int) = LinearLayout(this).apply {
@@ -186,32 +188,83 @@ class FloatingService : Service() {
                 View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
         }
 
-        val b = txt("KT", 16f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; background = grad(28, VI, CY).apply { shape = GradientDrawable.OVAL }
-            width = dp(52); height = dp(52)
+        val SW = dp(54)
+        fun screen() = wm.currentWindowMetrics.bounds
+        fun circle(fill: Int, st: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill); setStroke(dp(1), st) }
+        fun actv() = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(VI, 0xFF2D7BFF.toInt())).apply { shape = GradientDrawable.OVAL; setStroke(dp(1), CY) }
+        val sp = lp(0, dp(220)); val pp = lp(0, dp(220))
+        fun isRight() = sp.x + SW / 2 > screen().width() / 2
+        fun placePanel() {
+            val sc = screen(); body.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            val pw = maxOf(body.measuredWidth, dp(300)); val ph = body.measuredHeight
+            pp.x = if (isRight()) sp.x - pw - dp(8) else sp.x + SW + dp(8)
+            pp.y = sp.y.coerceAtMost(sc.height() - ph - dp(8)).coerceAtLeast(0)
+            if (body.isAttachedToWindow) wm.updateViewLayout(body, pp)
         }
-        val bp = lp(dp(8), dp(200)); val pp = lp(dp(8), dp(264))
-        body.visibility = View.GONE
+        fun togglePanel() {
+            open = !open
+            val dx0 = if (isRight()) 48f else -48f
+            if (open) {
+                placePanel(); body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = dx0
+                body.animate().alpha(1f).translationX(0f).setDuration(220).setInterpolator(DecelerateInterpolator()).start()
+                frames = 0; n = 0; Choreographer.getInstance().postFrameCallback(fcb); h.post(tick)
+            } else body.animate().alpha(0f).translationX(dx0).setDuration(160).withEndAction { if (!open) body.visibility = View.GONE }.start()
+        }
+        fun mini(t: String, f: (TextView) -> Unit) = txt(t, 9f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; background = circle(0x33FFFFFF, 0x44FFFFFF)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { topMargin = dp(6) }
+            setOnClickListener { v ->
+                v.animate().scaleX(.82f).scaleY(.82f).setDuration(70).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(140).start() }.start()
+                f(this)
+            }
+        }
+        val grip = txt("KT", 14f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(VI, CY)).apply { shape = GradientDrawable.OVAL }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        }
+        val modeBtn = mini(Engine.modes[Engine.prefs(this).getInt("mode", 1)].nama.take(3).uppercase()) { v ->
+            val i = (Engine.prefs(me).getInt("mode", 1) + 1) % Engine.modes.size
+            Engine.prefs(me).edit().putInt("mode", i).apply(); selectSeg(i)
+            v.text = Engine.modes[i].nama.take(3).uppercase(); Engine.applyMode(me, Engine.modes[i])
+        }
+        val mkBtn = mini("MK") { v ->
+            if (Macro.running) Macro.stop() else Macro.start(me)
+            v.background = if (Macro.running) actv() else circle(0x33FFFFFF, 0x44FFFFFF)
+        }
+        val side = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; minimumWidth = SW
+            setPadding(dp(7), dp(8), dp(7), dp(8))
+            background = grad(22, 0xDD0B1230.toInt(), 0xDD1A2254.toInt()).apply { setStroke(dp(1), 0x55FFFFFF) }
+            addView(grip); addView(modeBtn)
+            addView(mini("RAM") { Engine.bersihkan() }); addView(mini("COOL") { Engine.pendingin(me) }); addView(mkBtn)
+        }
         var dx = 0f; var dy = 0f; var sx = 0; var sy = 0; var moved = false
-        b.setOnTouchListener { _, e ->
+        grip.setOnTouchListener { _, e ->
             when (e.action) {
-                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = bp.x; sy = bp.y; moved = false }
+                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = sp.x; sy = sp.y; moved = false }
                 MotionEvent.ACTION_MOVE -> {
                     if (Math.abs(e.rawX - dx) > 12 || Math.abs(e.rawY - dy) > 12) moved = true
-                    bp.x = sx + (e.rawX - dx).toInt(); bp.y = sy + (e.rawY - dy).toInt()
-                    pp.x = bp.x; pp.y = bp.y + dp(60)
-                    wm.updateViewLayout(b, bp); wm.updateViewLayout(body, pp)
+                    if (moved) {
+                        sp.x = sx + (e.rawX - dx).toInt(); sp.y = sy + (e.rawY - dy).toInt()
+                        wm.updateViewLayout(side, sp); if (open) placePanel()
+                    }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) {
-                    open = body.visibility == View.GONE
-                    body.visibility = if (open) View.VISIBLE else View.GONE
-                    if (open) { frames = 0; n = 0; Choreographer.getInstance().postFrameCallback(fcb); h.post(tick) }
+                MotionEvent.ACTION_UP -> if (!moved) togglePanel() else {
+                    val sc = screen(); val to = if (sp.x + SW / 2 > sc.width() / 2) sc.width() - SW else 0
+                    sp.y = sp.y.coerceIn(0, maxOf(0, sc.height() - side.height))
+                    android.animation.ValueAnimator.ofInt(sp.x, to).apply {
+                        duration = 280; interpolator = OvershootInterpolator(0.6f)
+                        addUpdateListener { sp.x = it.animatedValue as Int; wm.updateViewLayout(side, sp); if (open) placePanel() }
+                    }.start()
                 }
             }
             true
         }
-        wm.addView(body, pp); wm.addView(b, bp)
-        bubble = b; panel = body
+        body.visibility = View.GONE
+        placePanel()
+        wm.addView(body, pp); wm.addView(side, sp)
+        bubble = side; panel = body
     }
 
     private fun shot() {

@@ -36,25 +36,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import rikka.shizuku.Shizuku
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
 
 val BG = Color(0xFF070A1A); val CARD = Color(0xFF111936); val CY = Color(0xFF39E6FF)
 val VI = Color(0xFF8B5CFF); val TX = Color(0xFFE8EEFF)
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(b: Bundle?) { super.onCreate(b); setContent { App() } }
-}
-
-@Composable fun Kartu(judul: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(CARD, RoundedCornerShape(18.dp)).padding(14.dp)) {
-        Text(judul, color = CY, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        Spacer(Modifier.height(8.dp)); content()
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        window.statusBarColor = 0xFF070A1A.toInt(); window.navigationBarColor = 0xFF070A1A.toInt()
+        setContent { App() }
     }
-}
-
-@Composable fun Tombol(t: String, on: Boolean = false, f: () -> Unit) {
-    Box(Modifier.padding(end = 6.dp, bottom = 6.dp)
-        .background(if (on) VI else Color(0xFF1B2552), RoundedCornerShape(12.dp))
-        .clickable { f() }.padding(horizontal = 14.dp, vertical = 9.dp)) { Text(t, color = TX, fontSize = 13.sp) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -64,62 +59,73 @@ class MainActivity : ComponentActivity() {
     var ok by remember { mutableStateOf(Engine.ready()) }
     var pkg by remember { mutableStateOf(Engine.pkg(c)) }
     var brand by remember { mutableStateOf(Engine.brand(c)) }
-    var modeSel by remember { mutableStateOf(1) }
+    var modeSel by remember { mutableStateOf(Engine.prefs(c).getInt("mode", 1)) }
     var grafSel by remember { mutableStateOf("Standar") }
+    var fontIdx by remember { mutableStateOf(Fonts.idx(c)) }
     DisposableEffect(Unit) {
         val l = Shizuku.OnRequestPermissionResultListener { _, r -> ok = r == android.content.pm.PackageManager.PERMISSION_GRANTED }
         try { Shizuku.addRequestPermissionResultListener(l) } catch (_: Throwable) {}
         onDispose { try { Shizuku.removeRequestPermissionResultListener(l) } catch (_: Throwable) {} }
     }
     MaterialTheme(colorScheme = darkColorScheme(primary = VI, background = BG)) {
-        Scaffold(containerColor = BG, bottomBar = {
-            NavigationBar(containerColor = CARD) {
-                listOf("Beranda", "Game", "Grafik", "Makro", "Bantu").forEachIndexed { i, t ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = {}, label = { Text(t, color = TX) })
-                }
-            }
-        }) { pad ->
-            Column(Modifier.padding(pad).padding(14.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
-                Text("KOSMIK TURBOX", color = TX, fontSize = 26.sp, fontWeight = FontWeight.Black)
-                Text("Game Turbo • By Imzyy Lite", color = CY, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                when (tab) {
-                    0 -> {
-                        Kartu("Shizuku") {
-                            Text(if (ok) "Aktif ✔ — siap tempur" else "Belum aktif. Start Shizuku dulu, terus tap tombol ini.", color = TX)
-                            Spacer(Modifier.height(8.dp))
-                            Tombol(if (ok) "Cek ulang" else "Aktifkan Shizuku", ok) {
-                                try {
-                                    if (!Shizuku.pingBinder()) Toast.makeText(c, "Buka app Shizuku & start dulu, bro", Toast.LENGTH_LONG).show()
-                                    else if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) Shizuku.requestPermission(7)
-                                    else ok = true
-                                } catch (e: Throwable) { Toast.makeText(c, "Shizuku nggak kedeteksi", Toast.LENGTH_SHORT).show() }
-                            }
-                        }
-                        Kartu("HP Kamu") {
-                            Text("Terdeteksi: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})", color = TX, fontSize = 13.sp)
-                            Spacer(Modifier.height(8.dp))
-                            FlowRow {
-                                Tombol("Samsung", brand == "samsung") { brand = "samsung"; Engine.prefs(c).edit().putString("brand", "samsung").apply() }
-                                Tombol("HP Lainnya", brand == "lain") { brand = "lain"; Engine.prefs(c).edit().putString("brand", "lain").apply() }
-                                Tombol("Auto", false) { Engine.prefs(c).edit().putString("brand", "auto").apply(); brand = Engine.brand(c) }
-                                Tombol("Terapkan opsi", false) { Engine.opsiHp(c) }
-                            }
-                        }
-                        Kartu("Mode Performa" + if (pkg.isNotBlank()) " • $pkg" else " • (pilih game dulu)") {
-                            FlowRow { Engine.modes.forEachIndexed { i, m -> Tombol(m.nama, modeSel == i) { modeSel = i; Engine.applyMode(c, m) } } }
-                        }
-                        Kartu("Aksi Cepat") {
-                            FlowRow {
-                                Tombol("Bersihin Memori & Cache") { Engine.bersihkan() }
-                                Tombol("Pendingin HP") { Engine.pendingin(c) }
-                                Tombol("Jendela Mengambang") {
-                                    if (!Settings.canDrawOverlays(c)) c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}")))
-                                    else c.startForegroundService(Intent(c, FloatingService::class.java))
-                                }
-                            }
-                        }
+        CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.merge(Fonts.style(fontIdx))) {
+            Box(Modifier.fillMaxSize()) {
+                Aurora()
+                Column(Modifier.fillMaxSize().padding(horizontal = 9.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.padding(start = 6.dp, top = 12.dp, bottom = 8.dp)) {
+                        Text("KOSMIK TURBOX", style = LocalTextStyle.current.copy(
+                            brush = Brush.horizontalGradient(listOf(Color.White, CY, VI)), fontSize = 28.sp, fontWeight = FontWeight.Black))
+                        Text("GAME TURBO • BY IMZYY LITE", color = GOLD, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     }
+                    Crossfade(tab, animationSpec = tween(260), label = "tab") { t ->
+                        Column {
+                            when (t) {
+                                0 -> {
+                                    Kartu("Shizuku") {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(10.dp).background(if (ok) Color(0xFF3DFFA2) else Color(0xFFFF5C7A), CircleShape))
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(if (ok) "Aktif • siap tempur" else "Belum aktif • start Shizuku dulu", color = TX, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        Tombol(if (ok) "Cek ulang" else "Aktifkan Shizuku", ok) {
+                                            try {
+                                                if (!Shizuku.pingBinder()) Toast.makeText(c, "Buka app Shizuku & start dulu, bro", Toast.LENGTH_LONG).show()
+                                                else if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) Shizuku.requestPermission(7)
+                                                else ok = true
+                                            } catch (e: Throwable) { Toast.makeText(c, "Shizuku nggak kedeteksi", Toast.LENGTH_SHORT).show() }
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth().height(236.dp)) {
+                                        Kartu("HP Kamu", Modifier.weight(1.1f).fillMaxHeight()) {
+                                            Text(Build.MANUFACTURER.uppercase(), color = TX, fontWeight = FontWeight.Black, fontSize = 20.sp)
+                                            Text("${Build.MODEL} • Android ${Build.VERSION.RELEASE}", color = DIM, fontSize = 11.sp)
+                                            Spacer(Modifier.height(10.dp))
+                                            FlowRow {
+                                                Tombol("Samsung", brand == "samsung") { brand = "samsung"; Engine.prefs(c).edit().putString("brand", "samsung").apply() }
+                                                Tombol("HP Lain", brand == "lain") { brand = "lain"; Engine.prefs(c).edit().putString("brand", "lain").apply() }
+                                                Tombol("Auto") { Engine.prefs(c).edit().putString("brand", "auto").apply(); brand = Engine.brand(c) }
+                                                Tombol("Terapkan") { Engine.opsiHp(c) }
+                                            }
+                                        }
+                                        Kartu("Font", Modifier.weight(1f).fillMaxHeight()) {
+                                            Fonts.names.forEachIndexed { i, n ->
+                                                Tombol(n, fontIdx == i, Fonts.style(i)) { fontIdx = i; Engine.prefs(c).edit().putInt("font", i).apply() }
+                                            }
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth().height(112.dp)) {
+                                        Tile("RAM", "Bersihin memori", Modifier.weight(1f).fillMaxHeight()) { Engine.bersihkan() }
+                                        Tile("COOL", "Pendingin", Modifier.weight(1f).fillMaxHeight()) { Engine.pendingin(c) }
+                                        Tile("FLOAT", "Sidebar", Modifier.weight(1f).fillMaxHeight()) {
+                                            if (!Settings.canDrawOverlays(c)) c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}")))
+                                            else c.startForegroundService(Intent(c, FloatingService::class.java))
+                                        }
+                                    }
+                                    Kartu("Mode Performa" + if (pkg.isNotBlank()) " • $pkg" else " • pilih game dulu") {
+                                        FlowRow { Engine.modes.forEachIndexed { i, m -> Tombol(m.nama, modeSel == i) { modeSel = i; Engine.prefs(c).edit().putInt("mode", i).apply(); Engine.applyMode(c, m) } } }
+                                    }
+                                }
                     1 -> {
                         val games = remember {
                             val pm = c.packageManager
@@ -161,9 +167,14 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    4 -> Bantu()
+                                4 -> Bantu()
+                            }
+                        }
+                    }
+                    Kartu("Log") { Text(Engine.log.value, color = TX, fontSize = 12.sp) }
+                    Spacer(Modifier.height(104.dp))
                 }
-                Kartu("Log") { Text(Engine.log.value, color = TX, fontSize = 12.sp) }
+                Dock(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
             }
         }
     }
