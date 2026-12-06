@@ -149,13 +149,13 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     Kartu("Panel Swipe • ukuran & gesture") {
-                                        var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 300).toFloat()) }
+                                        var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 280).coerceIn(260, 288).toFloat()) }
                                         var handleWidth by remember { mutableStateOf(Engine.prefs(c).getInt("handle_width_dp", 32).toFloat()) }
                                         var swipePower by remember { mutableStateOf(Engine.prefs(c).getInt("swipe_threshold_dp", 14).toFloat()) }
                                         var tapAction by remember { mutableStateOf(Engine.prefs(c).getString("handle_tap_action", "toggle") ?: "toggle") }
                                         var swipeClose by remember { mutableStateOf(Engine.prefs(c).getBoolean("swipe_to_close", true)) }
                                         Text("Lebar panel: ${panelWidth.toInt()} dp", color = TX, fontSize = 12.sp)
-                                        Slider(panelWidth, { panelWidth = it }, valueRange = 260f..340f, steps = 3)
+                                        Slider(panelWidth, { panelWidth = it }, valueRange = 260f..288f, steps = 6)
                                         Text("Lebar area swipe: ${handleWidth.toInt()} dp", color = TX, fontSize = 12.sp)
                                         Slider(handleWidth, { handleWidth = it }, valueRange = 24f..48f, steps = 5)
                                         Text("Sensitivitas swipe: ${swipePower.toInt()} dp (lebih kecil = lebih sensitif)", color = TX, fontSize = 12.sp)
@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
                                         Tombol("Geser keluar untuk tutup", swipeClose) { swipeClose = !swipeClose }
                                         Tombol("Simpan & Terapkan Panel", true) {
                                             Engine.prefs(c).edit()
-                                                .putInt("panel_width_dp", panelWidth.toInt())
+                                                .putInt("panel_width_dp", panelWidth.toInt().coerceIn(260, 288))
                                                 .putInt("handle_width_dp", handleWidth.toInt())
                                                 .putInt("swipe_threshold_dp", swipePower.toInt())
                                                 .putString("handle_tap_action", tapAction)

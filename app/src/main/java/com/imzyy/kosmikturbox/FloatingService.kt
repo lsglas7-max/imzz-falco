@@ -168,8 +168,8 @@ class FloatingService : Service() {
     private fun stat(id: String, label: String, col: Int) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        addView(txt("--", 13f, col, true).also { tv[id] = it })
-        addView(txt(label, 8f, DIM))
+        addView(txt("--", 12f, col, true).also { tv[id] = it })
+        addView(txt(label, 7.5f, DIM))
     }
 
     private fun style(id: String) { cells[id]?.active = on.contains(id) }
@@ -181,9 +181,9 @@ class FloatingService : Service() {
 
     private fun cell(id: String, label: String, toggle: Boolean, onLong: (() -> Unit)? = null, f: (Boolean) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(4) }
         val c = IkonView(this@FloatingService, id).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
             setOnClickListener { v ->
                 v.pop()
                 if (toggle) { if (!on.remove(id)) on.add(id); style(id); f(on.contains(id)) } else f(true)
@@ -191,21 +191,21 @@ class FloatingService : Service() {
             if (onLong != null) setOnLongClickListener { v -> v.pop(); onLong(); true }
         }
         cells[id] = c; style(id)
-        addView(c); addView(txt(label, 10f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(3), 0, 0) })
+        addView(c); addView(txt(label, 10f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
     }
 
     private fun chipCell(label: String, awal: String, tap: (TextView) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         val t = txt(awal, 11f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
             background = grad(12, 0x1AFFFFFF, 0x0DFFFFFF).apply { setStroke(dp(1), 0x44FFFFFF) }
             setOnClickListener { v -> v.pop(); tap(this) }
         }
-        addView(t); addView(txt(label, 9f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
+        addView(t); addView(txt(label, 8.5f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
     }
 
-    private fun sec(s: String) = txt(s, 8f, DIM, true).apply { setPadding(dp(2), dp(8), 0, 0); letterSpacing = 0.15f }
+    private fun sec(s: String) = txt(s, 7.5f, DIM, true).apply { setPadding(dp(2), dp(6), 0, 0); letterSpacing = 0.12f }
 
     private fun row(vararg v: View) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; v.forEach { addView(it) }
@@ -223,10 +223,10 @@ class FloatingService : Service() {
         fun screen() = wm.currentWindowMetrics.bounds
         val density = resources.displayMetrics.density
         val availableDp = (screen().width() / density).roundToInt()
-        val wantedWidth = Engine.prefs(this).getInt("panel_width_dp", 300).coerceIn(260, 340)
-        val PW = dp(minOf(wantedWidth, (availableDp - 46).coerceAtLeast(250)))
+        val wantedWidth = Engine.prefs(this).getInt("panel_width_dp", 280).coerceIn(260, 288)
+        val PW = dp(minOf(wantedWidth, (availableDp - 40).coerceAtLeast(244)))
         val HW = dp(Engine.prefs(this).getInt("handle_width_dp", 32).coerceIn(24, 48))
-        val HH = dp(112)
+        val HH = dp(104)
         val swipeThreshold = dp(Engine.prefs(this).getInt("swipe_threshold_dp", 14).coerceIn(8, 36))
         val tapAction = Engine.prefs(this).getString("handle_tap_action", "toggle") ?: "toggle"
         val swipeClose = Engine.prefs(this).getBoolean("swipe_to_close", true)
@@ -236,11 +236,11 @@ class FloatingService : Service() {
         val seg = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
             background = grad(12, 0x22FFFFFF, 0x22FFFFFF)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
             val ll = LinearLayout(context).apply { setPadding(dp(2), dp(2), dp(2), dp(2)) }
             Engine.modes.forEachIndexed { i, m ->
-                ll.addView(txt(m.nama, 10f, DIM, true).apply {
-                    setPadding(dp(10), dp(6), dp(10), dp(6)); gravity = Gravity.CENTER
+                ll.addView(txt(m.nama, 9f, DIM, true).apply {
+                    setPadding(dp(8), dp(5), dp(8), dp(5)); gravity = Gravity.CENTER
                     setOnClickListener { Engine.prefs(me).edit().putInt("mode", i).apply(); selectSeg(i); Engine.applyMode(me, m) }
                 }.also { segs.add(it) })
             }
@@ -257,29 +257,30 @@ class FloatingService : Service() {
         if (FramePacer.isEnabled(this)) on.add("auto")
         if (Engine.prefs(this).getBoolean("vmouse_enabled", false)) on.add("vmouse")
 
-        val allT = txt("OPTIMIZE SEMUA", 11f, Color.WHITE, true)
+        val allT = txt("OPTIMIZE SEMUA", 10f, Color.WHITE, true)
         val allBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(10), dp(6))
+            setPadding(dp(7), dp(5), dp(8), dp(5))
             background = grad(16, 0x33FFFFFF, 0x12FFFFFF).apply { setStroke(dp(1), 0x66FFFFFF) }
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-            addView(IkonView(me, "all").also { cells["all"] = it; it.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)) })
+            addView(IkonView(me, "all").also { cells["all"] = it; it.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)) })
             addView(LinearLayout(me).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0)
-                addView(allT); addView(txt("RAM • Cache • Net • DND • HP • Mode", 8f, DIM))
+                addView(allT); addView(txt("RAM • Cache • DND • HP • Mode", 7.5f, DIM))
             })
-            setOnClickListener { v -> v.pop(); Engine.semua(me) { on.add("net"); on.add("dnd"); style("net"); style("dnd") } }
+            setOnClickListener { v -> v.pop(); Engine.semua(me) { on.add("dnd"); style("dnd") } }
         }
-        val res = txt(Engine.log.value.take(160), 9f, DIM).apply { maxLines = 3; setPadding(dp(2), dp(6), dp(2), 0) }
+        val res = txt(Engine.log.value.take(160), 8f, DIM).apply { maxLines = 2; setPadding(dp(2), dp(4), dp(2), 0) }
 
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(dp(1), 0, dp(3), dp(18))
             addView(sec("OPTIMIZE"))
             addView(row(
                 cell("ram", "Bersih", false, onLong = { Engine.ram(me, true) }) { Engine.ram(me, false) },
                 cell("cache", "Cache", false) { Engine.cache() },
                 cell("cool", "Dingin", false) { Engine.pendingin(me) },
-                cell("net", "Jaringan", true) { Engine.net(it) }))
+                cell("net", "Wi-Fi", true) { Engine.net(it) }))
             addView(sec("GAME"))
             addView(row(
                 cell("dnd", "Notif", true) { Engine.dnd(it) },
@@ -305,7 +306,7 @@ class FloatingService : Service() {
                 View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
             addView(sec("VIRTUAL MOUSE • TOUCHPAD"))
             val pad = FrameLayout(me).apply {
-                layoutParams = LinearLayout.LayoutParams(0, dp(82), 1.25f).apply { topMargin = dp(6); rightMargin = dp(6) }
+                layoutParams = LinearLayout.LayoutParams(0, dp(66), 1.25f).apply { topMargin = dp(4); rightMargin = dp(5) }
                 background = grad(14, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x66FFFFFF) }
                 addView(txt("DRAG TO MOVE", 10f, LIGHT, true).apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER })
                 var lastX = 0f; var lastY = 0f
@@ -336,11 +337,11 @@ class FloatingService : Service() {
             }
             val mouseButtons = LinearLayout(me).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, dp(82), 1f).apply { topMargin = dp(6) }
+                layoutParams = LinearLayout.LayoutParams(0, dp(66), 1f).apply { topMargin = dp(4) }
                 fun key(label: String, action: () -> Unit) {
                     addView(txt(label, 10f, Color.WHITE, true).apply {
                         gravity = Gravity.CENTER; background = grad(10, 0x332F333A, 0x221B1D21).apply { setStroke(dp(1), 0x55FFFFFF) }
-                        layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(3) }
+                        layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(2) }
                         setOnClickListener { pop(); action() }
                     })
                 }
@@ -385,28 +386,35 @@ class FloatingService : Service() {
                 View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
         }
         val sc = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
-            layoutParams = LinearLayout.LayoutParams(-1, -2)
+            isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = false
+            scrollBarSize = dp(2)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(2) }
             addView(inner)
         }
 
         val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(10))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(8))
             background = LayerDrawable(arrayOf(grad(20, 0x99FFFFFF.toInt(), 0x22FFFFFF), grad(19, 0xF2101012.toInt(), 0xF21B1C1F.toInt()))).apply {
                 setLayerInset(1, dp(1), dp(1), dp(1), dp(1))
             }
             addView(row(
-                txt("KOSMIK TURBOX", 11f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
+                txt("KOSMIK TURBOX", 10f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
                 txt("⇄", 14f, CY, true).apply { setPadding(dp(8), dp(2), dp(8), dp(2)); setOnClickListener { flip() } },
                 txt("✕", 13f, CY, true).apply { setPadding(dp(8), dp(2), dp(2), dp(2)); setOnClickListener { stopSelf() } }
             ).apply { gravity = Gravity.CENTER_VERTICAL })
             addView(row(stat("fps", "GAME FPS", CY), stat("gpu", "GPU", 0xFFC4C8CF.toInt()), stat("cpu", "CPU", GOLD),
-                stat("bat", "BAT", Color.WHITE)).apply { setPadding(0, dp(8), 0, 0) })
+                stat("bat", "BAT", Color.WHITE)).apply { setPadding(0, dp(6), 0, 0) })
             addView(row(stat("therm", "THERM", Color.WHITE), stat("mode", "MODE", Color.WHITE),
-                stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(5), 0, 0) })
+                stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(4), 0, 0) })
             addView(seg)
             addView(allBtn)
             addView(res)
+            addView(txt("↓ GESER KE BAWAH • MAKRO & TRIGGER", 7f, DIM, true).apply {
+                setPadding(dp(2), dp(3), 0, dp(1))
+            })
             addView(sc)
         }
 
@@ -427,12 +435,21 @@ class FloatingService : Service() {
         }
         val handle = FrameLayout(this).apply { addView(bar); alpha = 0.9f }
         fun skinHandle() {
-            bar.layoutParams = FrameLayout.LayoutParams(dp(7), dp(72),
+            bar.layoutParams = FrameLayout.LayoutParams(dp(6), dp(64),
                 (if (rightSide) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL)
         }
 
         val hl = lp(0, dp(220)).apply { width = HW; height = HH }
-        val pp = lp(0, 0).apply { width = PW; flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH }
+        val panelHeight = minOf(
+            dp(760),
+            (screen().height() * 0.88f).roundToInt(),
+            (screen().height() - dp(48)).coerceAtLeast(dp(320))
+        )
+        val pp = lp(0, 0).apply {
+            width = PW
+            height = panelHeight
+            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        }
 
         fun placeHandle() {
             val scr = screen()
@@ -442,20 +459,10 @@ class FloatingService : Service() {
         }
         fun placePanel() {
             val scr = screen()
-            val avail = scr.height() - dp(16)
-            val ws = View.MeasureSpec.makeMeasureSpec(PW, View.MeasureSpec.EXACTLY)
-            val us = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-            val slp = sc.layoutParams as LinearLayout.LayoutParams
-            slp.height = -2
-            body.measure(ws, us)
-            var ph = body.measuredHeight
-            if (ph > avail) {   // layar pendek (landscape): bagian bawah panel jadi bisa di-scroll
-                slp.height = (sc.measuredHeight - (ph - avail)).coerceAtLeast(dp(110))
-                body.measure(ws, us); ph = body.measuredHeight
-            }
-            sc.requestLayout()
+            pp.width = PW
+            pp.height = minOf(panelHeight, (scr.height() - dp(24)).coerceAtLeast(dp(280)))
             pp.x = if (rightSide) scr.width() - HW - PW - dp(4) else HW + dp(4)
-            pp.y = (hl.y + HH / 2 - ph / 2).coerceIn(0, maxOf(0, scr.height() - ph))
+            pp.y = (hl.y + HH / 2 - pp.height / 2).coerceIn(0, maxOf(0, scr.height() - pp.height))
             if (body.isAttachedToWindow) wm.updateViewLayout(body, pp)
         }
         val fade = Runnable { if (!open) handle.animate().alpha(0.4f).setDuration(400).start() }

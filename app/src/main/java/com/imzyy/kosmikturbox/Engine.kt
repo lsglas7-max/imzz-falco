@@ -157,12 +157,12 @@ echo "CACHE|§B|§A"
 
     fun applyMode(c: Context, m: Mode) = run("Mode ${m.nama}", modeCmd(c, m))
 
+    // Network toggle is Wi-Fi-only. Never disable Data Saver or force mobile data to stay active.
     private fun netCmd(on: Boolean) =
-        if (on) "cmd netpolicy set restrict-background false\nsettings put global mobile_data_always_on 1\n" +
-            "cmd wifi force-low-latency-mode enabled 2>/dev/null\nsettings put global wifi_scan_always_enabled 0"
-        else "settings put global mobile_data_always_on 0\ncmd wifi force-low-latency-mode disabled 2>/dev/null"
+        if (on) "cmd wifi force-low-latency-mode enabled 2>/dev/null"
+        else "cmd wifi force-low-latency-mode disabled 2>/dev/null"
 
-    fun net(on: Boolean) = run("Prioritas jaringan", netCmd(on))
+    fun net(on: Boolean) = run("Latensi Wi-Fi", netCmd(on))
     fun dnd(on: Boolean) = run("Mode DND", if (on) "cmd notification set_dnd priority" else "cmd notification set_dnd off")
 
     private fun hpCmd(c: Context) =
@@ -171,7 +171,7 @@ echo "CACHE|§B|§A"
 
     fun opsiHp(c: Context) = run(if (brand(c) == "samsung") "Opsi Samsung" else "Opsi HP lain", hpCmd(c))
 
-    /** Optimize semua sekaligus: RAM, cache, jaringan, DND, opsi HP, lalu mode terpilih. */
+    /** Optimize semua: RAM, cache, DND, opsi HP, lalu mode terpilih. Tidak mengubah kebijakan data. */
     fun semua(c: Context, done: () -> Unit = {}) {
         if (!ready()) { say("Shizuku belum aktif, bro. Aktifin dulu di tab Beranda."); return }
         if (busy.value.isNotEmpty() || allRun.value) { say("Masih jalan, tunggu bentar ya."); return }
@@ -179,14 +179,13 @@ echo "CACHE|§B|§A"
         allRun.value = true; changed()
         thread {
             val out = ArrayList<String>()
-            val steps = listOf("ram" to "RAM", "cache" to "Cache", "net" to "Jaringan", "dnd" to "Notif", "hp" to "Opsi HP", "hp2" to "Mode ${md.nama}")
+            val steps = listOf("ram" to "RAM", "cache" to "Cache", "dnd" to "Notif", "hp" to "Opsi HP", "hp2" to "Mode ${md.nama}")
             steps.forEachIndexed { i, st ->
                 busy.value = if (st.first == "hp2") "" else st.first
                 say("Optimize ${i + 1}/${steps.size} • ${st.second} ...")
                 val r = when (st.first) {
                     "ram" -> fmtRam(sh(ramScript(c, false)))
                     "cache" -> fmtCache(sh(cacheScript()))
-                    "net" -> { sh(netCmd(true)); "Jaringan prioritas ON" }
                     "dnd" -> { sh("cmd notification set_dnd priority"); "DND ON" }
                     "hp" -> { sh(hpCmd(c)); "Opsi HP diterapkan" }
                     else -> { sh(modeCmd(c, md)); "Mode ${md.nama} aktif" }
