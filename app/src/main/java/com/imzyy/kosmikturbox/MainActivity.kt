@@ -1,0 +1,199 @@
+package com.imzyy.kosmikturbox
+
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.graphics.*
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import rikka.shizuku.Shizuku
+
+val BG = Color(0xFF070A1A); val CARD = Color(0xFF111936); val CY = Color(0xFF39E6FF)
+val VI = Color(0xFF8B5CFF); val TX = Color(0xFFE8EEFF)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(b: Bundle?) { super.onCreate(b); setContent { App() } }
+}
+
+@Composable fun Kartu(judul: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(CARD, RoundedCornerShape(18.dp)).padding(14.dp)) {
+        Text(judul, color = CY, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Spacer(Modifier.height(8.dp)); content()
+    }
+}
+
+@Composable fun Tombol(t: String, on: Boolean = false, f: () -> Unit) {
+    Box(Modifier.padding(end = 6.dp, bottom = 6.dp)
+        .background(if (on) VI else Color(0xFF1B2552), RoundedCornerShape(12.dp))
+        .clickable { f() }.padding(horizontal = 14.dp, vertical = 9.dp)) { Text(t, color = TX, fontSize = 13.sp) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun App() {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    var tab by remember { mutableStateOf((c as? android.app.Activity)?.intent?.getIntExtra("tab", 0) ?: 0) }
+    var ok by remember { mutableStateOf(Engine.ready()) }
+    var pkg by remember { mutableStateOf(Engine.pkg(c)) }
+    var brand by remember { mutableStateOf(Engine.brand(c)) }
+    var modeSel by remember { mutableStateOf(1) }
+    var grafSel by remember { mutableStateOf("Standar") }
+    DisposableEffect(Unit) {
+        val l = Shizuku.OnRequestPermissionResultListener { _, r -> ok = r == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        try { Shizuku.addRequestPermissionResultListener(l) } catch (_: Throwable) {}
+        onDispose { try { Shizuku.removeRequestPermissionResultListener(l) } catch (_: Throwable) {} }
+    }
+    MaterialTheme(colorScheme = darkColorScheme(primary = VI, background = BG)) {
+        Scaffold(containerColor = BG, bottomBar = {
+            NavigationBar(containerColor = CARD) {
+                listOf("Beranda", "Game", "Grafik", "Makro", "Bantu").forEachIndexed { i, t ->
+                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = {}, label = { Text(t, color = TX) })
+                }
+            }
+        }) { pad ->
+            Column(Modifier.padding(pad).padding(14.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
+                Text("KOSMIK TURBOX", color = TX, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                Text("Game Turbo • By Imzyy Lite", color = CY, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                when (tab) {
+                    0 -> {
+                        Kartu("Shizuku") {
+                            Text(if (ok) "Aktif ✔ — siap tempur" else "Belum aktif. Start Shizuku dulu, terus tap tombol ini.", color = TX)
+                            Spacer(Modifier.height(8.dp))
+                            Tombol(if (ok) "Cek ulang" else "Aktifkan Shizuku", ok) {
+                                try {
+                                    if (!Shizuku.pingBinder()) Toast.makeText(c, "Buka app Shizuku & start dulu, bro", Toast.LENGTH_LONG).show()
+                                    else if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) Shizuku.requestPermission(7)
+                                    else ok = true
+                                } catch (e: Throwable) { Toast.makeText(c, "Shizuku nggak kedeteksi", Toast.LENGTH_SHORT).show() }
+                            }
+                        }
+                        Kartu("HP Kamu") {
+                            Text("Terdeteksi: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})", color = TX, fontSize = 13.sp)
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow {
+                                Tombol("Samsung", brand == "samsung") { brand = "samsung"; Engine.prefs(c).edit().putString("brand", "samsung").apply() }
+                                Tombol("HP Lainnya", brand == "lain") { brand = "lain"; Engine.prefs(c).edit().putString("brand", "lain").apply() }
+                                Tombol("Auto", false) { Engine.prefs(c).edit().putString("brand", "auto").apply(); brand = Engine.brand(c) }
+                                Tombol("Terapkan opsi", false) { Engine.opsiHp(c) }
+                            }
+                        }
+                        Kartu("Mode Performa" + if (pkg.isNotBlank()) " • $pkg" else " • (pilih game dulu)") {
+                            FlowRow { Engine.modes.forEachIndexed { i, m -> Tombol(m.nama, modeSel == i) { modeSel = i; Engine.applyMode(c, m) } } }
+                        }
+                        Kartu("Aksi Cepat") {
+                            FlowRow {
+                                Tombol("Bersihin Memori & Cache") { Engine.bersihkan() }
+                                Tombol("Pendingin HP") { Engine.pendingin(c) }
+                                Tombol("Jendela Mengambang") {
+                                    if (!Settings.canDrawOverlays(c)) c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}")))
+                                    else c.startForegroundService(Intent(c, FloatingService::class.java))
+                                }
+                            }
+                        }
+                    }
+                    1 -> {
+                        val games = remember {
+                            val pm = c.packageManager
+                            pm.getInstalledApplications(0).filter {
+                                pm.getLaunchIntentForPackage(it.packageName) != null &&
+                                ((it.flags and ApplicationInfo.FLAG_IS_GAME) != 0 || it.category == ApplicationInfo.CATEGORY_GAME)
+                            }.map { pm.getApplicationLabel(it).toString() to it.packageName }.sortedBy { it.first }
+                        }
+                        var lvl by remember(pkg) { mutableStateOf(Engine.prefs(c).getInt("lv_$pkg", 2).toFloat()) }
+                        Kartu("Game Terdeteksi (${games.size})") {
+                            if (games.isEmpty()) Text("Belum ada game kedeteksi.", color = TX)
+                            games.forEach { (n, p) ->
+                                Text((if (p == pkg) "▶ " else "• ") + n + "\n   $p", color = if (p == pkg) CY else TX, fontSize = 13.sp,
+                                    modifier = Modifier.fillMaxWidth().clickable { pkg = p; Engine.prefs(c).edit().putString("pkg", p).apply() }.padding(vertical = 6.dp))
+                            }
+                        }
+                        if (pkg.isNotBlank()) Kartu("Grafik Kotak: level ${lvl.toInt()} (0 = mati, 4 = paling kotak)") {
+                            Slider(lvl, { lvl = it }, valueRange = 0f..4f, steps = 3)
+                            Tombol("Terapkan ke game ini", true) { Engine.prefs(c).edit().putInt("lv_$pkg", lvl.toInt()).apply(); Engine.blok(c, lvl.toInt()) }
+                        }
+                    }
+                    2 -> {
+                        Kartu("Asli vs Kotak-kotak") { Compare() }
+                        Kartu("Mode Grafik") {
+                            FlowRow { listOf("Standar", "Bagus", "Bagus Banget").forEach { g -> Tombol(g, grafSel == g) { grafSel = g; Engine.grafik(c, g) } } }
+                        }
+                    }
+                    3 -> {
+                        val names = listOf("FLIKER", "LICINNYA", "FLASHER", "VIRTUAL MOUSE SUPER FAST", "KELICINAN")
+                        val def = mapOf("FLIKER" to 0.85f, "LICINNYA" to 1f, "FLASHER" to 0.9f, "VIRTUAL MOUSE SUPER FAST" to 1f, "KELICINAN" to 1f)
+                        val v = remember { mutableStateMapOf<String, Float>().apply { names.forEach { n -> put(n, Engine.prefs(c).getFloat("mk_$n", def[n]!!)) } } }
+                        Kartu("Makro Mouse Virtual") {
+                            names.forEach { n ->
+                                Text("$n : ${"%.2f".format(v[n])}", color = TX, fontSize = 13.sp)
+                                Slider(v[n]!!, { v[n] = it }, valueRange = 0f..2f)
+                            }
+                            Tombol("Simpan & Terapkan", true) {
+                                Engine.prefs(c).edit().apply { names.forEach { putFloat("mk_$it", v[it]!!) } }.apply(); Engine.makro(c, v.toMap())
+                            }
+                        }
+                    }
+                    4 -> Bantu()
+                }
+                Kartu("Log") { Text(Engine.log.value, color = TX, fontSize = 12.sp) }
+            }
+        }
+    }
+}
+
+fun scene(w: Int, h: Int): Bitmap {
+    val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val cv = Canvas(b); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0xFF1B1464.toInt(), 0xFFFF7A59.toInt(), Shader.TileMode.CLAMP)
+    cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
+    p.color = 0xFFFFE08A.toInt(); cv.drawCircle(w * .7f, h * .4f, h * .16f, p)
+    p.color = 0xFF2A1A5E.toInt(); val path = Path(); path.moveTo(0f, h.toFloat()); path.lineTo(0f, h * .7f)
+    path.lineTo(w * .3f, h * .5f); path.lineTo(w * .55f, h * .72f); path.lineTo(w * .8f, h * .55f); path.lineTo(w.toFloat(), h * .7f)
+    path.lineTo(w.toFloat(), h.toFloat()); path.close(); cv.drawPath(path, p)
+    p.color = 0xFF39E6FF.toInt(); p.strokeWidth = h / 90f
+    for (i in 0..14) cv.drawLine(0f, h * .78f + i * h * .015f, w.toFloat(), h * .78f + i * h * .015f, p)
+    return b
+}
+
+@Composable fun Compare() {
+    val big = remember { scene(640, 360) }
+    val small = remember { Bitmap.createScaledBitmap(big, 64, 36, false) }
+    var pos by remember { mutableStateOf(0.5f) }
+    Canvas(Modifier.fillMaxWidth().aspectRatio(16f / 9f).pointerInput(Unit) {
+        detectHorizontalDragGestures { ch, _ -> pos = (ch.position.x / size.width).coerceIn(0f, 1f) }
+    }) {
+        val x = size.width * pos; val sz = IntSize(size.width.toInt(), size.height.toInt())
+        clipRect(0f, 0f, x, size.height) { drawImage(big.asImageBitmap(), dstSize = sz, filterQuality = FilterQuality.High) }
+        clipRect(x, 0f, size.width, size.height) { drawImage(small.asImageBitmap(), dstSize = sz, filterQuality = FilterQuality.None) }
+        drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 4f)
+        drawCircle(Color.White, 18f, Offset(x, size.height / 2))
+    }
+    Text("◀ ASLI   |   KOTAK ▶  (geser)", color = TX, fontSize = 12.sp)
+}
