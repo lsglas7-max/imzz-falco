@@ -76,9 +76,17 @@ object Engine {
                 label.contains("game") || label.contains("gaming") ||
                 p.contains("game") || p.contains("gaming") ||
                 gameHints.any { label.contains(it) || p.contains(it.replace(" ", "")) } ||
-                javaGameLauncherHints.any { label.replace(" ", "").contains(it) || p.contains(it) }
+                javaGameLauncherHints.any { label.replace(" ", "").contains(it) || p.contains(it) } ||
+                hasGameEngine(app)
         } catch (_: Throwable) { false }
     }
+
+    /** Game dari Galaxy Store / Palm Store / Vivo / APK manual sering tanpa flag game: kenali dari mesin game di dalamnya. */
+    private val engineLibs = listOf("libunity", "libil2cpp", "libUE4", "libUnreal", "libcocos", "libgodot", "libyoyo",
+        "libSDL2", "libgdx", "libGameMaker", "libpojav", "libgl4es", "liblwjgl", "libopenal", "libffmpeg_game")
+    private fun hasGameEngine(app: android.content.pm.ApplicationInfo): Boolean = try {
+        java.io.File(app.nativeLibraryDir).list()?.any { n -> engineLibs.any { n.startsWith(it) } } == true
+    } catch (_: Throwable) { false }
 
     fun ready() = try {
         Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
