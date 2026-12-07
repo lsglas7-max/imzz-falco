@@ -1,0 +1,11 @@
+KOSMIK TURBOX v1.5.40 - BUILD HOTFIX
+
+- Fixed unresolved reference `background` in Bantu.kt by importing
+  androidx.compose.foundation.background.
+- The import fixes both call sites reported by GitHub Actions (lines 351 and 473 in v1.5.39).
+- No Macro Builder behavior or UI was intentionally changed.
+- Version code: 45
+- Version name: 1.5.40
+
+Validation: source-level import and version checks completed; full Android assembleDebug
+was not run in this environment.
