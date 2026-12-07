@@ -56,10 +56,44 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable fun App() {
+    MaterialTheme(colorScheme = darkColorScheme(primary = SILVER, onPrimary = INK, secondary = STEEL,
+        background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF3A3C41))) {
+        val c = androidx.compose.ui.platform.LocalContext.current
+        val accountStore = remember { AccountStore(c) }
+        var activeAccount by remember { mutableStateOf(accountStore.currentUser()) }
+        if (activeAccount == null) {
+            AuthGate(accountStore) { activeAccount = it }
+        } else {
+            val user = activeAccount!!
+            if (!user.isOwner && user.diamonds < 80) {
+                DiamondAccessGate(user, accountStore, { activeAccount = it }, {
+                    accountStore.logout()
+                    c.stopService(Intent(c, FloatingService::class.java))
+                    activeAccount = null
+                })
+            } else {
+                AppMain(user, accountStore) {
+                    accountStore.logout()
+                    c.stopService(Intent(c, FloatingService::class.java))
+                    activeAccount = null
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun AppMain(initialUser: KosmikAccount, accountStore: AccountStore, onLogout: () -> Unit) {
     val c = androidx.compose.ui.platform.LocalContext.current
+    var currentUser by remember(initialUser.username) { mutableStateOf(accountStore.getAccount(initialUser.username) ?: initialUser) }
+    var ownerMenuOpen by remember { mutableStateOf(false) }
+    val refreshAccount: () -> Unit = {
+        accountStore.getAccount(initialUser.username)?.let { currentUser = it }
+    }
+    KosmikAppContext.app = c.applicationContext
     var tab by remember { mutableStateOf((c as? android.app.Activity)?.intent?.getIntExtra("tab", 0) ?: 0) }
+    var toolsSection by remember { mutableStateOf((c as? android.app.Activity)?.intent?.getStringExtra("tools_section") ?: "helper") }
     var ok by remember { mutableStateOf(Engine.ready()) }
     var pkg by remember { mutableStateOf(Engine.pkg(c)) }
     var brand by remember { mutableStateOf(Engine.brand(c)) }
@@ -95,20 +129,8 @@ class MainActivity : ComponentActivity() {
         }
     }
     val filesClick: () -> Unit = {
-        val filesApp = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_FILES)
-        try { c.startActivity(filesApp) }
-        catch (_: Throwable) {
-            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            try { c.startActivity(picker) }
-            catch (_: Throwable) {
-                try { c.startActivity(Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }) }
-                catch (_: Throwable) { Toast.makeText(c, "Aplikasi File dan pemilih berkas tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show() }
-            }
-        }
+        toolsSection = "files"
+        tab = 6
     }
     val modeClick: (Int) -> Unit = { i ->
         modeSel = i; Engine.prefs(c).edit().putInt("mode", i).apply(); Engine.applyMode(c, Engine.modes[i])
@@ -126,8 +148,14 @@ class MainActivity : ComponentActivity() {
     }
     val page: @Composable (Int) -> Unit = { t ->
         Column {
-            when (t) {
+            if (ownerMenuOpen) {
+                OwnerConsole(currentUser, accountStore, onBack = { ownerMenuOpen = false }, onRefresh = { refreshAccount() })
+            } else when (t) {
                                 0 -> {
+                                    AccountHomeCard(currentUser, accountStore,
+                                        onUpdate = { currentUser = it },
+                                        onLogout = onLogout,
+                                        onOwnerMenu = { ownerMenuOpen = true })
                                     Kartu("Shizuku") {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Box(Modifier.size(10.dp).background(if (ok) Color(0xFF3DFFA2) else Color(0xFFFF5C7A), CircleShape))
@@ -167,16 +195,16 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Row(Modifier.fillMaxWidth()) {
                                         Tile("FLOAT", "Panel swipe Game Turbo", Modifier.weight(1f), "float") { floatClick() }
-                                        Tile("FILE", "Buka file perangkat", Modifier.weight(1f), "file") { filesClick() }
+                                        Tile("FILE", "Buka File Center", Modifier.weight(1f), "file") { filesClick() }
                                     }
                                     Kartu("Panel Swipe • ukuran & gesture") {
-                                        var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 248).coerceIn(240, 256).toFloat()) }
+                                        var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 216).coerceIn(200, 220).toFloat()) }
                                         var handleWidth by remember { mutableStateOf(Engine.prefs(c).getInt("handle_width_dp", 32).toFloat()) }
                                         var swipePower by remember { mutableStateOf(Engine.prefs(c).getInt("swipe_threshold_dp", 14).toFloat()) }
                                         var tapAction by remember { mutableStateOf(Engine.prefs(c).getString("handle_tap_action", "toggle") ?: "toggle") }
                                         var swipeClose by remember { mutableStateOf(Engine.prefs(c).getBoolean("swipe_to_close", true)) }
                                         Text("Lebar panel: ${panelWidth.toInt()} dp", color = TX, fontSize = 12.sp)
-                                        Slider(panelWidth, { panelWidth = it }, valueRange = 240f..256f, steps = 3)
+                                        Slider(panelWidth, { panelWidth = it }, valueRange = 200f..220f, steps = 3)
                                         Text("Lebar area swipe: ${handleWidth.toInt()} dp", color = TX, fontSize = 12.sp)
                                         Slider(handleWidth, { handleWidth = it }, valueRange = 24f..48f, steps = 5)
                                         Text("Sensitivitas swipe: ${swipePower.toInt()} dp (lebih kecil = lebih sensitif)", color = TX, fontSize = 12.sp)
@@ -190,7 +218,7 @@ class MainActivity : ComponentActivity() {
                                         Tombol("Geser keluar untuk tutup", swipeClose) { swipeClose = !swipeClose }
                                         Tombol("Simpan & Terapkan Panel", true) {
                                             Engine.prefs(c).edit()
-                                                .putInt("panel_width_dp", panelWidth.toInt().coerceIn(240, 256))
+                                                .putInt("panel_width_dp", panelWidth.toInt().coerceIn(200, 220))
                                                 .putInt("handle_width_dp", handleWidth.toInt())
                                                 .putInt("swipe_threshold_dp", swipePower.toInt())
                                                 .putString("handle_tap_action", tapAction)
@@ -244,7 +272,12 @@ class MainActivity : ComponentActivity() {
                             FlowRow { listOf("Standar", "Bagus", "Bagus Banget").forEach { g -> Tombol(g, grafSel == g) { grafSel = g; Engine.grafik(c, g) } } }
                         }
                     }
-                    3 -> {
+                    3 -> if (!currentUser.isOwner) {
+                        Kartu("Makro • Akses Member") {
+                            Text("Preset dasar dan panduan tetap tersedia. Penyimpanan macro lanjutan dan Macro Bantu dikelola oleh Owner.", color = TX, fontSize = 12.sp)
+                            Text("Hubungi Admin bila akunmu membutuhkan izin fitur lanjutan.", color = DIM, fontSize = 10.sp)
+                        }
+                    } else {
                         val names = listOf("FLIKER", "LICINNYA", "FLASHER", "VIRTUAL MOUSE SUPER FAST", "KELICINAN")
                         val def = mapOf("FLIKER" to 0.85f, "LICINNYA" to 1f, "FLASHER" to 0.9f, "VIRTUAL MOUSE SUPER FAST" to 1f, "KELICINAN" to 1f)
                         val v = remember { mutableStateMapOf<String, Float>().apply { names.forEach { n -> put(n, Engine.prefs(c).getFloat("mk_$n", def[n]!!)) } } }
@@ -260,6 +293,7 @@ class MainActivity : ComponentActivity() {
                     }
                     4 -> Bantu()
                     5 -> MenyalaPage()
+                    6 -> ToolsHub(toolsSection) { toolsSection = it }
             }
         }
     }

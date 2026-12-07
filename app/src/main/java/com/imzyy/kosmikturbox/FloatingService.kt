@@ -36,6 +36,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.text.Editable
 import java.util.Calendar
+import java.util.Locale
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 
@@ -103,6 +104,7 @@ private data class FloatingGameUsage(val packageName: String, val label: String,
 private data class FloatingMenyalaUsage(val todayMillis: Long, val games: List<FloatingGameUsage>, val evolutionMillis: Long)
 
 class FloatingService : Service() {
+    private var accountAccessDenied = false
     private lateinit var wm: WindowManager
     private var bubble: View? = null
     private var panel: LinearLayout? = null
@@ -1106,6 +1108,10 @@ class FloatingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (accountAccessDenied) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_REBUILD -> {
                 if (bubble != null) rebuildUi() else buildUi()
@@ -2148,6 +2154,13 @@ class FloatingService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_compass).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, nt, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, nt)
+        val signedIn = AccountStore(this).currentUser()
+        if (signedIn == null || (!signedIn.isOwner && signedIn.diamonds < 80)) {
+            accountAccessDenied = true
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         displayManager.registerDisplayListener(displayListener, h)
         buildUi()
@@ -2293,8 +2306,8 @@ class FloatingService : Service() {
         val availableDp = (screen().width() / density).roundToInt()
         val wide = isWideNow()
         builtWide = wide
-        val wantedWidth = if (wide) minOf(availableDp - 20, 900) else Engine.prefs(this).getInt("panel_width_dp", 248).coerceIn(240, 256)
-        val PW = dp(minOf(wantedWidth, (availableDp - (if (wide) 20 else 36)).coerceAtLeast(232)))
+        val wantedWidth = if (wide) minOf(availableDp - 20, 900) else Engine.prefs(this).getInt("panel_width_dp", 216).coerceIn(200, 220)
+        val PW = dp(minOf(wantedWidth, (availableDp - (if (wide) 20 else 36)).coerceAtLeast(180)))
         val HW = dp(Engine.prefs(this).getInt("handle_width_dp", 32).coerceIn(24, 48))
         val HH = dp(104)
         val swipeThreshold = dp(Engine.prefs(this).getInt("swipe_threshold_dp", 14).coerceIn(8, 36))
@@ -2417,6 +2430,277 @@ class FloatingService : Service() {
                 cell("monitor", "Monitor", true) { showMonitor(it) }))
             addView(row(
                 cell("auto", "Auto FPS", true) { FramePacer.setEnabled(me, it) }))
+
+            // Compact, tabbed game assistant: profile, title-specific guide search and direct downloads.
+            addView(anchoredSection("assistant", "TOOLS PEMBANTU • GAME GUIDE"))
+            val assistantCard = LinearLayout(me).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3); bottomMargin = dp(4) }
+                setPadding(dp(6), dp(5), dp(6), dp(5))
+                background = grad(12, 0x2B303741, 0x17191D24).apply { setStroke(dp(1), 0x44FFFFFF) }
+            }
+            val assistantGame = txt("GAME AKTIF • MEMINDAI...", 8f, LIGHT, true).apply { maxLines = 2; setPadding(0, 0, 0, dp(2)) }
+            val assistantStatus = txt("Scan game untuk menyusun panduan khusus judul ini.", 7f, DIM).apply { maxLines = 2; setPadding(0, dp(1), 0, dp(3)) }
+            fun assistantField(hintText: String): EditText = EditText(me).apply {
+                hint = hintText
+                setSingleLine(true)
+                textSize = 8.5f
+                setTextColor(Color.WHITE)
+                setHintTextColor(DIM)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+                background = grad(7, 0x22FFFFFF, 0x11000000).apply { setStroke(dp(1), 0x44FFFFFF) }
+                setPadding(dp(7), 0, dp(7), 0)
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(3) }
+                setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
+            }
+            val assistantTopic = assistantField("Cari karakter, item, quest, build, map...")
+            val assistantDownloadUrl = assistantField("Tautan HTTPS langsung ke file...").apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            }
+            fun assistantAction(label: String, action: () -> Unit): TextView = txt(label, 7.2f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(7, 0x443C424C, 0x2221262D).apply { setStroke(dp(1), 0x55FFFFFF) }
+                layoutParams = LinearLayout.LayoutParams(0, dp(28), 1f).apply { topMargin = dp(3); leftMargin = dp(2); rightMargin = dp(2) }
+                setOnClickListener { pop(); action() }
+            }
+            fun refreshAssistantGame(): Pair<String, String> {
+                val active = updateForegroundPackage(force = true).takeUnless { it == packageName }.orEmpty()
+                val label = if (active.isBlank()) "Belum ada game di depan" else try {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(active, 0)).toString()
+                } catch (_: Throwable) { active }
+                assistantGame.text = "GAME AKTIF • $label"
+                return label to active
+            }
+            val profilePanel = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL }
+            val guidePanel = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+            val downloadPanel = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+            val assistantPanelContent = FrameLayout(me).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+                addView(profilePanel, FrameLayout.LayoutParams(-1, -2))
+                addView(guidePanel, FrameLayout.LayoutParams(-1, -2))
+                addView(downloadPanel, FrameLayout.LayoutParams(-1, -2))
+            }
+            val guideResults = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(2), 0, 0) }
+            val assistantTabButtons = LinkedHashMap<String, TextView>()
+            fun selectAssistantTab(key: String) {
+                profilePanel.visibility = if (key == "profile") View.VISIBLE else View.GONE
+                guidePanel.visibility = if (key == "guide") View.VISIBLE else View.GONE
+                downloadPanel.visibility = if (key == "download") View.VISIBLE else View.GONE
+                assistantTabButtons.forEach { (tab, button) ->
+                    val selected = tab == key
+                    button.background = if (selected) grad(7, ROG_RED, 0xFF8D1020.toInt()) else grad(7, 0x22383D46, 0x11191D24)
+                    button.setTextColor(if (selected) Color.WHITE else DIM)
+                }
+            }
+            val assistantTabs = LinearLayout(me).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+                background = grad(9, 0x33292D34, 0x2214161B)
+            }
+            listOf("PROFILE" to "profile", "PANDUAN" to "guide", "DOWNLOAD" to "download").forEach { (label, key) ->
+                val button = txt(label, 7f, DIM, true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, dp(27), 1f).apply { leftMargin = dp(1); rightMargin = dp(1) }
+                    setOnClickListener { selectAssistantTab(key) }
+                }
+                assistantTabButtons[key] = button
+                assistantTabs.addView(button)
+            }
+            val tipResults = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(2), 0, 0) }
+            val quickTopics = HorizontalScrollView(me).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(2) }
+            }
+            val quickTopicRow = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL }
+            quickTopics.addView(quickTopicRow)
+            fun runAssistantGuideSearch(rawTopic: String) {
+                val (gameName, activePackage) = refreshAssistantGame()
+                val topic = rawTopic.trim().ifBlank { "panduan pemula dan tips" }
+                if (activePackage.isBlank()) {
+                    assistantStatus.text = "Game belum terdeteksi • aktifkan Usage Access dan buka game."
+                } else {
+                    assistantStatus.text = "Mencari $topic untuk $gameName di dalam aplikasi..."
+                    guideResults.removeAllViews()
+                    UniversalGameAssistant.search(gameName, topic) { entries, error ->
+                        if (error != null) assistantStatus.text = "Pencarian • $error"
+                        else {
+                            assistantStatus.text = "${entries.orEmpty().size} artikel cocok • sumber ${entries.orEmpty().firstOrNull()?.source ?: "wiki"}"
+                            guideResults.removeAllViews()
+                            entries.orEmpty().take(3).forEach { entry ->
+                                guideResults.addView(LinearLayout(me).apply {
+                                    orientation = LinearLayout.VERTICAL
+                                    background = grad(7, 0x222E333B, 0x11191C22)
+                                    setPadding(dp(6), dp(5), dp(6), dp(5))
+                                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) }
+                                    addView(txt(entry.title, 7f, LIGHT, true).apply { maxLines = 2 })
+                                    addView(txt(entry.extract, 6.4f, DIM).apply { maxLines = 4; setPadding(0, dp(2), 0, 0) })
+                                    addView(txt("SUMBER • ${entry.source}", 6f, SILV, true).apply { setPadding(0, dp(2), 0, 0) })
+                                })
+                            }
+                        }
+                    }
+                }
+                finishPanelEditing(assistantTopic)
+            }
+            fun renderAssistantTips(gameName: String, pkg: String) {
+                tipResults.removeAllViews()
+                UniversalGameAssistant.tips(gameName, pkg).take(2).forEachIndexed { index, tip ->
+                    tipResults.addView(LinearLayout(me).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = grad(7, 0x222E333B, 0x11191C22)
+                        setPadding(dp(6), dp(4), dp(6), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+                        addView(txt("${index + 1}. ${tip.title}", 7f, LIGHT, true))
+                        addView(txt(tip.detail, 6.4f, DIM).apply { maxLines = 2; setPadding(0, dp(1), 0, 0) })
+                    })
+                }
+                quickTopicRow.removeAllViews()
+                UniversalGameAssistant.topicSuggestions(gameName, pkg).take(6).forEach { topic ->
+                    quickTopicRow.addView(txt(topic.uppercase(Locale.ROOT), 6.2f, LIGHT, true).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(dp(7), dp(4), dp(7), dp(4))
+                        background = grad(7, 0x333D4652, 0x22191F27)
+                        layoutParams = LinearLayout.LayoutParams(-2, dp(25)).apply { rightMargin = dp(4) }
+                        setOnClickListener {
+                            assistantTopic.setText(topic)
+                            selectAssistantTab("guide")
+                            runAssistantGuideSearch(topic)
+                        }
+                    })
+                }
+            }
+            val scanButton = assistantAction("SCAN / REBUILD", {
+                val (gameName, activePackage) = refreshAssistantGame()
+                if (activePackage.isBlank()) assistantStatus.text = "Belum ada game aktif • perlu izin Usage Access."
+                else {
+                    assistantStatus.text = "Scan Lu Sudah Siap Bang • REBUILD $gameName"
+                    renderAssistantTips(gameName, activePackage)
+                    tipResults.alpha = 0f; tipResults.translationY = dp(5).toFloat()
+                    tipResults.animate().alpha(1f).translationY(0f).setDuration(280).start()
+                }
+            })
+            val openGuideButton = assistantAction("BUKA PANDUAN", {
+                val (gameName, activePackage) = refreshAssistantGame()
+                if (activePackage.isBlank()) assistantStatus.text = "Buka game dulu atau aktifkan Usage Access."
+                else {
+                    val topic = UniversalGameAssistant.topicSuggestions(gameName, activePackage).firstOrNull().orEmpty()
+                    assistantTopic.setText(topic)
+                    selectAssistantTab("guide")
+                    runAssistantGuideSearch(topic)
+                }
+            })
+            profilePanel.addView(row(scanButton, openGuideButton))
+            profilePanel.addView(quickTopics)
+            profilePanel.addView(tipResults)
+
+            val guideSearchButton = assistantAction("CARI PANDUAN UNTUK GAME INI", {
+                runAssistantGuideSearch(assistantTopic.text.toString())
+            })
+            guidePanel.addView(assistantTopic)
+            guidePanel.addView(guideSearchButton)
+            guidePanel.addView(guideResults)
+
+            val pasteLinkButton = assistantAction("TEMPEL LINK", {
+                try {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    val clip = clipboard.primaryClip
+                    val pasted = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(me).toString().trim() else ""
+                    if (pasted.startsWith("https://", ignoreCase = true)) {
+                        assistantDownloadUrl.setText(pasted)
+                        assistantStatus.text = "Link HTTPS siap diunduh ke File Center."
+                    } else assistantStatus.text = "Clipboard belum berisi tautan HTTPS."
+                } catch (t: Throwable) { assistantStatus.text = "Clipboard tidak tersedia: ${t.message}" }
+            })
+            val downloadButton = assistantAction("DOWNLOAD", {
+                val link = assistantDownloadUrl.text.toString().trim()
+                if (link.isBlank()) assistantStatus.text = "Tempel tautan HTTPS langsung ke file."
+                else {
+                    assistantStatus.text = "Mengunduh ke File Center..."
+                    downloadButtonProgress(assistantStatus, link)
+                }
+                finishPanelEditing(assistantDownloadUrl)
+            })
+            val fileCenterButton = assistantAction("FILE CENTER", {
+                try {
+                    startActivity(Intent(me, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        putExtra("tab", 6)
+                        putExtra("tools_section", "files")
+                    })
+                } catch (t: Throwable) { assistantStatus.text = "File Center gagal dibuka: ${t.message}" }
+            })
+            val assistantResourceQuery = assistantField("Minecraft Java: mod, shader, pack...")
+            val assistantResourceType = Spinner(me).apply {
+                adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item, listOf("mod", "shader", "resourcepack", "modpack"))
+                layoutParams = LinearLayout.LayoutParams(0, dp(31), 1f).apply { topMargin = dp(2) }
+            }
+            val assistantResourceResults = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(2), 0, 0) }
+            val resourceSearchButton = assistantAction("CARI RESOURCE", {
+                val (gameName, activePackage) = refreshAssistantGame()
+                val isMinecraft = (gameName + " " + activePackage).contains("minecraft", ignoreCase = true) ||
+                    (gameName + " " + activePackage).contains("pojav", ignoreCase = true) ||
+                    (gameName + " " + activePackage).contains("zalith", ignoreCase = true)
+                val query = assistantResourceQuery.text.toString().trim()
+                val type = assistantResourceType.selectedItem?.toString() ?: "mod"
+                if (!isMinecraft) assistantStatus.text = "Katalog ini khusus resource Minecraft Java. Game lain gunakan URL file tepercaya."
+                else if (query.isBlank()) assistantStatus.text = "Masukkan nama mod, shader, resource pack, atau modpack."
+                else {
+                    assistantStatus.text = "Mencari katalog resource..."
+                    assistantResourceResults.removeAllViews()
+                    ModrinthClient.search(query, type) { projects, error ->
+                        if (error != null) assistantStatus.text = "Pencarian resource gagal • $error"
+                        else {
+                            val hits = projects.orEmpty()
+                            assistantStatus.text = "${hits.size} resource ditemukan • unduh tanpa browser"
+                            assistantResourceResults.removeAllViews()
+                            hits.take(5).forEach { project ->
+                                assistantResourceResults.addView(LinearLayout(me).apply {
+                                    orientation = LinearLayout.VERTICAL
+                                    background = grad(7, 0x222E333B, 0x11191C22)
+                                    setPadding(dp(6), dp(4), dp(6), dp(4))
+                                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+                                    addView(txt(project.title, 7f, LIGHT, true).apply { maxLines = 2 })
+                                    addView(txt("${project.author} • ${project.downloads} unduhan", 6.2f, DIM))
+                                    addView(txt(project.summary, 6.2f, DIM).apply { maxLines = 2; setPadding(0, dp(1), 0, 0) })
+                                    addView(txt("↓ SIMPAN KE FILE CENTER", 6.5f, SILV, true).apply {
+                                        gravity = Gravity.CENTER
+                                        background = grad(6, 0x443C424C, 0x2221262D)
+                                        setPadding(dp(4), dp(5), dp(4), dp(5))
+                                        setOnClickListener { view ->
+                                            view.pop()
+                                            assistantStatus.text = "Download ${project.title} dimulai..."
+                                            ModrinthClient.download(project, onProgress = { copied, total ->
+                                                assistantStatus.text = if (total > 0L) "${project.title} • ${(copied * 100L / total).coerceIn(0, 100)}% • ${copied / 1024L} KB"
+                                                else "${project.title} • ${copied / 1024L} KB"
+                                            }, callback = { file, downloadError ->
+                                                assistantStatus.text = if (file != null) "Tersimpan • ${file.name}" else "Download gagal • $downloadError"
+                                            })
+                                        }
+                                    })
+                                })
+                            }
+                        }
+                    }
+                }
+                finishPanelEditing(assistantResourceQuery)
+            })
+            downloadPanel.addView(assistantDownloadUrl)
+            downloadPanel.addView(row(pasteLinkButton, downloadButton, fileCenterButton))
+            downloadPanel.addView(txt("KATALOG RESOURCE • MINECRAFT JAVA", 6.6f, SILV, true).apply { setPadding(dp(1), dp(5), 0, 0) })
+            downloadPanel.addView(row(assistantResourceType, resourceSearchButton))
+            downloadPanel.addView(assistantResourceQuery)
+            downloadPanel.addView(assistantResourceResults)
+
+            assistantCard.addView(assistantGame)
+            assistantCard.addView(assistantStatus)
+            assistantCard.addView(assistantTabs)
+            assistantCard.addView(assistantPanelContent)
+            addView(assistantCard)
+            selectAssistantTab("profile")
+            refreshAssistantGame()
+
             addView(anchoredSection("mouse", "MOUSE • VIRTUAL MOUSE / CURSOR"))
             addView(row(
                 cell("vmouse", "Virtual Mouse", true) { enabled ->
@@ -3779,11 +4063,11 @@ class FloatingService : Service() {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = if (wide) LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(4) }
-                else LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(5) }
+                else LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(3) }
             background = grad(12, 0x33292D34, 0x2214161B)
         }
         val cosmicNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(3), dp(2), dp(3), dp(2)) }
-        val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "⌖ MOUSE" to "mouse", "⌘ PC KEYS" to "keys", "▤ QUICK" to "floating", "▣ MACRO" to "macro", "✧ BUILDER" to "bantu", "◎ TRIGGER" to "trigger", "🔥 MENYALA" to "menyala")
+        val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "✧ HELP" to "assistant", "⌖ MOUSE" to "mouse", "⌘ PC KEYS" to "keys", "▤ QUICK" to "floating", "▣ MACRO" to "macro", "✧ BUILDER" to "bantu", "◎ TRIGGER" to "trigger", "🔥 MENYALA" to "menyala")
         val cosmicNavViews = LinkedHashMap<String, TextView>()
         var selectedNav = "turbo"
         fun styleCosmicNav() {
@@ -3796,7 +4080,7 @@ class FloatingService : Service() {
         cosmicNavItems.forEach { (label, key) ->
             val navItem = txt(label.substringBefore(' '), 15f, LIGHT, true).apply {
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(40), if (wide) dp(23) else dp(34))
+                layoutParams = LinearLayout.LayoutParams(dp(36), if (wide) dp(23) else dp(25))
                 setOnClickListener {
                     selectedNav = key; styleCosmicNav()
                     sectionAnchors[key]?.let { anchor -> sc.post { sc.smoothScrollTo(0, anchor.top.coerceAtLeast(0)) } }
@@ -3814,9 +4098,9 @@ class FloatingService : Service() {
             cosmicNavViews[key] = navItem
             cosmicNavRow.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(if (wide) dp(56) else dp(48), -1).apply { rightMargin = dp(2) }
+                layoutParams = LinearLayout.LayoutParams(if (wide) dp(56) else dp(43), -1).apply { rightMargin = dp(1) }
                 addView(navItem)
-                addView(txt(label.substringAfter(' '), 6.1f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(1), 0, 0) })
+                addView(txt(label.substringAfter(' '), 5.6f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, 0) })
                 setOnClickListener { navItem.performClick() }
             })
         }
@@ -3830,7 +4114,7 @@ class FloatingService : Service() {
         // Landscape dibuat sebagai DUA window samping. Area tengah tidak memiliki window overlay,
         // jadi game tetap terlihat dan sentuhan di area tengah tetap diteruskan ke game.
         val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(7), dp(7), dp(7), dp(7))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(5), dp(5), dp(5), dp(5))
             background = panelSurface()
             addView(row(
                 txt("KOSMIK TURBOX", if (wide) 9f else 10f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
@@ -3842,10 +4126,10 @@ class FloatingService : Service() {
                 addView(cosmicNav)
                 addView(sc)
             } else {
-                addView(row(gauge("fps", "GAME FPS", 120f, CY), gauge("cpu", "CPU", 100f, GOLD),
-                    gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt()), gauge("bat", "BAT", 100f, Color.WHITE)).apply { setPadding(0, dp(6), 0, 0) })
+                addView(row(gauge("fps", "GAME FPS", 120f, CY, 42), gauge("cpu", "CPU", 100f, GOLD, 42),
+                    gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt(), 42), gauge("bat", "BAT", 100f, Color.WHITE, 42)).apply { setPadding(0, dp(3), 0, 0) })
                 addView(row(stat("appfps", "APP FPS", Color.WHITE), stat("therm", "THERM", Color.WHITE),
-                    stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(5), 0, 0) })
+                    stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(3), 0, 0) })
                 addView(seg)
                 addView(allBtn)
                 addView(res)
@@ -3934,9 +4218,9 @@ class FloatingService : Service() {
 
         val hl = lp(0, dp(220)).apply { width = HW; height = HH }
         val panelHeight = if (wide) (screen().height() - dp(12)).coerceAtLeast(dp(200)) else minOf(
-            dp(600),
-            (screen().height() * 0.8f).roundToInt(),
-            (screen().height() - dp(56)).coerceAtLeast(dp(320))
+            dp(400),
+            (screen().height() * 0.72f).roundToInt(),
+            (screen().height() - dp(72)).coerceAtLeast(dp(280))
         )
         val wideLeftWidth = minOf(dp(238), (screen().width() / 2 - dp(30)).coerceAtLeast(dp(176)))
         val wideRightWidth = minOf(dp(224), (screen().width() / 2 - dp(30)).coerceAtLeast(dp(166)))
@@ -3961,7 +4245,7 @@ class FloatingService : Service() {
         }
         fun placePanel() {
             val scr = screen()
-            pp.height = if (wide) panelHeight.coerceAtMost((scr.height() - dp(8)).coerceAtLeast(dp(200))) else minOf(panelHeight, (scr.height() - dp(24)).coerceAtLeast(dp(280)))
+            pp.height = if (wide) panelHeight.coerceAtMost((scr.height() - dp(8)).coerceAtLeast(dp(200))) else minOf(panelHeight, (scr.height() - dp(56)).coerceAtLeast(dp(260)))
             if (wide) {
                 pp.width = wideLeftWidth
                 pp.x = dp(5)
@@ -4075,6 +4359,23 @@ class FloatingService : Service() {
         if (on.contains("monitor")) { createMonitorCard(); monitorOpen = monitorCard != null }
         syncExternalControls()
         scheduleFade()
+    }
+
+    private fun downloadButtonProgress(statusView: TextView, link: String) {
+        thread(name = "Kosmik-Floating-Direct-Download") {
+            try {
+                val file = FileCenterStore.downloadDirect(this@FloatingService, link) { copied, total ->
+                    val now = if (total > 0L) "${(copied * 100L / total).coerceIn(0, 100)}%" else "${copied / 1024L} KB"
+                    h.post { statusView.text = "Download berjalan • $now" }
+                }
+                h.post {
+                    statusView.text = "Download selesai • ${file.name} • tersimpan di File Center"
+                    Engine.say("File berhasil disimpan ke File Center")
+                }
+            } catch (t: Throwable) {
+                h.post { statusView.text = "Download gagal • ${t.message ?: "periksa tautan"}" }
+            }
+        }
     }
 
     /** Membuka pemilih file sistem Android (SAF), tanpa meminta izin akses semua file. */

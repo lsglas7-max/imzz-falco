@@ -1,0 +1,47 @@
+KOSMIK TURBOX v1.5.28 — COSMIC LOGIN, LOCAL ACCOUNT, DIAMOND ACCESS
+
+BASE
+- Updated from v1.5.27 Compact Floating + Game Guide source.
+- Retains compact floating window, universal game assistant and File Center features.
+- Version code 33 / version name 1.5.28.
+
+LOGIN & PROFILE
+- App opens on a dedicated animated cosmic login screen.
+- Username/password registration and login.
+- First installation has a one-time local Owner setup flow. It does not embed any Owner password in source or APK.
+- Passwords are salted PBKDF2-HMAC-SHA256 hashes (150,000 iterations); plaintext passwords are not persisted.
+- Profile photo can be selected and copied into app-private storage.
+- Session remains on device until logout; logout stops the floating service.
+
+OWNER / MEMBER
+- Owner menu is visible only to the locally configured Owner account.
+- Owner can create Member accounts, choose 1–60 days of validity, and add/remove diamonds.
+- Member accounts expire after the configured date; self-registration defaults to 60 days.
+- Owner account is permanent on this installation.
+- Member Macro page shows basic information; advanced macro saving remains Owner-only.
+
+DIAMOND ACCESS
+- New Member registration grants 40 diamonds.
+- Daily claim grants 40 diamonds once per local calendar date.
+- Member Game Turbo access requires a minimum balance of 80 diamonds. Owner bypasses the gate.
+- Optional Usage Access playtime rewards:
+  * 15 minutes in a day: +5
+  * 1 hour in a day: +10
+  * 5 hours in a week: +30
+  * 20 hours in a month: +80
+  * 100 hours in a year: +200
+- Playtime reward progress is based on Android UsageStats for packages detected as games and requires Usage Access.
+- WhatsApp contact buttons prepare the user-provided support message for the two admin contacts; the user must press Send.
+
+SECURITY / SCOPE LIMITATIONS
+- This is a local-only prototype. Accounts, roles, expiration, profile photos and diamond balances are stored on the device and do not synchronize to another device.
+- The local Owner setup is not a server identity system. On separate installations, each installation has its own local account store and local Owner setup.
+- Local balances and roles are not tamper-proof against a rooted device, app data editing or a modified APK.
+- No redeemable cross-device admin code system is included. That requires a backend with server-side authentication, owner authorization, code redemption and authoritative diamond balances.
+- The Owner credential previously posted in chat must not be reused. Set a fresh password in the one-time Owner setup.
+- Usage-based rewards are estimates supplied by Android and may not include every title if Android does not classify it as a game.
+
+VALIDATION
+- XML manifest parsed successfully.
+- ZIP integrity check performed after packaging.
+- Full Android Gradle build/device runtime test is not available in this environment (no configured Android SDK / Gradle wrapper).

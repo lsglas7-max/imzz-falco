@@ -1,0 +1,40 @@
+KOSMIK TURBOX 1.5.27 - GAME-SPECIFIC GUIDE + COMPACT FLOATING PANEL
+
+1. GAME-SPECIFIC UNIVERSAL ASSISTANT
+   - Adds topic suggestions selected from the detected game's genre.
+   - Suggested topics cover characters/classes, items/equipment, builds,
+     quests/missions, maps/locations, resource, objectives, controls, crafting,
+     bosses, vehicle tuning, tactics, and beginner tutorials as relevant.
+   - Suggestions are combined with the detected game title before in-app wiki
+     search, making search requests title-specific instead of generic.
+   - Available from both the Tools Pembantu screen and floating overlay.
+   - Floating helper is split into PROFILE, PANDUAN, and DOWNLOAD tabs so only
+     the selected tool is shown at once.
+   - Scan / Rebuild cards retain genre-based tips while providing quick topic
+     shortcuts for title-specific articles.
+   - Wiki availability, title matching, and article freshness depend on the
+     external community wiki; check game version/patch before applying advice.
+
+2. COMPACT FLOATING WINDOW
+   - Portrait panel default width reduced from 248 dp to 220 dp.
+   - Width preference is clamped to 208-232 dp to avoid oversized panels.
+   - Portrait panel height is capped at 420 dp or 72% of screen height, whichever
+     is smaller; remaining sections stay accessible through the internal scroll.
+   - Navigation row, gauges, spacing, assistant cards, fields, and action buttons
+     were reduced to fit the compact layout.
+   - Landscape split-panel layout remains unchanged.
+
+3. FILE / DOWNLOAD
+   - Floating DOWNLOAD tab keeps direct HTTPS downloads to File Center.
+   - Minecraft Java resource catalog stays inside the floating overlay and
+     provides direct save-to-File-Center actions with progress text.
+   - Direct link downloader keeps existing HTTPS, redirect, size, and public
+     network checks; a direct file URL is still required.
+   - No browser launch is introduced for guide search or direct file download.
+
+4. BUILD / TEST STATUS
+   - Version metadata: versionCode 32, versionName 1.5.27.
+   - Source-level checks are run before packaging.
+   - Full Android APK build and in-device runtime verification require Android
+     SDK/Gradle and must be run with the included GitHub Actions workflow or
+     on the user's Android build environment.

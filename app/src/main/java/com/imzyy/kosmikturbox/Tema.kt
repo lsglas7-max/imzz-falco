@@ -125,7 +125,7 @@ fun Modifier.glass(r: Int = 22, base: Color = Color(0x99111113)): Modifier {
 
 // ---------- NAVBAR LIQUID GLASS ----------
 
-internal val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu", "Menyala")
+internal val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu", "Menyala", "Tools")
 
 @Composable internal fun TabIcon(i: Int, col: Color, mod: Modifier = Modifier) {
     Canvas(mod) {
@@ -161,6 +161,19 @@ internal val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu", "Menya
                     lineTo(w * 0.8f, h * 0.56f); close()
                 }
                 drawPath(p, col, style = st)
+            }
+            6 -> {
+                // Tool/wrench mark for the Tools tab.
+                val p = Path().apply {
+                    moveTo(w * 0.73f, h * 0.16f)
+                    cubicTo(w * 0.91f, h * 0.20f, w * 0.93f, h * 0.39f, w * 0.82f, h * 0.50f)
+                    lineTo(w * 0.58f, h * 0.72f)
+                    lineTo(w * 0.42f, h * 0.56f)
+                    lineTo(w * 0.64f, h * 0.33f)
+                    cubicTo(w * 0.53f, h * 0.21f, w * 0.62f, h * 0.10f, w * 0.73f, h * 0.16f)
+                }
+                drawPath(p, col, style = st)
+                drawCircle(col, w * 0.11f, Offset(w * 0.30f, h * 0.72f), style = st)
             }
             5 -> {
                 val flame = Path().apply {

@@ -1,0 +1,70 @@
+KOSMIK TURBOX 1.5.25 - FILE CENTER + TOOLS PEMBANTU
+
+1. FILE CENTER (built into the Kosmik TurboX Tools tab)
+   - The home-screen FILE tile now opens the in-app File Center.
+   - Import multiple files through Android's document picker.
+   - Download direct HTTPS links for supported extensions (ZIP, JAR, MCPACK,
+     MCADDON, MCWORLD, MRPACK, PNG/JPG/WEBP, JSON, TXT and PDF).
+   - Store files in the app-specific KosmikFileCenter directory.
+   - Open/share files with Android apps; Bedrock package formats use the
+     Android open/share chooser so Minecraft can be selected when available.
+   - Extract ZIP/MRPACK/MCPACK/MCADDON/MCWORLD archives with path traversal,
+     file-count and expanded-size checks.
+   - Copy selected files to a folder the user chooses through Android's
+     Storage Access Framework, and delete files kept inside File Center.
+   - Import/download does not silently install files into a game.
+
+2. TOOLS PEMBANTU / AUTO GAME SCAN
+   - Added a Tools tab with Tools Pembantu and File Center sections.
+   - Foreground game detection uses Android Usage Access. The user must grant
+     Usage Access and tap AKTIFKAN AUTO DETECT; the foreground service shows a
+     persistent notification and can be stopped from the app.
+   - Recognized profiles include Minecraft / Java launchers, Free Fire,
+     Mobile Legends, and a general game profile. The installed app icon is
+     obtained from Android PackageManager.
+   - Scan message and animated REBUILD profile card appear after detection.
+   - Minecraft profile displays installer source and package-name markers.
+     This is only a hint: installer/package metadata cannot prove an app is
+     official, patched, or pirated.
+
+3. MINECRAFT HELP
+   - Added a pixel-style starter-house illustration, estimated material list,
+     quantities and build steps.
+   - Java resource search uses the Modrinth API for mod, shader, resource-pack
+     and modpack project types. Downloads are saved to File Center.
+   - Confirm Minecraft version and loader compatibility before using Java
+     files. The app does not install JARs into an instance automatically.
+   - Bedrock add-on/shader search opens a web search. Download a direct HTTPS
+     file or import an existing .mcpack/.mcaddon/.mcworld into File Center,
+     then use BUKA / IMPOR and choose Minecraft if Android offers it.
+
+4. OTHER GAME HELP
+   - Free Fire includes editable example sensitivity values and copy-to-
+     clipboard. They are starting points only and are not applied to the game.
+   - Mobile Legends asks for a hero and role, then opens a current-patch web
+     search rather than presenting potentially outdated fixed builds.
+   - Other recognized games receive a generic guide search and Kosmik mode
+     shortcuts.
+
+PERMISSIONS / LIMITS
+   - Android 11 or newer (minSdk 30).
+   - Internet access for direct downloads and Modrinth search.
+   - Usage Access is required for automatic foreground game detection.
+   - The Tools Pembantu monitor runs as a foreground service with a persistent
+     notification. It is optional and can be stopped by the user.
+   - Shizuku is still required for the existing system-level optimization
+     actions. File import/open/copy does not require Shizuku.
+   - File Center does not request broad MANAGE_EXTERNAL_STORAGE access.
+   - Bedrock add-on search and MLBB build search open the browser; they are not
+     embedded live catalogs. Free Fire values are not automatically applied.
+   - Device/GPU/driver support still determines whether graphics overrides
+     and other low-level game settings take effect.
+
+BUILD STATUS
+   - Android XML files were parsed successfully.
+   - Kotlin source was checked for parser/syntax errors; standalone compilation
+     cannot resolve Android/Compose symbols without the Android SDK/dependency
+     classpath.
+   - Full Gradle APK build and real-device runtime verification were not
+     performed in this environment. GitHub Actions can run the included APK
+     workflow after the source is pushed.
