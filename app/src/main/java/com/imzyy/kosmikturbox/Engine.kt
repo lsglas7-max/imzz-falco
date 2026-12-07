@@ -48,6 +48,38 @@ object Engine {
     fun prefs(c: Context) = c.getSharedPreferences("kt", 0)
     fun pkg(c: Context) = prefs(c).getString("pkg", "") ?: ""
 
+    /** Level tekstur disimpan per game agar pilihan di halaman Grafik dan floating panel selalu sama. */
+    fun graphicsLevel(c: Context): Int {
+        val p = pkg(c)
+        if (p.isBlank()) return 0
+        return prefs(c).getInt("lv_$p", 2).coerceIn(0, 4)
+    }
+
+    fun graphicsEnabled(c: Context): Boolean {
+        val p = pkg(c)
+        return p.isNotBlank() && prefs(c).getBoolean("pix_enabled_$p", false)
+    }
+
+    /** Memvalidasi target dan Shizuku sebelum mengubah profil Grafik Kotak. */
+    fun applyGraphicsLevel(c: Context, level: Int): Boolean {
+        val p = pkg(c)
+        if (p.isBlank()) {
+            say("Pilih game dulu di tab Game sebelum mengubah Grafik Kotak.")
+            return false
+        }
+        if (!ready()) {
+            say("Aktifkan Shizuku dan izinkan Kosmik TurboX terlebih dahulu.")
+            return false
+        }
+        val safeLevel = level.coerceIn(0, 4)
+        prefs(c).edit()
+            .putInt("lv_$p", safeLevel)
+            .putBoolean("pix_enabled_$p", safeLevel > 0)
+            .apply()
+        blok(c, safeLevel)
+        return true
+    }
+
     @Volatile private var cachedHomePackage = ""
 
     /** Recognizes game apps and game-specific launchers, but never the device HOME launcher. */

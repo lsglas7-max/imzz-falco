@@ -125,6 +125,11 @@ object Ikon {
                 poly(l, false, 10f, 5f, 5f, 5f, 5f, 19f, 19f, 19f, 19f, 14f)
                 seg(l, 11f, 13f, 19f, 5f); poly(l, false, 14f, 5f, 19f, 5f, 19f, 10f)
             }
+            "file" -> {
+                poly(l, true, 6f, 3f, 14f, 3f, 19f, 8f, 19f, 21f, 6f, 21f)
+                seg(l, 14f, 3f, 14f, 8f); seg(l, 14f, 8f, 19f, 8f)
+                seg(l, 9f, 12f, 16f, 12f); seg(l, 9f, 15f, 16f, 15f); seg(l, 9f, 18f, 14f, 18f)
+            }
             "float" -> {
                 l.addRoundRect(RectF(3f, 5f, 21f, 19f), 2.5f, 2.5f, Path.Direction.CW)
                 seg(l, 7f, 10f, 13f, 10f); seg(l, 7f, 14f, 11f, 14f)

@@ -87,8 +87,28 @@ class MainActivity : ComponentActivity() {
         } catch (e: Throwable) { Toast.makeText(c, "Shizuku nggak kedeteksi", Toast.LENGTH_SHORT).show() }
     }
     val floatClick: () -> Unit = {
-        if (!Settings.canDrawOverlays(c)) c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}")))
-        else c.startForegroundService(Intent(c, FloatingService::class.java))
+        if (!Settings.canDrawOverlays(c)) {
+            c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}")))
+            Toast.makeText(c, "Izinkan tampil di atas aplikasi, lalu tekan FLOAT lagi.", Toast.LENGTH_LONG).show()
+        } else {
+            c.startForegroundService(Intent(c, FloatingService::class.java).setAction(FloatingService.ACTION_OPEN_PANEL))
+        }
+    }
+    val filesClick: () -> Unit = {
+        val filesApp = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_FILES)
+        try { c.startActivity(filesApp) }
+        catch (_: Throwable) {
+            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try { c.startActivity(picker) }
+            catch (_: Throwable) {
+                try { c.startActivity(Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }) }
+                catch (_: Throwable) { Toast.makeText(c, "Aplikasi File dan pemilih berkas tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show() }
+            }
+        }
     }
     val modeClick: (Int) -> Unit = { i ->
         modeSel = i; Engine.prefs(c).edit().putInt("mode", i).apply(); Engine.applyMode(c, Engine.modes[i])
@@ -147,6 +167,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Row(Modifier.fillMaxWidth()) {
                                         Tile("FLOAT", "Panel swipe Game Turbo", Modifier.weight(1f), "float") { floatClick() }
+                                        Tile("FILE", "Buka file perangkat", Modifier.weight(1f), "file") { filesClick() }
                                     }
                                     Kartu("Panel Swipe • ukuran & gesture") {
                                         var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 248).coerceIn(240, 256).toFloat()) }
@@ -214,7 +235,7 @@ class MainActivity : ComponentActivity() {
                         }
                         if (pkg.isNotBlank()) Kartu("Grafik Kotak: level ${lvl.toInt()} (0 = mati, 4 = paling kotak)") {
                             Slider(lvl, { lvl = it }, valueRange = 0f..4f, steps = 3)
-                            Tombol("Terapkan ke game ini", true) { Engine.prefs(c).edit().putInt("lv_$pkg", lvl.toInt()).apply(); Engine.blok(c, lvl.toInt()) }
+                            Tombol("Terapkan ke game ini", true) { Engine.applyGraphicsLevel(c, lvl.toInt()) }
                         }
                     }
                     2 -> {

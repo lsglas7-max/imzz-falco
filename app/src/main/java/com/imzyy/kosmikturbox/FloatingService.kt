@@ -106,6 +106,9 @@ class FloatingService : Service() {
     private lateinit var wm: WindowManager
     private var bubble: View? = null
     private var panel: LinearLayout? = null
+    /** Jendela kanan terpisah agar area tengah game benar-benar tidak tertutup saat landscape. */
+    private var rightPanel: View? = null
+    private var rightPanelLp: WindowManager.LayoutParams? = null
     private var pointer: View? = null
     private var pointerLp: WindowManager.LayoutParams? = null
     private var cursorOverlay: View? = null
@@ -209,8 +212,9 @@ class FloatingService : Service() {
     private val segs = ArrayList<TextView>()
 
     // palet Game Turbo: grafit, abu baja, putih perak (tanpa ungu)
-    private val LIGHT = 0xFFF5F6F8.toInt(); private val SILV = 0xFFB4B8BF.toInt(); private val INK = 0xFF0B0B0D.toInt()
-    private val CY = 0xFFE6E8EC.toInt(); private val GOLD = 0xFFB4B8BF.toInt(); private val DIM = 0xFF9A9EA6.toInt()
+    private val LIGHT = 0xFFF5F6F8.toInt(); private val SILV = 0xFFFF7180.toInt(); private val INK = 0xFF0B0B0D.toInt()
+    private val CY = 0xFFFF344B.toInt(); private val GOLD = 0xFFE6E8EC.toInt(); private val DIM = 0xFF9A9EA6.toInt()
+    private val ROG_RED = 0xFFFF344B.toInt()
 
     private val tick = object : Runnable {
         override fun run() {
@@ -1102,13 +1106,23 @@ class FloatingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_REBUILD && bubble != null) rebuildUi()
+        when (intent?.action) {
+            ACTION_REBUILD -> {
+                if (bubble != null) rebuildUi() else buildUi()
+            }
+            ACTION_OPEN_PANEL -> {
+                if (bubble == null) buildUi()
+                h.post { openPanelAction?.invoke() }
+            }
+        }
         return START_STICKY
     }
 
     private fun rebuildUi() {
         val keepMonitor = Engine.prefs(this).getBoolean("monitor_enabled", false)
         try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { rightPanel?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        rightPanel = null; rightPanelLp = null
         monitorCard = null; monitorLp = null; monitorTexts.clear(); monitorIcon = null; monitorIconPackage = ""; monitorOpen = false
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
@@ -2121,7 +2135,10 @@ class FloatingService : Service() {
         showLine(0)
     }
 
-    companion object { const val ACTION_REBUILD = "com.imzyy.kosmikturbox.REBUILD_FLOATING_PANEL" }
+    companion object {
+        const val ACTION_REBUILD = "com.imzyy.kosmikturbox.REBUILD_FLOATING_PANEL"
+        const val ACTION_OPEN_PANEL = "com.imzyy.kosmikturbox.OPEN_FLOATING_PANEL"
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -2169,32 +2186,42 @@ class FloatingService : Service() {
     private fun cell(id: String, label: String, toggle: Boolean, onLong: (() -> Unit)? = null, mirror: Boolean = false, f: (Boolean) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(4); leftMargin = dp(2); rightMargin = dp(2) }
-        background = grad(13, 0x2E2C313A, 0x1A14161B).apply { setStroke(dp(1), 0x1FFFFFFF) }
+        background = grad(13, 0x2E2C313A, 0x1A14161B).apply { setStroke(dp(1), 0x33FFFFFF) }
         setPadding(0, dp(5), 0, dp(4))
-        val c = IkonView(this@FloatingService, id).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
-            setOnClickListener { v ->
-                v.pop()
-                if (toggle) { if (!on.remove(id)) on.add(id); style(id); f(on.contains(id)) } else f(true)
-            }
-            if (onLong != null) setOnLongClickListener { v -> v.pop(); onLong(); true }
-        }
+        val iconSide = if (::wm.isInitialized && isWideNow()) dp(30) else dp(38)
+        val c = IkonView(this@FloatingService, id).apply { layoutParams = LinearLayout.LayoutParams(iconSide, iconSide) }
         if (mirror) { cellMirrors.add(id to c); c.active = on.contains(id) } else { cells[id] = c; style(id) }
-        val title = txt(label, 10f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) }
+        val title = txt(label, if (::wm.isInitialized && isWideNow()) 8.5f else 10f, DIM).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0); isClickable = false
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         if (id.startsWith("trig")) triggerLabelViews[id] = title
         addView(c); addView(title)
+        // Seluruh kartu menerima tap, bukan hanya ikon kecil di tengah.
+        isClickable = true
+        setOnClickListener { v ->
+            v.pop()
+            if (toggle) {
+                if (!on.remove(id)) on.add(id)
+                style(id)
+                f(on.contains(id))
+            } else f(true)
+        }
+        if (onLong != null) setOnLongClickListener { v -> v.pop(); onLong(); true }
     }
 
     private fun chipCell(label: String, awal: String, tap: (TextView) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6); leftMargin = dp(2); rightMargin = dp(2) }
-        background = grad(13, 0x2E2C313A, 0x1A14161B).apply { setStroke(dp(1), 0x1FFFFFFF) }
+        background = grad(13, 0x2E2C313A, 0x1A14161B).apply { setStroke(dp(1), 0x33FFFFFF) }
         setPadding(0, dp(5), 0, dp(4))
         val t = txt(awal, 11f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
             background = grad(12, 0x1AFFFFFF, 0x0DFFFFFF).apply { setStroke(dp(1), 0x44FFFFFF) }
-            setOnClickListener { v -> v.pop(); tap(this) }
+            isClickable = false
         }
+        val action = { t.pop(); tap(t) }
+        setOnClickListener { action() }
         addView(t); addView(txt(label, 8.5f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
     }
 
@@ -2297,6 +2324,39 @@ class FloatingService : Service() {
         val spdVals = listOf(0.5f, 1f, 1.5f, 2f, 3f)
         fun loopLbl(v: Int) = if (v == 0) "∞" else "${v}x"
         Macro.load(this)
+        var selectedPixelLevel = Engine.graphicsLevel(this)
+        val pixelLevelButtons = ArrayList<Pair<Int, TextView>>()
+        fun refreshPixelLevelButtons() {
+            pixelLevelButtons.forEach { (level, view) ->
+                val selected = level == selectedPixelLevel
+                view.background = if (selected) grad(8, ROG_RED, 0xFF9B1022.toInt()) else grad(8, 0x33262A31, 0x2213161B)
+                view.setTextColor(if (selected) Color.WHITE else DIM)
+            }
+        }
+        fun applyPixelLevel(level: Int) {
+            val next = level.coerceIn(0, 4)
+            if (Engine.applyGraphicsLevel(me, next)) {
+                selectedPixelLevel = next
+                if (next > 0) on.add("pix") else on.remove("pix")
+                style("pix")
+                refreshPixelLevelButtons()
+            }
+        }
+        fun pixelLevelChooser(): View = LinearLayout(me).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, dp(32)).apply { topMargin = dp(3); bottomMargin = dp(3) }
+            for (level in 0..4) {
+                val chip = txt(if (level == 0) "OFF" else "$level", 8.5f, DIM, true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = dp(2); rightMargin = dp(2) }
+                    setOnClickListener { applyPixelLevel(level) }
+                }
+                pixelLevelButtons.add(level to chip)
+                addView(chip)
+            }
+            refreshPixelLevelButtons()
+        }
+        if (Engine.graphicsEnabled(this)) on.add("pix")
         if (FramePacer.isEnabled(this)) on.add("auto")
         if (Engine.prefs(this).getBoolean("vmouse_enabled", false)) on.add("vmouse")
         if (Engine.prefs(this).getBoolean("cursor_enabled", false)) on.add("cursor")
@@ -2337,7 +2397,17 @@ class FloatingService : Service() {
                 cell("hp", hpName, false) { Engine.opsiHp(me) },
                 cell("hdr", "HDR", true) { Engine.grafik(me, if (it) "Bagus Banget" else "Standar") },
                 cell("pix", "Kotak", true) {
-                    Engine.blok(me, if (it) Engine.prefs(me).getInt("lv_" + Engine.pkg(me), 2) else 0) }))
+                    val next = if (it) selectedPixelLevel.coerceAtLeast(1) else 0
+                    if (!Engine.applyGraphicsLevel(me, next)) {
+                        if (Engine.graphicsEnabled(me)) on.add("pix") else on.remove("pix")
+                        style("pix")
+                    } else {
+                        selectedPixelLevel = next
+                        refreshPixelLevelButtons()
+                    }
+                }))
+            addView(txt("PIXEL TEXTURE • OFF / LEVEL 1–4", 7.5f, SILV, true).apply { setPadding(dp(3), dp(5), 0, 0) })
+            addView(pixelLevelChooser())
             addView(anchoredSection("tools", "ALAT"))
             addView(row(
                 cell("rot", "Rotasi", true) {
@@ -3708,9 +3778,9 @@ class FloatingService : Service() {
         val cosmicNav: ViewGroup = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            layoutParams = if (wide) LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(8); rightMargin = dp(4) }
+            layoutParams = if (wide) LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(4) }
                 else LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(5) }
-            background = grad(14, 0x33292D34, 0x2214161B)
+            background = grad(12, 0x33292D34, 0x2214161B)
         }
         val cosmicNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(3), dp(2), dp(3), dp(2)) }
         val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "⌖ MOUSE" to "mouse", "⌘ PC KEYS" to "keys", "▤ QUICK" to "floating", "▣ MACRO" to "macro", "✧ BUILDER" to "bantu", "◎ TRIGGER" to "trigger", "🔥 MENYALA" to "menyala")
@@ -3719,14 +3789,14 @@ class FloatingService : Service() {
         fun styleCosmicNav() {
             cosmicNavViews.forEach { (key, view) ->
                 val selected = key == selectedNav
-                view.background = if (selected) grad(9, 0xFFE6E8EC.toInt(), 0xFFB4B8BF.toInt()) else grad(9, 0x22383D46, 0x11191D24)
-                view.setTextColor(if (selected) INK else LIGHT)
+                view.background = if (selected) grad(9, ROG_RED, 0xFF8D1020.toInt()) else grad(9, 0x22383D46, 0x11191D24)
+                view.setTextColor(if (selected) Color.WHITE else LIGHT)
             }
         }
         cosmicNavItems.forEach { (label, key) ->
             val navItem = txt(label.substringBefore(' '), 15f, LIGHT, true).apply {
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(40), if (wide) dp(25) else dp(34))
+                layoutParams = LinearLayout.LayoutParams(dp(40), if (wide) dp(23) else dp(34))
                 setOnClickListener {
                     selectedNav = key; styleCosmicNav()
                     sectionAnchors[key]?.let { anchor -> sc.post { sc.smoothScrollTo(0, anchor.top.coerceAtLeast(0)) } }
@@ -3744,88 +3814,99 @@ class FloatingService : Service() {
             cosmicNavViews[key] = navItem
             cosmicNavRow.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(if (wide) dp(58) else dp(48), -1).apply { rightMargin = dp(2) }
+                layoutParams = LinearLayout.LayoutParams(if (wide) dp(56) else dp(48), -1).apply { rightMargin = dp(2) }
                 addView(navItem)
-                addView(txt(label.substringAfter(' '), 6.3f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(1), 0, 0) })
+                addView(txt(label.substringAfter(' '), 6.1f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(1), 0, 0) })
                 setOnClickListener { navItem.performClick() }
             })
         }
         cosmicNav.addView(cosmicNavRow)
         styleCosmicNav()
 
+        fun panelSurface(): GradientDrawable = grad(17, 0xF00A0B10.toInt(), 0xE915171D.toInt()).apply {
+            setStroke(dp(1), if (wide) 0xDDFF344B.toInt() else 0x55FFFFFF)
+        }
+
+        // Landscape dibuat sebagai DUA window samping. Area tengah tidak memiliki window overlay,
+        // jadi game tetap terlihat dan sentuhan di area tengah tetap diteruskan ke game.
         val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(9), dp(7), dp(9), dp(8))
-            background = LayerDrawable(arrayOf(grad(20, 0x99FFFFFF.toInt(), 0x22FFFFFF), grad(19, 0xF2101012.toInt(), 0xF21B1C1F.toInt()))).apply {
-                setLayerInset(1, dp(1), dp(1), dp(1), dp(1))
-            }
+            orientation = LinearLayout.VERTICAL; setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = panelSurface()
             addView(row(
-                txt("KOSMIK TURBOX", 10f, Color.WHITE, true).apply { layoutParams = if (wide) LinearLayout.LayoutParams(-2, -2) else LinearLayout.LayoutParams(0, -2, 1f) },
-                *(if (wide) arrayOf<View>(cosmicNav) else emptyArray<View>()),
-                txt("⇄", 14f, CY, true).apply { setPadding(dp(8), dp(2), dp(8), dp(2)); setOnClickListener { flip() } },
-                txt("✕", 13f, CY, true).apply { setPadding(dp(8), dp(2), dp(2), dp(2)); setOnClickListener { stopSelf() } }
+                txt("KOSMIK TURBOX", if (wide) 9f else 10f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
+                txt("⇄", 14f, CY, true).apply { setPadding(dp(7), dp(2), dp(7), dp(2)); setOnClickListener { flip() } },
+                txt("✕", 13f, CY, true).apply { setPadding(dp(7), dp(2), dp(2), dp(2)); setOnClickListener { stopSelf() } }
             ).apply { gravity = Gravity.CENTER_VERTICAL })
-            if (!wide) {
-            addView(row(gauge("fps", "GAME FPS", 120f, CY), gauge("cpu", "CPU", 100f, GOLD),
-                gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt()), gauge("bat", "BAT", 100f, Color.WHITE)).apply { setPadding(0, dp(6), 0, 0) })
+            if (wide) {
+                addView(row(gauge("fps", "GAME FPS", 120f, CY, 62), gauge("cpu", "CPU", 100f, GOLD, 62)).apply { setPadding(0, dp(5), 0, 0) })
+                addView(cosmicNav)
+                addView(sc)
+            } else {
+                addView(row(gauge("fps", "GAME FPS", 120f, CY), gauge("cpu", "CPU", 100f, GOLD),
+                    gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt()), gauge("bat", "BAT", 100f, Color.WHITE)).apply { setPadding(0, dp(6), 0, 0) })
+                addView(row(stat("appfps", "APP FPS", Color.WHITE), stat("therm", "THERM", Color.WHITE),
+                    stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(5), 0, 0) })
+                addView(seg)
+                addView(allBtn)
+                addView(res)
+                addView(cosmicNav)
+                addView(sc)
+            }
+        }
+
+        val rightBody: LinearLayout? = if (wide) LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = panelSurface()
+            addView(row(gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt(), 62), gauge("bat", "BAT", 100f, Color.WHITE, 62)).apply { setPadding(0, dp(3), 0, 0) })
             addView(row(stat("appfps", "APP FPS", Color.WHITE), stat("therm", "THERM", Color.WHITE),
                 stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(5), 0, 0) })
             addView(seg)
             addView(allBtn)
             addView(res)
-            addView(cosmicNav)
-            addView(sc)
-            } else {
-                // ROG LANDSCAPE: nav ikon di header • daftar fitur kiri • gauge besar tengah (bingkai neon) • tombol cepat kanan
-                val colsRow = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL }
-                colsRow.addView(sc, LinearLayout.LayoutParams(0, -1, 1.15f).apply { rightMargin = dp(8) })
-                colsRow.addView(ScrollView(me).apply {
-                    isVerticalScrollBarEnabled = false
-                    overScrollMode = View.OVER_SCROLL_NEVER
-                    addView(LinearLayout(me).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(12), dp(2), dp(12), dp(6))
-                        addView(row(gauge("fps", "GAME FPS", 120f, CY, 62), gauge("cpu", "CPU", 100f, GOLD, 62)))
-                        addView(row(gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt(), 62), gauge("bat", "BAT", 100f, Color.WHITE, 62)).apply { setPadding(0, dp(4), 0, 0) })
-                        addView(row(stat("appfps", "APP FPS", Color.WHITE), stat("therm", "THERM", Color.WHITE),
-                            stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(6), 0, 0) })
-                        addView(seg)
-                        addView(allBtn)
-                        addView(res)
-                    })
-                }, LinearLayout.LayoutParams(0, -1, 1f))
-                colsRow.addView(ScrollView(me).apply {
-                    isVerticalScrollBarEnabled = false
-                    overScrollMode = View.OVER_SCROLL_NEVER
-                    addView(LinearLayout(me).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(txt("▍ TOMBOL CEPAT", 8f, SILV, true).apply { setPadding(dp(2), dp(2), 0, dp(1)); letterSpacing = 0.12f })
-                        addView(row(
-                            cell("ram", "Bersih", false, onLong = { Engine.ram(me, true) }, mirror = true) { Engine.ram(me, false) },
-                            cell("cache", "Cache", false, mirror = true) { Engine.cache() }))
-                        addView(row(
-                            cell("cool", "Dingin", false, mirror = true) { Engine.pendingin(me) },
-                            cell("net", "Wi-Fi", true, mirror = true) { Engine.net(it) }))
-                        addView(row(
-                            cell("dnd", "Notif", true, mirror = true) { Engine.dnd(it) },
-                            cell("hp", hpName, false, mirror = true) { Engine.opsiHp(me) }))
-                        addView(row(
-                            cell("hdr", "HDR", true, mirror = true) { Engine.grafik(me, if (it) "Bagus Banget" else "Standar") },
-                            cell("pix", "Kotak", true, mirror = true) { Engine.blok(me, if (it) Engine.prefs(me).getInt("lv_" + Engine.pkg(me), 2) else 0) }))
-                        addView(row(
-                            cell("rot", "Rotasi", true, mirror = true) { Engine.run("Kunci rotasi", "settings put system accelerometer_rotation ${if (it) 0 else 1}") },
-                            cell("shot", "Shot", false, mirror = true) { shot() }))
-                        addView(row(
-                            cell("monitor", "Monitor", true, mirror = true) { showMonitor(it) },
-                            cell("auto", "Auto FPS", true, mirror = true) { FramePacer.setEnabled(me, it) }))
-                    })
-                }, LinearLayout.LayoutParams(0, -1, 0.9f).apply { leftMargin = dp(8) })
-                addView(FrameLayout(me).apply {
-                    layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(5) }
-                    addView(RogFrameView(me, 0.375f, 0.705f), FrameLayout.LayoutParams(-1, -1))
-                    addView(colsRow, FrameLayout.LayoutParams(-1, -1))
-                })
+            addView(txt("▍ TOMBOL CEPAT", 8f, SILV, true).apply { setPadding(dp(2), dp(5), 0, dp(1)); letterSpacing = 0.12f })
+            val quickScroll = ScrollView(me).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
             }
-        }
+            val quickItems = LinearLayout(me).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(row(
+                    cell("ram", "Bersih", false, onLong = { Engine.ram(me, true) }, mirror = true) { Engine.ram(me, false) },
+                    cell("cache", "Cache", false, mirror = true) { Engine.cache() }))
+                addView(row(
+                    cell("cool", "Dingin", false, mirror = true) { Engine.pendingin(me) },
+                    cell("net", "Wi-Fi", true, mirror = true) { Engine.net(it) }))
+                addView(row(
+                    cell("dnd", "Notif", true, mirror = true) { Engine.dnd(it) },
+                    cell("hp", hpName, false, mirror = true) { Engine.opsiHp(me) }))
+                addView(row(
+                    cell("hdr", "HDR", true, mirror = true) { Engine.grafik(me, if (it) "Bagus Banget" else "Standar") },
+                    cell("pix", "Kotak", true, mirror = true) {
+                        val next = if (it) selectedPixelLevel.coerceAtLeast(1) else 0
+                        if (!Engine.applyGraphicsLevel(me, next)) {
+                            if (Engine.graphicsEnabled(me)) on.add("pix") else on.remove("pix")
+                            style("pix")
+                        } else {
+                            selectedPixelLevel = next
+                            refreshPixelLevelButtons()
+                        }
+                    }))
+                addView(txt("PIXEL TEXTURE • LEVEL", 8f, SILV, true).apply { setPadding(dp(2), dp(5), 0, dp(1)) })
+                addView(pixelLevelChooser())
+                addView(row(
+                    cell("rot", "Rotasi", true, mirror = true) { Engine.run("Kunci rotasi", "settings put system accelerometer_rotation ${if (it) 0 else 1}") },
+                    cell("shot", "Shot", false, mirror = true) { shot() }))
+                addView(row(
+                    cell("monitor", "Monitor", true, mirror = true) { showMonitor(it) },
+                    cell("auto", "Auto FPS", true, mirror = true) { FramePacer.setEnabled(me, it) }))
+                addView(row(
+                    cell("app", "Buka", false, mirror = true) { startActivity(Intent(me, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                    cell("file", "File", false, mirror = true) { openFiles() }))
+            }
+            quickScroll.addView(quickItems)
+            addView(quickScroll)
+        } else null
 
         Engine.listener = {
             res.text = Engine.log.value.take(160)
@@ -3857,11 +3938,20 @@ class FloatingService : Service() {
             (screen().height() * 0.8f).roundToInt(),
             (screen().height() - dp(56)).coerceAtLeast(dp(320))
         )
+        val wideLeftWidth = minOf(dp(238), (screen().width() / 2 - dp(30)).coerceAtLeast(dp(176)))
+        val wideRightWidth = minOf(dp(224), (screen().width() / 2 - dp(30)).coerceAtLeast(dp(166)))
         val pp = lp(0, 0).apply {
-            width = PW
+            width = if (wide) wideLeftWidth else PW
             height = panelHeight
-            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            flags = if (wide) flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                else flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         }
+        val rpp = if (wide) lp(0, 0).apply {
+            width = wideRightWidth
+            height = panelHeight
+            // Sentuhan di tengah layar harus diteruskan ke game, bukan menutup floating panel.
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        } else null
 
         fun placeHandle() {
             val scr = screen()
@@ -3871,32 +3961,55 @@ class FloatingService : Service() {
         }
         fun placePanel() {
             val scr = screen()
-            pp.width = PW
             pp.height = if (wide) panelHeight.coerceAtMost((scr.height() - dp(8)).coerceAtLeast(dp(200))) else minOf(panelHeight, (scr.height() - dp(24)).coerceAtLeast(dp(280)))
-            pp.x = if (rightSide) (scr.width() - HW - PW - dp(4)).coerceAtLeast(0) else HW + dp(4)
-            pp.y = (hl.y + HH / 2 - pp.height / 2).coerceIn(0, maxOf(0, scr.height() - pp.height))
-            if (body.isAttachedToWindow) wm.updateViewLayout(body, pp)
+            if (wide) {
+                pp.width = wideLeftWidth
+                pp.x = dp(5)
+                pp.y = dp(5)
+                rpp?.let { rightLp ->
+                    rightLp.width = wideRightWidth
+                    rightLp.height = pp.height
+                    rightLp.x = (scr.width() - wideRightWidth - dp(5)).coerceAtLeast(wideLeftWidth + dp(20))
+                    rightLp.y = dp(5)
+                    try { rightBody?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, rightLp) } } catch (_: Throwable) {}
+                }
+            } else {
+                pp.width = PW
+                pp.x = if (rightSide) (scr.width() - HW - PW - dp(4)).coerceAtLeast(0) else HW + dp(4)
+                pp.y = (hl.y + HH / 2 - pp.height / 2).coerceIn(0, maxOf(0, scr.height() - pp.height))
+            }
+            try { if (body.isAttachedToWindow) wm.updateViewLayout(body, pp) } catch (_: Throwable) {}
         }
         val fade = Runnable { if (!open) handle.animate().alpha(0.4f).setDuration(400).start() }
         fun scheduleFade() { h.removeCallbacks(fade); h.postDelayed(fade, 2500) }
         fun togglePanel() {
             open = !open
-            val dx0 = dp(28).toFloat() * (if (rightSide) 1 else -1)
+            val leftOffset = if (rightSide) -dp(28).toFloat() else dp(28).toFloat()
+            val rightOffset = -leftOffset
             if (open) {
                 externalVisible(false)
-                placeHandle(); placePanel(); body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = dx0
-                body.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
-                handle.animate().alpha(1f).setDuration(100).start()
+                placeHandle(); placePanel()
+                handle.visibility = View.GONE
+                body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = leftOffset
+                body.animate().alpha(1f).translationX(0f).setDuration(210).setInterpolator(DecelerateInterpolator()).start()
+                rightPanel?.let { side ->
+                    side.visibility = View.VISIBLE; side.alpha = 0f; side.translationX = rightOffset
+                    side.animate().alpha(1f).translationX(0f).setDuration(210).setInterpolator(DecelerateInterpolator()).start()
+                }
                 poll()
                 if (menyalaCurrentSection) { startMenyalaMotion(); refreshMenyalaData() }
             } else {
                 try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(body.windowToken, 0) } catch (_: Throwable) {}
                 panelInputFocus(false)
                 stopMenyalaMotion()
-                body.animate().alpha(0f).translationX(dx0).setDuration(150).withEndAction {
+                body.animate().alpha(0f).translationX(leftOffset).setDuration(155).withEndAction {
                     if (!open) body.visibility = View.GONE
                     syncExternalControls()
                 }.start()
+                rightPanel?.animate()?.alpha(0f)?.translationX(rightOffset)?.setDuration(155)?.withEndAction {
+                    if (!open) rightPanel?.visibility = View.GONE
+                }?.start()
+                handle.visibility = View.VISIBLE
                 scheduleFade()
             }
         }
@@ -3936,16 +4049,26 @@ class FloatingService : Service() {
             true
         }
         // tap di luar panel = tutup (abaikan kalau yang disentuh adalah handle)
-        body.setOnTouchListener { _, e ->
+        val outsideListener = View.OnTouchListener { _, e ->
             if (e.action == MotionEvent.ACTION_OUTSIDE) h.postDelayed({
                 if (open && SystemClock.uptimeMillis() - lastHandleDown > 400) togglePanel()
             }, 80)
             false
         }
+        if (!wide) body.setOnTouchListener(outsideListener)
 
         body.visibility = View.GONE
+        rightBody?.visibility = View.GONE
         skinHandle(); placeHandle(); placePanel()
-        wm.addView(body, pp); wm.addView(handle, hl)
+        wm.addView(body, pp)
+        if (rightBody != null && rpp != null) {
+            try {
+                wm.addView(rightBody, rpp)
+                rightPanel = rightBody
+                rightPanelLp = rpp
+            } catch (_: Throwable) { rightPanel = null; rightPanelLp = null }
+        }
+        wm.addView(handle, hl)
         bubble = handle; panel = body
         if (on.contains("vmouse")) ensurePointer()
         if (on.contains("cursor")) { ensureCursor(); syncCursorPosition(); refreshTouchFollow() }
@@ -3954,16 +4077,47 @@ class FloatingService : Service() {
         scheduleFade()
     }
 
+    /** Membuka pemilih file sistem Android (SAF), tanpa meminta izin akses semua file. */
+    private fun openFiles() {
+        if (open) closePanelAction?.invoke()
+        val filesApp = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_FILES)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(filesApp)
+        } catch (_: Throwable) {
+            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                startActivity(picker)
+            } catch (_: Throwable) {
+                try {
+                    startActivity(Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = "*/*"
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (_: Throwable) {
+                    Engine.say("Aplikasi File dan pemilih berkas tidak tersedia pada perangkat ini.")
+                }
+            }
+        }
+    }
+
     private fun shot() {
         if (!Engine.ready()) { Engine.say("Shizuku belum aktif, screenshot gagal."); return }
-        panel?.visibility = View.INVISIBLE; bubble?.visibility = View.INVISIBLE; pointer?.visibility = View.INVISIBLE
+        panel?.visibility = View.INVISIBLE; rightPanel?.visibility = View.INVISIBLE
+        bubble?.visibility = View.INVISIBLE; pointer?.visibility = View.INVISIBLE
         cursorOverlay?.visibility = View.INVISIBLE; monitorCard?.visibility = View.INVISIBLE
         h.postDelayed({
             thread {
                 val b = Engine.shot()
                 if (b != null && b.size > 1000) java.io.File(filesDir, "shot.png").writeBytes(b)
                 h.post {
-                    panel?.visibility = if (open) View.VISIBLE else View.GONE; bubble?.visibility = View.VISIBLE
+                    panel?.visibility = if (open) View.VISIBLE else View.GONE
+                    rightPanel?.visibility = if (open) View.VISIBLE else View.GONE
+                    bubble?.visibility = View.VISIBLE
                     pointer?.visibility = if (on.contains("vmouse")) View.VISIBLE else View.GONE
                     cursorOverlay?.visibility = if (on.contains("cursor")) View.VISIBLE else View.GONE
                     monitorCard?.visibility = if (monitorOpen) View.VISIBLE else View.GONE
@@ -3990,7 +4144,9 @@ class FloatingService : Service() {
         try { touchCalibrationOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
         TouchControlAccessibilityService.current?.releaseAll()
         try { toneGenerator?.release() } catch (_: Throwable) {}
-        bubble?.let { wm.removeView(it) }; panel?.let { wm.removeView(it) }
+        try { rightPanel?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { bubble?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { panel?.let { wm.removeView(it) } } catch (_: Throwable) {}
         super.onDestroy()
     }
 }
