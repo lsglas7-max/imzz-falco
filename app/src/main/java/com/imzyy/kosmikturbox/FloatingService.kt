@@ -156,6 +156,7 @@ class FloatingService : Service() {
     private var monitorCard: LinearLayout? = null
     private var monitorLp: WindowManager.LayoutParams? = null
     private var monitorOpen = false
+    private var wideSystemMonitorVisible = true
     private val monitorTexts = HashMap<String, TextView>()
     private var monitorIcon: ImageView? = null
     private var monitorIconPackage = ""
@@ -1771,6 +1772,25 @@ class FloatingService : Service() {
     }
 
     private fun showMonitor(show: Boolean) {
+        if (isWideNow()) {
+            wideSystemMonitorVisible = show
+            Engine.prefs(this).edit().putBoolean("system_monitor_panel_visible", show).apply()
+            if (show) {
+                if (open) {
+                    rightPanel?.let { side ->
+                        side.visibility = View.VISIBLE
+                        side.alpha = 0f
+                        side.translationX = dp(12).toFloat()
+                        side.animate().alpha(1f).translationX(0f).setDuration(180).setInterpolator(DecelerateInterpolator()).start()
+                    }
+                }
+            } else {
+                rightPanel?.animate()?.alpha(0f)?.translationX(dp(12).toFloat())?.setDuration(140)?.withEndAction {
+                    rightPanel?.visibility = View.GONE
+                }?.start()
+            }
+            return
+        }
         if (show) {
             if (monitorCard == null) createMonitorCard()
             monitorOpen = monitorCard != null
@@ -2239,7 +2259,10 @@ class FloatingService : Service() {
         }
         val action = { t.pop(); tap(t) }
         setOnClickListener { action() }
-        addView(t); addView(txt(label, 8.5f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
+        addView(t); addView(txt(label.uppercase(), 7.8f, DIM).apply {
+            gravity = Gravity.CENTER; maxLines = 2; minHeight = dp(22)
+            setPadding(dp(2), dp(2), dp(2), 0)
+        })
     }
 
     private fun sec(s: String) = txt("▍ $s", 8f, SILV, true).apply { setPadding(dp(2), dp(9), 0, dp(2)); letterSpacing = 0.12f }
@@ -2310,6 +2333,7 @@ class FloatingService : Service() {
         val availableDp = (screen().width() / density).roundToInt()
         val wide = isWideNow()
         builtWide = wide
+        wideSystemMonitorVisible = if (wide) Engine.prefs(this).getBoolean("system_monitor_panel_visible", true) else false
         val wantedWidth = if (wide) minOf(availableDp - 20, 900) else Engine.prefs(this).getInt("panel_width_dp", 216).coerceIn(200, 220)
         val PW = dp(minOf(wantedWidth, (availableDp - (if (wide) 20 else 36)).coerceAtLeast(180)))
         val HW = dp(Engine.prefs(this).getInt("handle_width_dp", 32).coerceIn(24, 48))
@@ -2378,7 +2402,8 @@ class FloatingService : Service() {
         if (Engine.prefs(this).getBoolean("vmouse_enabled", false)) on.add("vmouse")
         if (Engine.prefs(this).getBoolean("cursor_enabled", false)) on.add("cursor")
         if (Engine.prefs(this).getBoolean("pc_key_preview_enabled", true)) on.add("dock")
-        if (Engine.prefs(this).getBoolean("monitor_enabled", false)) on.add("monitor")
+        if (!wide && Engine.prefs(this).getBoolean("monitor_enabled", false)) on.add("monitor")
+        if (wide && wideSystemMonitorVisible) on.add("monitor")
 
         val allT = txt("OPTIMIZE SEMUA", 10f, Color.WHITE, true)
         val allBtn = LinearLayout(this).apply {
@@ -2777,11 +2802,11 @@ class FloatingService : Service() {
             }
             addView(row(pad, mouseButtons))
             addView(txt("Dari Imzyy: Cursor bisa aktif sendiri. Matikan tombol Mouse untuk mode cursor-only; gerakkan touchpad ini untuk menggeser kursor tanpa mengirim klik atau swipe ke game.", 7f, DIM).apply { maxLines = 3; setPadding(dp(2), dp(3), dp(2), 0) })
+            addView(sec("SCROLL • NAIK / TURUN"))
             addView(row(
-                chipCell("Scroll", "↑") { injectMouse("input mouse scroll $mouseX $mouseY --axis VSCROLL,2") },
-                chipCell("Scroll", "↓") { injectMouse("input mouse scroll $mouseX $mouseY --axis VSCROLL,-2") },
-                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) },
-                View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }))
+                chipCell("Scroll atas", "↑") { injectMouse("input mouse scroll $mouseX $mouseY --axis VSCROLL,2") },
+                chipCell("Scroll bawah", "↓") { injectMouse("input mouse scroll $mouseX $mouseY --axis VSCROLL,-2") }))
+            addView(sec("AKSI POINTER • TAP / DOUBLE / TAHAN"))
             addView(row(
                 chipCell("Mode klik", listOf("TAP", "DOUBLE", "TAHAN")[Engine.prefs(me).getInt("mouse_primary_action", 0).coerceIn(0, 2)]) { t ->
                     val next = (Engine.prefs(me).getInt("mouse_primary_action", 0) + 1) % 3
@@ -2793,7 +2818,9 @@ class FloatingService : Service() {
                     val current = Engine.prefs(me).getFloat("mouse_speed", 1f)
                     val next = speeds[(speeds.indexOf(current).coerceAtLeast(0) + 1) % speeds.size]
                     Engine.prefs(me).edit().putFloat("mouse_speed", next).apply(); t.text = "${next}x"
-                },
+                }))
+            addView(sec("INPUT & AUDIO TOMBOL"))
+            addView(row(
                 chipCell("Suara tombol", if (Engine.prefs(me).getBoolean("key_sounds_enabled", true)) "ON" else "OFF") { t ->
                     val next = !Engine.prefs(me).getBoolean("key_sounds_enabled", true)
                     Engine.prefs(me).edit().putBoolean("key_sounds_enabled", next).apply(); t.text = if (next) "ON" else "OFF"
@@ -2803,7 +2830,9 @@ class FloatingService : Service() {
                     Engine.prefs(me).edit().putInt("phys_kbd_mode", next).apply()
                     t.text = listOf("OFF", "GAME", "SEMUA")[next]
                     Engine.say(when (next) { 0 -> "Keyboard fisik: OFF"; 1 -> "Keyboard fisik: hanya mapping terikat game"; else -> "Keyboard fisik: semua mapping aktif di app mana pun" })
-                },
+                }))
+            addView(sec("TOMBOL LAYAR & PAPAN KEY"))
+            addView(row(
                 chipCell("Tombol layar", if (Engine.prefs(me).getInt("key_hold_style", 0) == 1) "TAHAN" else "TOGGLE") { t ->
                     val next = if (Engine.prefs(me).getInt("key_hold_style", 0) == 1) 0 else 1
                     Engine.prefs(me).edit().putInt("key_hold_style", next).apply()
@@ -2818,7 +2847,9 @@ class FloatingService : Service() {
                     t.text = if (next) "BEBAS" else "BAR"
                     externalBarSignature = ""; syncExternalControls()
                     Engine.say(if (next) "Papan tombol BEBAS • tiap tombol jadi jendela sendiri, tekan ATUR di strip untuk menggeser • gaya TAHAN aktif" else "Papan tombol BAR • semua tombol di satu bar geser")
-                },
+                }))
+            addView(sec("TAMPILAN TOMBOL"))
+            addView(row(
                 chipCell("Ukuran tombol", "${Engine.prefs(me).getInt("pad_size_dp", 54)} dp") { t ->
                     val sizes = listOf(40, 48, 54, 62, 70)
                     val cur = Engine.prefs(me).getInt("pad_size_dp", 54)
@@ -2831,11 +2862,23 @@ class FloatingService : Service() {
                     val levels = listOf(100, 85, 65, 45)
                     val cur = Engine.prefs(me).getInt("pad_alpha", 85)
                     val next = levels[(levels.indexOf(cur).let { if (it < 0) 1 else it } + 1) % levels.size]
-                    Engine.prefs(me).edit().putInt("pad_alpha", next).apply()
-                    t.text = "$next%"
+                    Engine.prefs(me).edit().putInt("pad_alpha", next).apply(); t.text = "$next%"
                     externalBarSignature = ""; syncExternalControls()
                 }))
+            addView(txt("TAP = klik sekali  •  DOUBLE = klik dua kali  •  TAHAN = tahan klik  •  SCROLL = gulir  •  KEY = input keyboard", 7.2f, LIGHT).apply {
+                maxLines = 4; setPadding(dp(3), dp(4), dp(3), dp(2))
+            })
+            addView(howTo("MOUSE • BACA MODE INPUT", listOf(
+                "TAP = klik satu kali. DOUBLE = klik dua kali. TAHAN = tahan klik sampai aksi dilepas.",
+                "SCROLL atas/bawah menggeser halaman atau daftar game. Speed Mouse mengubah kecepatan gerak pointer.",
+                "KEYBOARD fisik OFF = nonaktif, GAME = hanya mapping game aktif, SEMUA = mapping berlaku di aplikasi lain juga.",
+                "Tombol layar TOGGLE = ketuk untuk tahan/lepas. TAHAN = tombol bekerja hanya selama ditekan.",
+                "Papan tombol BEBAS membuat setiap tombol dapat dipindah sendiri; BAR menyatukan tombol dalam satu strip."
+            )))
             addView(anchoredSection("keys", "PC KEYS • CUSTOM GAME CONTROL"))
+            addView(txt("METODE INPUT: KEYBOARD EVENT • TOUCH TAP • TOUCH HOLD • JOYSTICK HOLD • TOUCH SWIPE", 7f, LIGHT, true).apply {
+                maxLines = 3; setPadding(dp(2), dp(3), dp(2), dp(3))
+            })
             addView(howTo("PC KEYS", listOf(
                 "Isi NAMA tombol dan KODE key. Contoh: SPACE, C+V, W.",
                 "Pilih metode: KEYBOARD EVENT (game yang menerima keyboard), TOUCH TAP, TOUCH HOLD, JOYSTICK HOLD (WASD), atau TOUCH SWIPE.",
@@ -2886,7 +2929,7 @@ class FloatingService : Service() {
             val touchModeHelp = txt(
                 "Dari Imzyy: untuk JOYSTICK, isi kode W=MAJU, A=KIRI, S=MUNDUR, D=KANAN (W+A untuk diagonal). Cukup kalibrasi SATU TITIK di tengah joystick; arah dihitung otomatis. Angka JARAK mengatur seberapa jauh joystick digeser. TOUCH TAP untuk ketuk, TOUCH HOLD untuk tahan tombol HUD, TOUCH SWIPE untuk geser. KEYBOARD EVENT hanya untuk game yang menerima keyboard. Colok keyboard fisik (USB/Bluetooth): tombol yang dimapping TAP/HOLD/JOYSTICK/SWIPE otomatis jalan, W/A/S/D fisik jadi joystick, tahan tombol = tahan layar. Atur lewat chip Keyboard fisik.",
                 6.9f, DIM
-            ).apply { maxLines = 4; setPadding(dp(2), dp(3), dp(2), dp(2)) }
+            ).apply { maxLines = 8; setPadding(dp(2), dp(3), dp(2), dp(2)) }
             val joystickDirectionHint = txt("W ↑ MAJU  •  A ← KIRI  •  S ↓ MUNDUR  •  D → KANAN", 7f, 0xFF9BE5AE.toInt(), true).apply {
                 gravity = Gravity.CENTER; setPadding(dp(2), dp(3), dp(2), dp(2)); visibility = View.GONE
             }
@@ -4126,7 +4169,8 @@ class FloatingService : Service() {
                 txt("✕", 13f, CY, true).apply { setPadding(dp(7), dp(2), dp(2), dp(2)); contentDescription = "Tutup panel"; setOnClickListener { if (open) closePanelAction?.invoke() } }
             ).apply { gravity = Gravity.CENTER_VERTICAL })
             if (wide) {
-                addView(row(gauge("fps", "GAME FPS", 120f, CY, 62), gauge("cpu", "CPU", 100f, GOLD, 62)).apply { setPadding(0, dp(5), 0, 0) })
+                // Panel kiri khusus kontrol dan navigasi Kosmik TurboX.
+                // Seluruh metrik perangkat dipindahkan ke panel System Monitor kanan.
                 addView(cosmicNav)
                 addView(sc)
             } else {
@@ -4149,17 +4193,28 @@ class FloatingService : Service() {
                 txt("SYSTEM MONITOR", 8.5f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f); letterSpacing = 0.08f },
                 txt("● LIVE", 7f, 0xFFFF6676.toInt(), true)
             ).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(1), dp(2), dp(4)) })
-            addView(row(gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt(), 62), gauge("bat", "BAT", 100f, Color.WHITE, 62)).apply { setPadding(0, dp(3), 0, 0) })
+            addView(txt("▍ REAL-TIME DEVICE METRICS", 7.3f, SILV, true).apply {
+                setPadding(dp(2), dp(4), 0, dp(1)); letterSpacing = 0.10f
+            })
+            addView(row(gauge("fps", "GAME FPS", 120f, CY, 58), gauge("cpu", "CPU", 100f, GOLD, 58)).apply { setPadding(0, dp(2), 0, 0) })
+            addView(row(gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt(), 58), gauge("bat", "BATTERY", 100f, Color.WHITE, 58)).apply { setPadding(0, dp(2), 0, 0) })
+            addView(txt("▍ PERFORMANCE STATUS", 7.3f, SILV, true).apply {
+                setPadding(dp(2), dp(5), 0, dp(1)); letterSpacing = 0.10f
+            })
             addView(row(stat("appfps", "APP FPS", Color.WHITE), stat("therm", "THERM", Color.WHITE),
-                stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(5), 0, 0) })
+                stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(2), 0, dp(1)) })
+            addView(txt("▍ PERFORMANCE PROFILE", 7.3f, SILV, true).apply {
+                setPadding(dp(2), dp(5), 0, dp(1)); letterSpacing = 0.10f
+            })
             addView(seg)
             addView(allBtn)
             addView(res)
-            addView(txt("▍ TOMBOL CEPAT", 8f, SILV, true).apply { setPadding(dp(2), dp(5), 0, dp(1)); letterSpacing = 0.12f })
+            addView(txt("▍ QUICK CONTROLS", 8f, SILV, true).apply { setPadding(dp(2), dp(6), 0, dp(1)); letterSpacing = 0.12f })
             val quickScroll = ScrollView(me).apply {
                 isVerticalScrollBarEnabled = false
                 overScrollMode = View.OVER_SCROLL_NEVER
-                layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+                layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(1) }
+                isFillViewport = false
             }
             val quickItems = LinearLayout(me).apply {
                 orientation = LinearLayout.VERTICAL
@@ -4190,10 +4245,7 @@ class FloatingService : Service() {
                     cell("rot", "Rotasi", true, mirror = true) { Engine.run("Kunci rotasi", "settings put system accelerometer_rotation ${if (it) 0 else 1}") },
                     cell("shot", "Shot", false, mirror = true) { shot() }))
                 addView(row(
-                    cell("monitor", "Monitor", true, mirror = true) { showMonitor(it) },
-                    cell("auto", "Auto FPS", true, mirror = true) { FramePacer.setEnabled(me, it) }))
-                addView(row(
-                    cell("app", "Buka", false, mirror = true) { startActivity(Intent(me, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                    cell("auto", "Auto FPS", true, mirror = true) { FramePacer.setEnabled(me, it) },
                     cell("file", "File", false, mirror = true) { openFiles() }))
             }
             quickScroll.addView(quickItems)
@@ -4231,16 +4283,21 @@ class FloatingService : Service() {
             (screen().height() * 0.72f).roundToInt(),
             (screen().height() - dp(72)).coerceAtLeast(dp(280))
         )
-        // Side rails scale with the actual landscape width. Keep a generous transparent
-        // center lane so the game remains visible and receives touch input.
+        // Two balanced, independent rails. Reserve a predictable touch-through game lane
+        // between Kosmik controls (left) and System Monitor (right).
         val centerReserveDp = when {
-            availableDp >= 900 -> 220
-            availableDp >= 700 -> 176
-            else -> 124
+            availableDp >= 1100 -> 280
+            availableDp >= 900 -> 250
+            availableDp >= 760 -> 220
+            availableDp >= 660 -> 176
+            else -> 136
         }
-        val maxSideDp = ((availableDp - centerReserveDp - 36) / 2).coerceAtLeast(138)
-        val wideLeftWidth = dp(minOf(maxSideDp, maxOf(156, (availableDp * 0.30f).roundToInt())))
-        val wideRightWidth = dp(minOf(maxSideDp, maxOf(152, (availableDp * 0.29f).roundToInt())))
+        val railGuttersDp = 40 // outer margins + gap between the panels
+        val railSpaceDp = (availableDp - centerReserveDp - railGuttersDp).coerceAtLeast(320)
+        val leftRailDp = (railSpaceDp * 0.49f).roundToInt().coerceIn(168, 330)
+        val rightRailDp = (railSpaceDp - leftRailDp).coerceIn(176, 340)
+        val wideLeftWidth = dp(leftRailDp)
+        val wideRightWidth = dp(rightRailDp)
         val pp = lp(0, 0).apply {
             width = if (wide) wideLeftWidth else PW
             height = panelHeight
@@ -4317,8 +4374,10 @@ class FloatingService : Service() {
                 body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = leftOffset
                 body.animate().alpha(1f).translationX(0f).setDuration(210).setInterpolator(DecelerateInterpolator()).start()
                 rightPanel?.let { side ->
-                    side.visibility = View.VISIBLE; side.alpha = 0f; side.translationX = rightOffset
-                    side.animate().alpha(1f).translationX(0f).setDuration(210).setInterpolator(DecelerateInterpolator()).start()
+                    if (wideSystemMonitorVisible) {
+                        side.visibility = View.VISIBLE; side.alpha = 0f; side.translationX = rightOffset
+                        side.animate().alpha(1f).translationX(0f).setDuration(210).setInterpolator(DecelerateInterpolator()).start()
+                    } else side.visibility = View.GONE
                 }
                 poll()
                 if (menyalaCurrentSection) { startMenyalaMotion(); refreshMenyalaData() }
@@ -4415,7 +4474,8 @@ class FloatingService : Service() {
         bubble = handle; panel = body
         if (on.contains("vmouse")) ensurePointer()
         if (on.contains("cursor")) { ensureCursor(); syncCursorPosition(); refreshTouchFollow() }
-        if (on.contains("monitor")) { createMonitorCard(); monitorOpen = monitorCard != null }
+        if (on.contains("monitor") && !wide) { createMonitorCard(); monitorOpen = monitorCard != null }
+        if (wide && !wideSystemMonitorVisible) rightBody?.visibility = View.GONE
         syncExternalControls()
         scheduleFade()
     }

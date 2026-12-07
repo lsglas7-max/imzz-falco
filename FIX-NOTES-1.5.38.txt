@@ -1,0 +1,16 @@
+KOSMIK TURBOX v1.5.38 — DISTINCT SYSTEM MONITOR RAIL + MOUSE INPUT MENU RESTORE
+
+Perubahan:
+- Landscape: panel kiri khusus Kosmik TurboX (navigasi dan menu aplikasi), tanpa gauge sistem yang menduplikasi monitor.
+- Landscape: panel kanan menjadi System Monitor khusus, berisi GAME FPS, CPU, GPU, BATTERY, APP FPS, thermal, mode, frame cap, profil performa, dan quick controls.
+- Metrik FPS/CPU dipindahkan dari rail Kosmik ke System Monitor.
+- System Monitor dapat ditampilkan/disembunyikan melalui tombol Monitor pada menu Tools kiri saat landscape.
+- Tombol Monitor tidak lagi membuat kartu overlay kedua di atas System Monitor kanan saat landscape.
+- Lebar panel kiri/kanan dihitung seimbang berdasarkan lebar layar dengan ruang tengah khusus agar game tetap terlihat dan menerima sentuhan.
+- Quick Controls pada monitor kanan diberi judul bagian dan scroll internal.
+- Mouse di portrait: pengaturan kontrol empat kolom diubah menjadi dua kolom agar Mode Klik, Speed Mouse, Suara Tombol, Keyboard Fisik, Tombol Layar, Papan Tombol, Ukuran, dan Transparan terbaca.
+- Ditambahkan kelompok pengaturan Mouse dan legenda TAP / DOUBLE / TAHAN / SCROLL / KEY yang selalu terlihat.
+- Penjelasan metode input PC Keys dibuat lebih mudah ditemukan dan tidak dipotong terlalu cepat.
+- Tidak mengubah autentikasi Owner, akun Member, Diamond, Audio Enhancer, File Center, Tools Pembantu, maupun logika optimasi.
+
+Build status: source-level changes only; assembleDebug tetap perlu diverifikasi melalui Android SDK/Gradle dan perangkat landscape sebenarnya.
