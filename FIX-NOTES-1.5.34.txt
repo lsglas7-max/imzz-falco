@@ -1,0 +1,23 @@
+KOSMIK TURBOX v1.5.34 — LOCAL OWNER MODE (NO CLOUDFLARE)
+
+OWNER / LOGIN
+- Removed Cloudflare Worker, D1, Wrangler, workers.dev URL, and remote Owner startup validation.
+- Owner username remains fixed as ImzyyOwnerX. The Owner password is entered privately during first local setup and is stored only as a salted PBKDF2-HMAC-SHA256 hash.
+- Owner setup is available once per app installation. If the Owner already exists locally, the setup/recovery screen verifies the existing password and logs in; it does not overwrite the password.
+- Existing v1.5.32 ImzyyOwner account migration to ImzyyOwnerX is preserved. Existing Owner credentials/profile are carried forward when the new username is not already occupied.
+- Owner password changes verify the current local password before storing a new salted PBKDF2 hash.
+- Login, registration, Owner setup, app startup, and Owner password changes no longer require internet or a backend.
+
+LIMITATION / HONEST SECURITY NOTE
+- Local-only Owner is unique only inside this app installation's private storage. A separate installation or another phone has separate local storage and can perform its own first Owner setup.
+- Without a server or another shared trusted authority, the app cannot globally reserve one Owner username across all phones. Local data can also be removed by clearing app data or bypassed on a modified/rooted device.
+- Do not embed the Owner password in source/APK. Set it privately on the intended Owner installation. Use this mode for personal/local management, not as tamper-proof public licensing.
+
+PRESERVED
+- Existing account store and PBKDF2 password hashing.
+- Free User registration, account expiry, Diamond balance, purchases, profile photos, daily/playtime rewards.
+- Owner member creation, local Diamond adjustment, Owner tools, Audio Enhancer, FPS monitor, File Center, Tools Pembantu, and Floating Window.
+
+VERSION
+- versionName: 1.5.34
+- versionCode: 39

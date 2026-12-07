@@ -163,8 +163,12 @@ object FramePacer {
 
     fun setEnabled(context: Context, enabled: Boolean) {
         lowSamples = 0
-        Engine.prefs(context).edit().putBoolean("auto_frame", enabled).apply()
+        Engine.prefs(context).edit()
+            .putBoolean("auto_frame", enabled)
+            .apply()
         if (enabled) {
+            // Auto Frame and a fixed manual cap are mutually exclusive.
+            Engine.prefs(context).edit().putBoolean("manual_frame_cap_enabled", false).apply()
             val cap = maximumCap(context)
             Engine.prefs(context).edit().putInt("auto_frame_cap", cap).apply()
             val selected = Engine.pkg(context)
@@ -179,6 +183,36 @@ object FramePacer {
     }
 
     fun isEnabled(context: Context) = Engine.prefs(context).getBoolean("auto_frame", false)
+
+    /** Applies a fixed maximum cap; it does not dynamically lower the requested cap. */
+    fun setManualCap(context: Context, requestedCap: Int): String {
+        if (!Engine.ready()) return "Shizuku belum aktif atau izinnya belum diberikan."
+        val gamePackage = Engine.pkg(context)
+        if (!gamePackage.matches(Regex("[A-Za-z0-9_.]+"))) return "Pilih game yang valid pada tab Game terlebih dahulu."
+        val refreshHz = try {
+            context.getSystemService(WindowManager::class.java)?.defaultDisplay?.refreshRate?.roundToInt() ?: 60
+        } catch (_: Throwable) { 60 }
+        val cap = minOf(requestedCap.coerceIn(30, 120), refreshHz.coerceIn(30, 120))
+        lowSamples = 0
+        Engine.prefs(context).edit()
+            .putBoolean("auto_frame", false)
+            .putBoolean("manual_frame_cap_enabled", true)
+            .putInt("manual_frame_cap", cap)
+            .putString("auto_frame_pkg", gamePackage)
+            .apply()
+        Engine.run("Frame limit maksimum $cap FPS", "cmd game set --mode performance --downscale 1.0 --fps $cap $gamePackage")
+        return "Permintaan limit maksimum $cap FPS dikirim untuk $gamePackage. FPS aktual tetap mengikuti kemampuan HP dan game."
+    }
+
+    fun clearManualCap(context: Context): String {
+        Engine.prefs(context).edit().putBoolean("manual_frame_cap_enabled", false).apply()
+        val gamePackage = Engine.pkg(context)
+        if (gamePackage.isNotBlank()) {
+            val mode = Engine.modes[Engine.prefs(context).getInt("mode", 1).coerceIn(0, Engine.modes.lastIndex)]
+            Engine.applyMode(context, mode)
+        }
+        return "Limit manual dihapus; profil mode yang dipilih dipulihkan."
+    }
 
     fun onSample(context: Context, gamePackage: String, fps: Int): String? {
         if (!isEnabled(context) || fps <= 0 || gamePackage.isBlank()) return null

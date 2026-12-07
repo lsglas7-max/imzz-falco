@@ -224,7 +224,12 @@ echo "CACHE|§B|§A"
     private fun modeCmd(c: Context, m: Mode): String {
         val p = pkg(c)
         var cmd = "settings put global low_power 0\n"
-        if (p.isNotBlank()) cmd += "cmd game set --mode ${m.gm} --downscale ${m.scale} --fps ${m.fps} $p\n"
+        if (p.isNotBlank()) {
+            val manualCap = prefs(c).getInt("manual_frame_cap", 0)
+            val useManualCap = prefs(c).getBoolean("manual_frame_cap_enabled", false) && manualCap in 30..120
+            val fpsCap = if (useManualCap) manualCap else m.fps
+            cmd += "cmd game set --mode ${m.gm} --downscale ${m.scale} --fps $fpsCap $p\n"
+        }
         return cmd + m.extra
     }
 

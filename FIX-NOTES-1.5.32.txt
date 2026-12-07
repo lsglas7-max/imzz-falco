@@ -1,0 +1,24 @@
+KOSMIK TURBOX v1.5.32 – OWNER BOOTSTRAP, ROLE GATING & FPS OSD CONTROL
+
+Owner / Free User:
+- Owner bootstrap screen hanya menerima identitas Owner utama yang telah ditetapkan dan verifikasi password bootstrap berbasis PBKDF2 salted hash; plaintext password tidak ditanam pada source.
+- Setup Owner hanya satu kali per instalasi/data lokal. Akun Owner lama dengan username lain diturunkan menjadi Free User saat migrasi lokal agar hanya akun Owner utama yang dikenali.
+- Role otomatis ditentukan dari data akun tersimpan: Owner utama memperoleh Owner Menu; akun lainnya ditandai Free User dan tidak memperoleh Owner Console.
+- Free User tetap dapat register dan Owner dapat membuat akun member, mengatur masa aktif serta Diamond.
+- Akses dan data akun tetap local-only pada perangkat; ini bukan autentikasi global/server. Hash/verifier dalam APK tetap dapat dianalisis, sehingga validasi Owner untuk distribusi publik membutuhkan backend.
+- Setup bootstrap lokal bukan mekanisme yang aman untuk menjamin hanya satu pemilik di semua instalasi atau mencegah APK dimodifikasi.
+
+FPS Monitor:
+- Ditambahkan angka visual random dengan rentang minimum/maksimum 1–1000 FPS, diperbarui berkala pada overlay.
+- Mode angka tetap tetap tersedia. Keduanya hanya tampilan visual dan bukan FPS game aktual.
+- Ditambahkan frame-rate limiter terpisah untuk package game yang dipilih, melalui `cmd game set` dan Shizuku.
+- Manual cap menonaktifkan Auto Frame dinamis dan dipertahankan ketika mode performa diganti, sampai tombol Reset Limit ditekan.
+- Batas maksimum disesuaikan dengan refresh rate layar perangkat (maksimum 120 pada implementasi ini).
+- Limiter adalah plafon maksimum, bukan peningkat FPS. FPS aktual dapat berada di bawah cap berdasarkan kemampuan perangkat/game; tidak ada jaminan FPS tidak turun.
+
+Pemeriksaan:
+- Perubahan source Kotlin/Compose, sintaks, dan XML perlu divalidasi melalui GitHub Actions Android Gradle build.
+- Build APK penuh tidak dijalankan dalam lingkungan pembuatan ZIP ini.
+
+Version: 1.5.32
+Version Code: 37

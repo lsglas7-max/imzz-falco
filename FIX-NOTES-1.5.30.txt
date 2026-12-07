@@ -1,0 +1,22 @@
+KOSMIK TURBOX v1.5.30 – MONOCHROME ACCESS, AUDIO ENHANCER & FPS OSD
+
+Perubahan:
+- Login, Register, Owner Setup, kartu akun, dan Owner Console memakai palet hitam/grafit/putih/perak; aksen ungu dan pink di layar autentikasi dihilangkan.
+- Tipografi heading diperkuat dengan keluarga Poppins Bold dan Rajdhani tebal untuk detail.
+- Pesan kegagalan login menampilkan info akses Owner dan pintasan WhatsApp Admin dengan teks pembelian akses.
+- Owner Console menambahkan pengaturan Diamond berdasarkan username target dan jumlah bebas (dibatasi 1–1.000.000 per operasi), serta penggantian password Owner.
+- Tools Hub menambahkan Audio Enhancer dan PC-style FPS Monitor.
+- Audio Enhancer mencoba Android global AudioEffect (Equalizer, BassBoost, Virtualizer, LoudnessEnhancer) jika ROM/perangkat mengizinkan. Ada preset Game, Music, Vocal, Bass, dan Harian. Catatan: efek insert pada global output mix melalui session 0 deprecated di Android API; bukan metode yang dijamin didukung semua perangkat.
+- Member mendapatkan Basic Sound. Audio Pro dapat dibuka sekali per akun dengan 100 Diamond; Owner mendapat akses penuh.
+- Free tier dibatasi untuk bass/vocal; engine juga memaksa batas tersebut agar preset tidak melewati limit.
+- FPS OSD dapat ditampilkan sebagai overlay transparan tidak-interaktif di kanan atas. Nilai dapat diset 1–1000 dan secara eksplisit bersifat visual/simulasi, bukan pengukuran FPS game.
+- FPS Monitor tersedia untuk akun Member/Free dan Owner.
+- AndroidManifest menambahkan MODIFY_AUDIO_SETTINGS serta service foreground specialUse untuk FPS OSD.
+- versionCode 35, versionName 1.5.30.
+
+Batasan:
+- Audio effect global session 0 tidak didukung oleh semua vendor/ROM/headset. Status UI melaporkan efek mana yang berhasil dibuat; hasil bass/volume juga dibatasi perangkat dan proteksi output.
+- FPS angka 1–1000 adalah overlay visual yang dipilih user, bukan FPS aktual. Jangan gunakan sebagai pembuktian performa.
+- Akun, Diamond, role, pembelian Audio Pro, dan Owner Console masih lokal di perangkat. Klaim Owner sekali per instalasi tidak dapat dijamin lintas perangkat/instalasi tanpa backend autentikasi terpusat.
+- Password Owner yang dibagikan di chat tidak disematkan ke source/APK. Gunakan password baru pada Setup Owner pertama kali.
+- Build APK penuh perlu diverifikasi dengan Android SDK/Gradle di GitHub Actions.

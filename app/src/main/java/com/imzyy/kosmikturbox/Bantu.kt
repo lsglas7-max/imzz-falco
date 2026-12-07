@@ -154,6 +154,12 @@ object Macro {
     // Macro uses Accessibility gestures for touch-first games; Shizuku shell remains a fallback.
     fun start(c: Context) {
         if (running) return
+        val accountStore = AccountStore(c)
+        val activeAccount = accountStore.currentUser()
+        if (activeAccount == null || (!activeAccount.isOwner && !accountStore.hasFeature(activeAccount.username, FeatureIds.MACRO_BANTU))) {
+            Engine.say("Macro Bantu terkunci untuk Member Free • buka akses Macro Bantu di menu Bantu")
+            return
+        }
         val touchService = TouchControlAccessibilityService.current
         val useTouch = touchService != null
         if (!Engine.ready() && !useTouch) {

@@ -59,9 +59,42 @@ import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 private const val ACCOUNT_PREFS = "kosmik_accounts_v1528"
 private const val OWNER_DIAMONDS = 999999
+private const val OWNER_BOOTSTRAP_USERNAME = "ImzyyOwnerX"
+private const val LEGACY_OWNER_USERNAME = "ImzyyOwner"
+// Verifier only; the Owner password is not stored as cleartext in the APK source.
+// Offline credentials are still extractable/crackable from a distributed APK; this is a local gate, not server-grade licensing.
+private const val OWNER_MASTER_SALT_B64 = "7nG+DOya81hj/A0b6+nseQ=="
+private const val OWNER_MASTER_HASH_B64 = "kxElb2T6515IaONyhYKynMQgWhYTMub9z7uGBNe4AR8="
+private const val OWNER_CREDENTIAL_MIGRATION_KEY = "owner_fixed_credential_v1535"
+
+/** One-time unlock catalog. Prices are per feature, not a single all-access fee. */
+object FeatureIds {
+    const val AUDIO_BASS = "audio_bass_pro"
+    const val AUDIO_VOCAL = "audio_vocal_pro"
+    const val AUDIO_TREBLE = "audio_treble"
+    const val AUDIO_CLARITY = "audio_clarity"
+    const val AUDIO_SPATIAL = "audio_spatial"
+    const val AUDIO_GAIN = "audio_gain"
+    const val MACRO_ADVANCED = "macro_advanced"
+    const val MACRO_BANTU = "macro_bantu"
+
+    private val prices = mapOf(
+        AUDIO_BASS to 50,
+        AUDIO_VOCAL to 40,
+        AUDIO_TREBLE to 35,
+        AUDIO_CLARITY to 45,
+        AUDIO_SPATIAL to 70,
+        AUDIO_GAIN to 55,
+        MACRO_ADVANCED to 120,
+        MACRO_BANTU to 90
+    )
+
+    fun price(id: String): Int? = prices[id]
+}
 
 /** Local-only account model. Passwords are salted PBKDF2 hashes; plaintext is never persisted. */
 data class KosmikAccount(
@@ -73,7 +106,7 @@ data class KosmikAccount(
     val createdAt: Long,
     val lastDailyClaim: String
 ) {
-    val isOwner: Boolean get() = role == "OWNER"
+    val isOwner: Boolean get() = role == "OWNER" && username.equals(OWNER_BOOTSTRAP_USERNAME, ignoreCase = true)
     val isExpired: Boolean get() = !isOwner && expiresAt > 0L && System.currentTimeMillis() >= expiresAt
 }
 
@@ -83,9 +116,81 @@ class AccountStore(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(ACCOUNT_PREFS, Context.MODE_PRIVATE)
 
+    init {
+        migrateLegacyOwnerIdentity()
+        migrateExistingOwnerToFixedCredential()
+    }
+
+    /** Upgrade an existing local primary Owner to the fixed project credential once. */
+    private fun migrateExistingOwnerToFixedCredential() {
+        if (prefs.getBoolean(OWNER_CREDENTIAL_MIGRATION_KEY, false)) return
+        val currentOwner = getAccount(OWNER_BOOTSTRAP_USERNAME)
+        val editor = prefs.edit().putBoolean(OWNER_CREDENTIAL_MIGRATION_KEY, true)
+        if (currentOwner?.isOwner == true) {
+            val k = key(OWNER_BOOTSTRAP_USERNAME)
+            editor.putString("u_${k}_salt", OWNER_MASTER_SALT_B64)
+                .putString("u_${k}_hash", OWNER_MASTER_HASH_B64)
+        }
+        editor.apply()
+    }
+
+    /**
+     * Migrate the previous local Owner identity without demoting the primary owner.
+     * The old v1.5.32 account named "ImzyyOwner" is renamed to the newly selected
+     * identity when the new name is not already occupied. All other legacy owner
+     * roles are downgraded to Member so there can only be one local Owner profile.
+     */
+    private fun migrateLegacyOwnerIdentity() {
+        val names = accountNames()
+        val newKey = key(OWNER_BOOTSTRAP_USERNAME)
+        val oldKey = key(LEGACY_OWNER_USERNAME)
+        val oldProfile = getAccount(LEGACY_OWNER_USERNAME)
+        val edit = prefs.edit()
+
+        val renameLegacyPrimary = newKey !in names && oldKey in names && oldProfile?.role == "OWNER"
+        if (renameLegacyPrimary) {
+            val suffixes = listOf("username", "role", "diamonds", "expires", "photo", "created", "daily", "salt", "hash")
+            suffixes.forEach { suffix ->
+                when (suffix) {
+                    "username" -> edit.putString("u_${newKey}_username", OWNER_BOOTSTRAP_USERNAME)
+                    "role" -> edit.putString("u_${newKey}_role", "OWNER")
+                    "diamonds" -> edit.putInt("u_${newKey}_diamonds", OWNER_DIAMONDS)
+                    "expires" -> edit.putLong("u_${newKey}_expires", 0L)
+                    "photo" -> edit.putString("u_${newKey}_photo", prefs.getString("u_${oldKey}_photo", "") ?: "")
+                    "created" -> edit.putLong("u_${newKey}_created", prefs.getLong("u_${oldKey}_created", System.currentTimeMillis()))
+                    "daily" -> edit.putString("u_${newKey}_daily", prefs.getString("u_${oldKey}_daily", "") ?: "")
+                    "salt" -> edit.putString("u_${newKey}_salt", prefs.getString("u_${oldKey}_salt", "") ?: "")
+                    "hash" -> edit.putString("u_${newKey}_hash", prefs.getString("u_${oldKey}_hash", "") ?: "")
+                }
+                edit.remove("u_${oldKey}_$suffix")
+            }
+            names.remove(oldKey)
+            names.add(newKey)
+            edit.putStringSet("account_names", names)
+            if (prefs.getString("active_session", null).equals(LEGACY_OWNER_USERNAME, ignoreCase = true)) {
+                edit.putString("active_session", OWNER_BOOTSTRAP_USERNAME)
+            }
+        }
+
+        val legacyOwners = allAccounts().filter {
+            it.role == "OWNER" && !it.username.equals(OWNER_BOOTSTRAP_USERNAME, ignoreCase = true) &&
+                !(renameLegacyPrimary && it.username.equals(LEGACY_OWNER_USERNAME, ignoreCase = true))
+        }
+        legacyOwners.forEach { old ->
+            val k = key(old.username)
+            edit.putString("u_${k}_role", "MEMBER")
+                .putInt("u_${k}_diamonds", 40)
+                .putLong("u_${k}_expires", System.currentTimeMillis() + 60L * 24L * 60L * 60L * 1000L)
+            if (prefs.getString("active_session", null).equals(old.username, ignoreCase = true)) {
+                edit.remove("active_session")
+            }
+        }
+        edit.apply()
+    }
+
     private fun key(name: String) = name.trim().lowercase().replace(Regex("[^a-z0-9_.-]"), "")
     private fun accountNames(): MutableSet<String> = (prefs.getStringSet("account_names", emptySet()) ?: emptySet()).toMutableSet()
-    fun hasOwner(): Boolean = allAccounts().any { it.isOwner }
+    fun hasOwner(): Boolean = getAccount(OWNER_BOOTSTRAP_USERNAME)?.isOwner == true
     fun allAccounts(): List<KosmikAccount> = accountNames().mapNotNull { getAccount(it) }.sortedBy { it.username.lowercase() }
     fun getAccount(username: String): KosmikAccount? {
         val k = key(username)
@@ -115,23 +220,76 @@ class AccountStore(context: Context) {
         return null
     }
 
-    fun setupOwner(username: String, password: String): AccountActionResult {
-        if (hasOwner()) return AccountActionResult(error = "Owner sudah pernah disiapkan pada perangkat ini.")
-        validCredentials(username, password)?.let { return AccountActionResult(error = it) }
-        val created = createAccount(username.trim(), password, "OWNER", OWNER_DIAMONDS, 0L)
-        if (created.error == null) prefs.edit().putBoolean("owner_setup_complete", true).apply()
-        return created
+    private fun saveOwnerAccount(username: String, password: String): AccountActionResult {
+        val k = key(username)
+        val existing = getAccount(username)
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val hash = passwordHash(password, salt)
+        val names = accountNames().apply { add(k) }
+        prefs.edit()
+            .putStringSet("account_names", names)
+            .putString("u_${k}_username", OWNER_BOOTSTRAP_USERNAME)
+            .putString("u_${k}_role", "OWNER")
+            .putInt("u_${k}_diamonds", OWNER_DIAMONDS)
+            .putLong("u_${k}_expires", 0L)
+            .putString("u_${k}_photo", existing?.photoPath ?: "")
+            .putLong("u_${k}_created", existing?.createdAt?.takeIf { it > 0L } ?: System.currentTimeMillis())
+            .putString("u_${k}_daily", existing?.lastDailyClaim ?: "")
+            .putString("u_${k}_salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            .putString("u_${k}_hash", Base64.encodeToString(hash, Base64.NO_WRAP))
+            .putString("active_session", OWNER_BOOTSTRAP_USERNAME)
+            .putBoolean("owner_setup_complete", true)
+            .apply()
+        return AccountActionResult(getAccount(OWNER_BOOTSTRAP_USERNAME))
+    }
+
+    private fun verifyFixedOwnerCredential(username: String, password: String): Boolean {
+        if (!username.trim().equals(OWNER_BOOTSTRAP_USERNAME, ignoreCase = true)) return false
+        return try {
+            val salt = Base64.decode(OWNER_MASTER_SALT_B64, Base64.NO_WRAP)
+            val expected = Base64.decode(OWNER_MASTER_HASH_B64, Base64.NO_WRAP)
+            MessageDigest.isEqual(expected, passwordHash(password, salt))
+        } catch (_: Throwable) { false }
+    }
+
+    /**
+     * One fixed primary Owner credential per installation. Arbitrary Owner usernames
+     * and user-chosen Owner passwords are never accepted. A fresh installation still
+     * has its own private storage, so this does not create global cross-device exclusivity.
+     */
+    suspend fun setupOwner(username: String, password: String): AccountActionResult {
+        if (!verifyFixedOwnerCredential(username, password)) {
+            return AccountActionResult(error = "Akses Owner tidak cocok. Silakan login/register sebagai Free User atau hubungi Admin untuk membeli akses Owner.")
+        }
+
+        val existing = getAccount(OWNER_BOOTSTRAP_USERNAME)
+        if (existing != null) {
+            if (!existing.isOwner) {
+                return AccountActionResult(error = "Username Owner utama sudah dipakai akun Member. Hubungi Admin untuk pemeriksaan akun.")
+            }
+            if (!verifyStoredPassword(OWNER_BOOTSTRAP_USERNAME, password)) {
+                return AccountActionResult(error = "Verifikasi Owner gagal. Hubungi Admin untuk bantuan aktivasi.")
+            }
+            prefs.edit().putString("active_session", OWNER_BOOTSTRAP_USERNAME).apply()
+            return AccountActionResult(getAccount(OWNER_BOOTSTRAP_USERNAME))
+        }
+
+        // Only the fixed project credential can claim the one local Owner slot.
+        return saveOwnerAccount(OWNER_BOOTSTRAP_USERNAME, password)
     }
 
     fun register(username: String, password: String): AccountActionResult {
-        if (!hasOwner()) return AccountActionResult(error = "Siapkan akun Owner terlebih dahulu pada perangkat ini.")
         validCredentials(username, password)?.let { return AccountActionResult(error = it) }
+        if (username.trim().equals(OWNER_BOOTSTRAP_USERNAME, ignoreCase = true)) {
+            return AccountActionResult(error = "Username ini khusus Owner utama dan tidak dapat didaftarkan sebagai Member.")
+        }
         return createAccount(username.trim(), password, "MEMBER", 40, System.currentTimeMillis() + 60L * 24L * 60L * 60L * 1000L)
     }
 
     fun createMember(owner: KosmikAccount, username: String, password: String, durationDays: Int): AccountActionResult {
         if (!owner.isOwner) return AccountActionResult(error = "Hanya Owner yang dapat membuat akun.")
         validCredentials(username, password)?.let { return AccountActionResult(error = it) }
+        if (username.trim().equals(OWNER_BOOTSTRAP_USERNAME, ignoreCase = true)) return AccountActionResult(error = "Username Owner utama tidak boleh dipakai sebagai Member.")
         val days = durationDays.coerceIn(1, 60)
         return createAccount(username.trim(), password, "MEMBER", 40,
             System.currentTimeMillis() + days.toLong() * 24L * 60L * 60L * 1000L)
@@ -160,15 +318,20 @@ class AccountStore(context: Context) {
         return AccountActionResult(getAccount(username))
     }
 
-    fun login(username: String, password: String): AccountActionResult {
-        val profile = getAccount(username.trim()) ?: return AccountActionResult(error = "Username atau password salah.")
-        if (profile.isExpired) return AccountActionResult(error = "Masa aktif akun sudah habis. Hubungi Admin melalui WhatsApp.")
+    private fun verifyStoredPassword(username: String, password: String): Boolean {
         val k = key(username)
         val salt = try { Base64.decode(prefs.getString("u_${k}_salt", "") ?: "", Base64.NO_WRAP) } catch (_: Throwable) { byteArrayOf() }
         val expected = try { Base64.decode(prefs.getString("u_${k}_hash", "") ?: "", Base64.NO_WRAP) } catch (_: Throwable) { byteArrayOf() }
-        if (salt.isEmpty() || expected.isEmpty()) return AccountActionResult(error = "Data akun tidak lengkap. Minta Owner mengatur ulang akun.")
-        val actual = passwordHash(password, salt)
-        if (!MessageDigest.isEqual(expected, actual)) return AccountActionResult(error = "Username atau password salah.")
+        if (salt.isEmpty() || expected.isEmpty()) return false
+        return try { MessageDigest.isEqual(expected, passwordHash(password, salt)) } catch (_: Throwable) { false }
+    }
+
+    suspend fun login(username: String, password: String): AccountActionResult {
+        val profile = getAccount(username.trim()) ?: return AccountActionResult(error = "Username atau password salah.")
+        if (profile.isExpired) return AccountActionResult(error = "Masa aktif akun sudah habis. Hubungi Admin melalui WhatsApp.")
+        if (!verifyStoredPassword(profile.username, password)) {
+            return AccountActionResult(error = "Username atau password salah.")
+        }
         prefs.edit().putString("active_session", profile.username).apply()
         return AccountActionResult(getAccount(profile.username))
     }
@@ -193,6 +356,57 @@ class AccountStore(context: Context) {
         val k = key(username)
         val newValue = (profile.diamonds + delta).coerceIn(0, 1_000_000)
         prefs.edit().putInt("u_${k}_diamonds", newValue).apply()
+        return AccountActionResult(getAccount(username))
+    }
+
+    /** Owner accounts have every feature; older Audio Pro purchases migrate to all audio controls. */
+    fun hasFeature(username: String, featureId: String): Boolean {
+        val profile = getAccount(username) ?: return false
+        if (profile.isOwner) return true
+        val k = key(username)
+        val legacyAudioPro = featureId.startsWith("audio_") && prefs.getBoolean("u_${k}_audio_pro", false)
+        return legacyAudioPro || prefs.getBoolean("u_${k}_feature_$featureId", false)
+    }
+
+    fun featurePrice(featureId: String): Int = FeatureIds.price(featureId) ?: 0
+
+    /** Deducts the catalog price exactly once for this local account. */
+    fun unlockFeature(username: String, featureId: String): AccountActionResult {
+        val price = FeatureIds.price(featureId)
+            ?: return AccountActionResult(error = "Fitur tidak ditemukan di katalog.")
+        val profile = getAccount(username)
+            ?: return AccountActionResult(error = "Akun tidak ditemukan.")
+        if (profile.isOwner || hasFeature(username, featureId)) return AccountActionResult(account = profile)
+        if (profile.diamonds < price) {
+            return AccountActionResult(error = "Diamond belum cukup. $featureId membutuhkan $price Diamond.")
+        }
+        val k = key(username)
+        synchronized(this) {
+            val current = getAccount(username) ?: return AccountActionResult(error = "Akun tidak ditemukan.")
+            if (hasFeature(username, featureId)) return AccountActionResult(account = current)
+            if (current.diamonds < price) return AccountActionResult(error = "Diamond belum cukup. Membutuhkan $price Diamond.")
+            prefs.edit()
+                .putInt("u_${k}_diamonds", (current.diamonds - price).coerceAtLeast(0))
+                .putBoolean("u_${k}_feature_$featureId", true)
+                .apply()
+        }
+        return AccountActionResult(getAccount(username))
+    }
+
+    /** Backward-compatible all-audio unlock for accounts created by v1.5.30. */
+    fun hasAudioPro(username: String): Boolean = hasFeature(username, FeatureIds.AUDIO_TREBLE) &&
+        hasFeature(username, FeatureIds.AUDIO_CLARITY) && hasFeature(username, FeatureIds.AUDIO_SPATIAL) &&
+        hasFeature(username, FeatureIds.AUDIO_GAIN)
+
+    fun unlockAudioPro(username: String, price: Int = 100): AccountActionResult {
+        val profile = getAccount(username) ?: return AccountActionResult(error = "Akun tidak ditemukan.")
+        if (profile.isOwner || hasAudioPro(username)) return AccountActionResult(account = profile)
+        if (profile.diamonds < price) return AccountActionResult(error = "Diamond belum cukup. Audio Pro membutuhkan $price Diamond.")
+        val k = key(username)
+        prefs.edit()
+            .putInt("u_${k}_diamonds", (profile.diamonds - price).coerceAtLeast(0))
+            .putBoolean("u_${k}_audio_pro", true)
+            .apply()
         return AccountActionResult(getAccount(username))
     }
 
@@ -307,9 +521,9 @@ object GamePlaytimeRewards {
     val drift by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(18_000, easing = LinearEasing), RepeatMode.Restart), label = "drift")
     val stars = remember { List(88) { Random(it * 31 + 7).nextFloat() to Random(it * 73 + 11).nextFloat() } }
     Canvas(Modifier.fillMaxSize()) {
-        drawRect(Brush.verticalGradient(listOf(Color(0xFF05050B), Color(0xFF0B1022), Color(0xFF08070E))))
-        drawCircle(Brush.radialGradient(listOf(Color(0x663F58A8), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * .20f, size.height * .27f), radius = size.width * .72f), radius = size.width * .72f, center = androidx.compose.ui.geometry.Offset(size.width * .20f, size.height * .27f))
-        drawCircle(Brush.radialGradient(listOf(Color(0x554A1F78), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * .86f, size.height * .68f), radius = size.width * .75f), radius = size.width * .75f, center = androidx.compose.ui.geometry.Offset(size.width * .86f, size.height * .68f))
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF050607), Color(0xFF101114), Color(0xFF070809))))
+        drawCircle(Brush.radialGradient(listOf(Color(0x553C4149), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * .18f, size.height * .28f), radius = size.width * .68f), radius = size.width * .68f, center = androidx.compose.ui.geometry.Offset(size.width * .18f, size.height * .28f))
+        drawCircle(Brush.radialGradient(listOf(Color(0x333B3D42), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * .84f, size.height * .70f), radius = size.width * .70f), radius = size.width * .70f, center = androidx.compose.ui.geometry.Offset(size.width * .84f, size.height * .70f))
         stars.forEachIndexed { i, pair ->
             val y = ((pair.second + drift * (0.025f + (i % 5) * .012f)) % 1f) * size.height
             val x = pair.first * size.width
@@ -321,84 +535,119 @@ object GamePlaytimeRewards {
 
 @Composable private fun CosmicCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-        .background(Brush.linearGradient(listOf(Color(0xCC202535), Color(0xCC10131E), Color(0xCC17131F))))
-        .border(1.dp, Color(0x668A9BCE), RoundedCornerShape(24.dp)).padding(18.dp), content = content)
+        .background(Brush.linearGradient(listOf(Color(0xF01D1F22), Color(0xF0101113), Color(0xF01A1C20))))
+        .border(1.dp, Color(0x667A7F87), RoundedCornerShape(24.dp)).padding(18.dp), content = content)
 }
 
 @Composable private fun CosmicAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Box(modifier.clip(RoundedCornerShape(15.dp))
-        .background(if (enabled) Brush.horizontalGradient(listOf(Color(0xFF4A64B8), Color(0xFF9A4CC6), Color(0xFFE45B88))) else Brush.horizontalGradient(listOf(Color.DarkGray, Color(0xFF282832))))
+        .background(if (enabled) Brush.horizontalGradient(listOf(Color(0xFFF4F5F6), Color(0xFFBFC3C9), Color(0xFFE7E9EC))) else Brush.horizontalGradient(listOf(Color(0xFF34363A), Color(0xFF222428))))
+        .border(1.dp, Color(0x667F858D), RoundedCornerShape(15.dp))
         .clickable(enabled = enabled) { onClick() }.padding(horizontal = 16.dp, vertical = 13.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+        Text(label, color = if (enabled) Color(0xFF101114) else Color(0xFF92969D), fontSize = 12.sp, fontWeight = FontWeight.Black)
     }
 }
 
-@Composable fun AuthGate(store: AccountStore, onAuthenticated: (KosmikAccount) -> Unit) {
+@Composable fun AuthGate(store: AccountStore, initialError: String? = null, onAuthenticated: (KosmikAccount) -> Unit) {
     var screen by remember { mutableStateOf("login") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(initialError.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     Box(Modifier.fillMaxSize()) {
         CosmicBackdrop()
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 22.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(28.dp))
-            Box(Modifier.size(78.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFFB6C8FF), Color(0xFF584F9E), Color(0xFF171B32)))).border(1.dp, Color(0xFFB7C7FF), CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(78.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFFE2E4E7), Color(0xFF555A62), Color(0xFF17191C)))).border(1.dp, Color(0xFFD1D4D9), CircleShape), contentAlignment = Alignment.Center) {
                 Text("✦", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Black)
             }
             Spacer(Modifier.height(14.dp))
-            Text("KOSMIK TURBOX", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 1.3.sp)
-            Text("COSMIC ACCESS • GAME CONTROL SYSTEM", color = Color(0xFFAAB8E2), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            Text("KOSMIK TURBOX", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Black, letterSpacing = 1.0.sp, fontFamily = Fonts.family(0))
+            Text("COSMIC ACCESS  /  GAME CONTROL SYSTEM", color = Color(0xFF9DA2AA), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.8.sp, fontFamily = Fonts.family(1))
             Spacer(Modifier.height(26.dp))
             CosmicCard {
-                Text(when (screen) { "register" -> "BUAT AKUN BARU"; "owner" -> "OWNER INITIAL SETUP"; else -> "SELAMAT DATANG KEMBALI" }, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Black)
-                Text(when (screen) { "register" -> "Daftarkan username dan password milikmu."; "owner" -> "Pengaturan Owner hanya tersedia sekali pada instalasi ini."; else -> "Login untuk membuka Kosmik TurboX." }, color = Color(0xFFABB2C5), fontSize = 11.sp)
+                Text(when (screen) { "register" -> "BUAT AKUN BARU"; "owner" -> if (store.hasOwner()) "VERIFIKASI OWNER" else "AMBIL AKSES OWNER"; else -> "SELAMAT DATANG KEMBALI" }, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black, fontFamily = Fonts.family(0), letterSpacing = 0.2.sp)
+                Text(when (screen) { "register" -> "Daftarkan username dan password milikmu sebagai Free User."; "owner" -> "Akses Owner memakai username utama dan password khusus. Password yang salah tidak dapat membuat akun Owner."; else -> "Masukkan akun Free User untuk membuka kontrol Kosmik TurboX." }, color = Color(0xFFB0B4BB), fontSize = 12.sp, fontFamily = Fonts.family(1), fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(14.dp))
-                OutlinedTextField(username, { username = it; error = "" }, Modifier.fillMaxWidth(), label = { Text("Username") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None))
+                if (screen == "owner") {
+                    OutlinedTextField(OWNER_BOOTSTRAP_USERNAME, {}, Modifier.fillMaxWidth(), label = { Text("Username Owner tetap") }, readOnly = true, singleLine = true)
+                } else {
+                    OutlinedTextField(username, { username = it; error = "" }, Modifier.fillMaxWidth(), label = { Text("Username") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None))
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(password, { password = it; error = "" }, Modifier.fillMaxWidth(), label = { Text("Password") }, singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                if (screen != "login") {
+                if (screen == "register") {
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(confirm, { confirm = it; error = "" }, Modifier.fillMaxWidth(), label = { Text("Ulangi password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Text(if (showPassword) "SEMBUNYIKAN PASSWORD" else "TAMPILKAN PASSWORD", color = Color(0xFFB7C7FF), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showPassword = !showPassword }.padding(6.dp))
+                    Text(if (showPassword) "SEMBUNYIKAN PASSWORD" else "TAMPILKAN PASSWORD", color = Color(0xFFD1D4D9), fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.clickable { showPassword = !showPassword }.padding(6.dp))
                 }
-                if (error.isNotBlank()) Text(error, color = Color(0xFFFF849A), fontSize = 11.sp)
+                if (error.isNotBlank()) {
+                    Text(error, color = Color(0xFFFF849A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (screen == "owner" || (screen == "login" && error.isNotBlank())) OwnerAccessHelp()
                 Spacer(Modifier.height(10.dp))
                 CosmicAction(
-                    label = when (screen) { "register" -> "REGISTER • +40 DIAMOND"; "owner" -> "BUAT OWNER"; else -> "LOGIN" },
+                    label = when (screen) { "register" -> "REGISTER • +40 DIAMOND"; "owner" -> if (store.hasOwner()) "VERIFIKASI OWNER" else "AKTIFKAN OWNER"; else -> "LOGIN" },
                     onClick = {
-                        busy = true
-                        val result = when (screen) {
-                            "register" -> if (password != confirm) AccountActionResult(error = "Konfirmasi password tidak sama.") else store.register(username, password)
-                            "owner" -> if (password != confirm) AccountActionResult(error = "Konfirmasi password tidak sama.") else store.setupOwner(username, password)
-                            else -> store.login(username, password)
+                        scope.launch {
+                            busy = true
+                            val result = when (screen) {
+                                "register" -> if (password != confirm) AccountActionResult(error = "Konfirmasi password tidak sama.") else store.register(username, password)
+                                "owner" -> store.setupOwner(OWNER_BOOTSTRAP_USERNAME, password)
+                                else -> if (username.trim().equals(OWNER_BOOTSTRAP_USERNAME, ignoreCase = true)) {
+                                    store.setupOwner(OWNER_BOOTSTRAP_USERNAME, password)
+                                } else {
+                                    store.login(username, password)
+                                }
+                            }
+                            busy = false
+                            if (result.account != null) onAuthenticated(result.account) else error = result.error ?: "Tidak dapat melanjutkan."
                         }
-                        busy = false
-                        if (result.account != null) onAuthenticated(result.account) else error = result.error ?: "Tidak dapat melanjutkan."
                     },
                     modifier = Modifier.fillMaxWidth(), enabled = !busy
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     when (screen) {
-                        "register" -> Text("Sudah punya akun? Login", color = Color(0xFFD5DDF5), fontSize = 11.sp, modifier = Modifier.clickable { screen = "login"; error = "" }.padding(8.dp))
-                        "owner" -> Text("Kembali ke login", color = Color(0xFFD5DDF5), fontSize = 11.sp, modifier = Modifier.clickable { screen = "login"; error = "" }.padding(8.dp))
-                        else -> Text("Belum punya akun? Register", color = Color(0xFFD5DDF5), fontSize = 11.sp, modifier = Modifier.clickable { screen = "register"; error = "" }.padding(8.dp))
+                        "register" -> Text("Sudah punya akun? Login", color = Color(0xFFE0E2E5), fontSize = 11.sp, modifier = Modifier.clickable { screen = "login"; error = "" }.padding(8.dp))
+                        "owner" -> Text("Kembali ke login", color = Color(0xFFE0E2E5), fontSize = 11.sp, modifier = Modifier.clickable { screen = "login"; error = "" }.padding(8.dp))
+                        else -> Text("Belum punya akun? Register", color = Color(0xFFE0E2E5), fontSize = 11.sp, modifier = Modifier.clickable { screen = "register"; error = "" }.padding(8.dp))
                     }
                 }
-                if (screen == "login" && !store.hasOwner()) {
-                    CosmicAction("SETUP OWNER PERTAMA KALI", { screen = "owner"; error = "" }, Modifier.fillMaxWidth())
-                    Text("Buat Owner hanya pada perangkat yang kamu kuasai. Jangan gunakan password yang pernah dibagikan di chat.", color = Color(0xFF929BB5), fontSize = 9.sp)
+                if (screen == "login") {
+                    CosmicAction(if (store.hasOwner()) "LOGIN OWNER" else "AMBIL AKSES OWNER", {
+                        screen = "owner"; username = OWNER_BOOTSTRAP_USERNAME; password = ""; confirm = ""; error = ""
+                    }, Modifier.fillMaxWidth())
+                    Text("Satu akun Owner lokal per instalasi. Kredensial utama harus cocok; akses salah akan diarahkan ke informasi pembelian.", color = Color(0xFF9A9EA6), fontSize = 9.sp)
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text("Secure local profile • Password disimpan sebagai hash", color = Color(0xFF7E89A8), fontSize = 9.sp)
+            Text("LOCAL OWNER  •  OFFLINE ACCOUNT MODE", color = Color(0xFF858A92), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
+    }
+}
+
+@Composable private fun OwnerAccessHelp() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val message = "Assalamualaikum Bang, saya ingin membeli akses Owner Kosmik TurboX. Mohon informasi harga dan cara aktivasi akses Owner."
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text("Maaf ya bang/kak, fitur ini khusus Owner. Silakan login atau register sendiri sebagai Free User. Jika ingin membeli akses Owner, hubungi Admin melalui WhatsApp:", color = Color(0xFFBFC3C9), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CosmicAction("WHATSAPP IMZZ", {
+                val uri = Uri.parse("https://wa.me/6281373070063?text=" + java.net.URLEncoder.encode(message, "UTF-8"))
+                try { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Throwable) {}
+            }, Modifier.weight(1f))
+            CosmicAction("WHATSAPP IMZYY", {
+                val uri = Uri.parse("https://wa.me/6283857529785?text=" + java.net.URLEncoder.encode(message, "UTF-8"))
+                try { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Throwable) {}
+            }, Modifier.weight(1f))
         }
     }
 }
@@ -409,12 +658,12 @@ object GamePlaytimeRewards {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(36.dp))
             Text("KOSMIK ACCESS", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
-            Text("Aktivasi Game Turbo membutuhkan minimal 80 Diamond", color = Color(0xFFB3BEDD), fontSize = 11.sp)
+            Text("Aktivasi Game Turbo membutuhkan minimal 80 Diamond", color = Color(0xFFBFC3C9), fontSize = 11.sp)
             Spacer(Modifier.height(20.dp))
             CosmicCard {
                 Text("${account.username}  •  ${account.role}", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("💎 ${account.diamonds} DIAMOND", color = Color(0xFFFFD780), fontSize = 25.sp, fontWeight = FontWeight.Black)
-                Text("Akun baru memperoleh 40 Diamond. Klaim harian menambah 40 Diamond.", color = Color(0xFFADB6CC), fontSize = 11.sp)
+                Text("💎 ${account.diamonds} DIAMOND", color = Color(0xFFE0E2E5), fontSize = 25.sp, fontWeight = FontWeight.Black)
+                Text("Akun baru memperoleh 40 Diamond. Klaim harian menambah 40 Diamond.", color = Color(0xFFB0B4BB), fontSize = 11.sp)
                 Spacer(Modifier.height(12.dp))
                 CosmicAction("KLAIM HARIAN +40", {
                     val result = store.claimDaily(account.username)
@@ -422,12 +671,12 @@ object GamePlaytimeRewards {
                 }, Modifier.fillMaxWidth(), account.lastDailyClaim != LocalDate.now().toString())
                 Spacer(Modifier.height(8.dp))
                 Text("${if (account.diamonds >= 80) "Saldo cukup." else "Kurang ${80 - account.diamonds} Diamond untuk membuka Turbo."}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                if (account.lastDailyClaim == LocalDate.now().toString()) Text("Klaim harian sudah digunakan hari ini.", color = Color(0xFFFFC1CC), fontSize = 10.sp)
+                if (account.lastDailyClaim == LocalDate.now().toString()) Text("Klaim harian sudah digunakan hari ini.", color = Color(0xFFBFC3C9), fontSize = 10.sp)
             }
             PlaytimeRewardPanel(account, store, onUpdate)
             WhatsAppSupportCard()
-            Text("Akun lokal pada perangkat ini • masa aktif akun Member maksimal 60 hari", color = Color(0xFF8C96B2), fontSize = 9.sp)
-            Text("Keluar akun", color = Color(0xFFCCD3E5), modifier = Modifier.clickable { onLogout() }.padding(14.dp))
+            Text("Akun lokal pada perangkat ini • masa aktif akun Member maksimal 60 hari", color = Color(0xFF9A9EA6), fontSize = 9.sp)
+            Text("Keluar akun", color = Color(0xFFD8DBDF), modifier = Modifier.clickable { onLogout() }.padding(14.dp))
         }
     }
 }
@@ -442,16 +691,16 @@ object GamePlaytimeRewards {
     }
     CosmicCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF6275C8), Color(0xFF9B4FC6)))).border(1.dp, Color(0xFFAFC4FF), CircleShape).clickable { photoPicker.launch("image/*") }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF777D86), Color(0xFFB4B8BF)))).border(1.dp, Color(0xFFD8DBDF), CircleShape).clickable { photoPicker.launch("image/*") }, contentAlignment = Alignment.Center) {
                 if (bitmap != null) Image(bitmap, contentDescription = "Foto profil", modifier = Modifier.fillMaxSize().clip(CircleShape))
                 else Text(account.username.take(1).uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(account.username, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
-                Text(if (account.isOwner) "OWNER • PERMANEN" else "MEMBER • ${if (account.expiresAt > 0) java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(account.expiresAt)) else "AKTIF"}", color = Color(0xFFAAB7D9), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text("💎 ${if (account.isOwner) "∞" else account.diamonds} DIAMOND", color = Color(0xFFFFD780), fontSize = 14.sp, fontWeight = FontWeight.Black)
+                Text(if (account.isOwner) "OWNER • PERMANEN" else "FREE USER • ${if (account.expiresAt > 0) java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(account.expiresAt)) else "AKTIF"}", color = Color(0xFFBFC3C9), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("💎 ${if (account.isOwner) "∞" else account.diamonds} DIAMOND", color = Color(0xFFE0E2E5), fontSize = 14.sp, fontWeight = FontWeight.Black)
             }
-            Text("FOTO", color = Color(0xFFCAD6FF), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { photoPicker.launch("image/*") }.padding(6.dp))
+            Text("FOTO", color = Color(0xFFD7DADF), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { photoPicker.launch("image/*") }.padding(6.dp))
         }
         if (!account.isOwner) {
             Spacer(Modifier.height(10.dp))
@@ -459,7 +708,7 @@ object GamePlaytimeRewards {
                 val result = store.claimDaily(account.username)
                 result.account?.let(onUpdate)
             }, Modifier.fillMaxWidth(), account.lastDailyClaim != LocalDate.now().toString())
-            if (account.lastDailyClaim == LocalDate.now().toString()) Text("Diamond harian sudah diklaim hari ini.", color = Color(0xFF9DA8C2), fontSize = 9.sp)
+            if (account.lastDailyClaim == LocalDate.now().toString()) Text("Diamond harian sudah diklaim hari ini.", color = Color(0xFFA4A8AF), fontSize = 9.sp)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (account.isOwner) CosmicAction("OWNER MENU", onOwnerMenu, Modifier.weight(1f))
@@ -490,9 +739,9 @@ object GamePlaytimeRewards {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("PLAYTIME REWARDS", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                Text("Reward dihitung dari waktu game yang tercatat Android.", color = Color(0xFF9DA8C2), fontSize = 9.sp)
+                Text("Reward dihitung dari waktu game yang tercatat Android.", color = Color(0xFFA4A8AF), fontSize = 9.sp)
             }
-            Text(if (showRewards) "TUTUP" else "BUKA", color = Color(0xFFB9C8FF), fontSize = 9.sp, modifier = Modifier.clickable { showRewards = !showRewards }.padding(6.dp))
+            Text(if (showRewards) "TUTUP" else "BUKA", color = Color(0xFFD8DBDF), fontSize = 9.sp, modifier = Modifier.clickable { showRewards = !showRewards }.padding(6.dp))
         }
         if (showRewards) {
             val hasAccess = remember(refresh) { GamePlaytimeRewards.hasUsageAccess(c) }
@@ -500,14 +749,14 @@ object GamePlaytimeRewards {
                 Spacer(Modifier.height(8.dp))
                 CosmicAction("AKTIFKAN USAGE ACCESS", { GamePlaytimeRewards.openUsageSettings(c) }, Modifier.fillMaxWidth())
             }
-            if (latest.isEmpty()) Text("Menghitung waktu bermain…", color = Color(0xFF9DA8C2), fontSize = 9.sp)
+            if (latest.isEmpty()) Text("Menghitung waktu bermain…", color = Color(0xFFA4A8AF), fontSize = 9.sp)
             latest.forEach { reward ->
                 val claimed = store.hasClaimedReward(account.username, reward.id, reward.periodKey)
                 Spacer(Modifier.height(9.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(reward.title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text("${(reward.playedMillis / 60000L)} / ${(reward.requiredMillis / 60000L)} menit • +${reward.rewardDiamonds} 💎", color = Color(0xFFAAB3C9), fontSize = 9.sp)
+                        Text("${(reward.playedMillis / 60000L)} / ${(reward.requiredMillis / 60000L)} menit • +${reward.rewardDiamonds} 💎", color = Color(0xFFBFC3C9), fontSize = 9.sp)
                     }
                     CosmicAction(if (claimed) "SUDAH" else if (reward.ready) "KLAIM" else "${(reward.progress * 100).roundToInt()}%", {
                         val result = store.claimPlayReward(account.username, reward.id, reward.periodKey, reward.rewardDiamonds)
@@ -515,9 +764,9 @@ object GamePlaytimeRewards {
                         refresh++
                     }, enabled = reward.ready && !claimed)
                 }
-                LinearProgressIndicator(progress = reward.progress, modifier = Modifier.fillMaxWidth().height(4.dp), color = Color(0xFF9C91FF), trackColor = Color(0xFF303447))
+                LinearProgressIndicator(progress = reward.progress, modifier = Modifier.fillMaxWidth().height(4.dp), color = Color(0xFFD1D4D9), trackColor = Color(0xFF34363A))
             }
-            Text("Reward waktu hanya bisa diklaim sekali per periode. Perhitungan memerlukan Usage Access.", color = Color(0xFF8994AE), fontSize = 8.sp)
+            Text("Reward waktu hanya bisa diklaim sekali per periode. Perhitungan memerlukan Usage Access.", color = Color(0xFF858A92), fontSize = 8.sp)
         }
     }
 }
@@ -531,7 +780,7 @@ object GamePlaytimeRewards {
     }
     CosmicCard {
         Text("BUTUH DIAMOND / BANTUAN?", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
-        Text("Pesan sudah diisi otomatis. WhatsApp hanya terbuka untuk menyiapkan pesan; kamu tetap menekan Kirim sendiri.", color = Color(0xFFAAB3C9), fontSize = 9.sp)
+        Text("Pesan sudah diisi otomatis. WhatsApp hanya terbuka untuk menyiapkan pesan; kamu tetap menekan Kirim sendiri.", color = Color(0xFFBFC3C9), fontSize = 9.sp)
         Spacer(Modifier.height(9.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CosmicAction("ADMIN IMZZ", { open("6281373070063") }, Modifier.weight(1f))
@@ -546,27 +795,56 @@ object GamePlaytimeRewards {
     var duration by remember { mutableFloatStateOf(60f) }
     var status by remember { mutableStateOf("") }
     var accounts by remember { mutableStateOf(store.allAccounts()) }
+    var diamondTarget by remember { mutableStateOf("") }
+    var diamondAmount by remember { mutableStateOf("100") }
     Column(Modifier.fillMaxWidth()) {
         CosmicCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("OWNER CONTROL CENTER", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
-                    Text("Kelola akun lokal pada perangkat ini", color = Color(0xFFAAB3C9), fontSize = 9.sp)
+                    Text("OWNER CONTROL CENTER", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black, fontFamily = Fonts.family(0))
+                    Text("Kelola akun, Diamond, dan masa aktif pada perangkat ini", color = Color(0xFFBFC3C9), fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
-                Text("KEMBALI", color = Color(0xFFBDCAFF), fontSize = 10.sp, modifier = Modifier.clickable { onBack() }.padding(8.dp))
+                Text("KEMBALI", color = Color(0xFFE0E2E5), fontSize = 10.sp, modifier = Modifier.clickable { onBack() }.padding(8.dp))
             }
             Spacer(Modifier.height(12.dp))
             Text("BUAT AKUN MEMBER", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(username, { username = it; status = "" }, Modifier.fillMaxWidth(), label = { Text("Username baru") }, singleLine = true)
             OutlinedTextField(password, { password = it; status = "" }, Modifier.fillMaxWidth(), label = { Text("Password baru • min. 8 karakter") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            Text("Masa aktif: ${duration.toInt()} hari (maksimal 60 hari)", color = Color(0xFFCBD3E7), fontSize = 10.sp)
+            Text("Masa aktif: ${duration.toInt()} hari (maksimal 60 hari)", color = Color(0xFFBFC3C9), fontSize = 10.sp)
             Slider(duration, { duration = it }, valueRange = 1f..60f, steps = 58)
             CosmicAction("BUAT MEMBER • +40 DIAMOND", {
                 val result = store.createMember(owner, username, password, duration.toInt())
                 status = result.error ?: "Akun ${result.account?.username} berhasil dibuat."
                 if (result.account != null) { username = ""; password = ""; accounts = store.allAccounts(); onRefresh() }
             }, Modifier.fillMaxWidth())
-            if (status.isNotBlank()) Text(status, color = Color(0xFFBBCBFF), fontSize = 10.sp)
+            if (status.isNotBlank()) Text(status, color = Color(0xFFE0E2E5), fontSize = 10.sp)
+            HorizontalDivider(color = Color(0x337A7F87), modifier = Modifier.padding(vertical = 10.dp))
+            Text("ATUR DIAMOND MEMBER", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            OutlinedTextField(diamondTarget, { diamondTarget = it; status = "" }, Modifier.fillMaxWidth(), label = { Text("Username target") }, singleLine = true)
+            OutlinedTextField(diamondAmount, { diamondAmount = it.filter(Char::isDigit).take(7); status = "" }, Modifier.fillMaxWidth(), label = { Text("Jumlah Diamond") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CosmicAction("TAMBAHKAN", {
+                    val amount = diamondAmount.toIntOrNull()?.coerceIn(1, 1_000_000) ?: 0
+                    if (amount <= 0) status = "Masukkan jumlah Diamond yang valid."
+                    else {
+                        val result = store.adjustDiamonds(owner, diamondTarget, amount)
+                        status = result.error ?: "${result.account?.username} mendapat +$amount Diamond."
+                        accounts = store.allAccounts(); onRefresh()
+                    }
+                }, Modifier.weight(1f))
+                CosmicAction("KURANGI", {
+                    val amount = diamondAmount.toIntOrNull()?.coerceIn(1, 1_000_000) ?: 0
+                    if (amount <= 0) status = "Masukkan jumlah Diamond yang valid."
+                    else {
+                        val result = store.adjustDiamonds(owner, diamondTarget, -amount)
+                        status = result.error ?: "${result.account?.username} dikurangi $amount Diamond."
+                        accounts = store.allAccounts(); onRefresh()
+                    }
+                }, Modifier.weight(1f))
+            }
+            HorizontalDivider(color = Color(0x337A7F87), modifier = Modifier.padding(vertical = 10.dp))
+            Text("KREDENSIAL OWNER UTAMA", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+            Text("Username Owner tetap: $OWNER_BOOTSTRAP_USERNAME. Kredensial dikunci oleh build aplikasi ini dan tidak dapat diganti dari menu.", color = Color(0xFFBFC3C9), fontSize = 10.sp)
         }
         CosmicCard {
             Text("DAFTAR AKUN • ${accounts.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
@@ -574,8 +852,8 @@ object GamePlaytimeRewards {
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("${user.username} • ${user.role}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text(if (user.isOwner) "Owner permanen" else "${user.diamonds} diamond • ${if (user.isExpired) "KEDALUWARSA" else "hingga " + java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(user.expiresAt))}", color = Color(0xFF9DA8C2), fontSize = 9.sp)
+                        Text("${user.username} • ${if (user.isOwner) "OWNER" else "FREE USER"}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(if (user.isOwner) "Owner permanen" else "${user.diamonds} diamond • ${if (user.isExpired) "KEDALUWARSA" else "hingga " + java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(user.expiresAt))}", color = Color(0xFFA4A8AF), fontSize = 9.sp)
                     }
                     if (!user.isOwner) {
                         CosmicAction("+40", {
@@ -593,7 +871,7 @@ object GamePlaytimeRewards {
                 }
                 HorizontalDivider(color = Color(0x335B6684))
             }
-            Text("Akun, diamond, dan role pada versi ini disimpan lokal di perangkat. Perubahan Owner belum tersinkron ke HP pengguna lain.", color = Color(0xFFFFD18B), fontSize = 9.sp)
+            Text("Akun, diamond, dan role pada versi ini disimpan lokal di perangkat. Perubahan Owner belum tersinkron ke HP pengguna lain.", color = Color(0xFFBFC3C9), fontSize = 9.sp)
         }
     }
 }

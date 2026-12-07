@@ -61,9 +61,26 @@ class MainActivity : ComponentActivity() {
         background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF3A3C41))) {
         val c = androidx.compose.ui.platform.LocalContext.current
         val accountStore = remember { AccountStore(c) }
-        var activeAccount by remember { mutableStateOf(accountStore.currentUser()) }
-        if (activeAccount == null) {
-            AuthGate(accountStore) { activeAccount = it }
+        var activeAccount by remember { mutableStateOf<KosmikAccount?>(null) }
+        var startupReady by remember { mutableStateOf(false) }
+        var authNotice by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(accountStore) {
+            // Local account mode: restore the saved session without contacting any cloud service.
+            activeAccount = accountStore.currentUser()
+            startupReady = true
+        }
+        if (!startupReady) {
+            Box(Modifier.fillMaxSize().background(BG), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("KOSMIK TURBOX", color = TX, fontSize = 21.sp, fontWeight = FontWeight.Black)
+                    Spacer(Modifier.height(12.dp))
+                    CircularProgressIndicator(color = SILVER, strokeWidth = 2.dp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Memuat sesi akun lokal…", color = DIM, fontSize = 10.sp)
+                }
+            }
+        } else if (activeAccount == null) {
+            AuthGate(accountStore, authNotice) { activeAccount = it; authNotice = null }
         } else {
             val user = activeAccount!!
             if (!user.isOwner && user.diamonds < 80) {
@@ -272,10 +289,15 @@ class MainActivity : ComponentActivity() {
                             FlowRow { listOf("Standar", "Bagus", "Bagus Banget").forEach { g -> Tombol(g, grafSel == g) { grafSel = g; Engine.grafik(c, g) } } }
                         }
                     }
-                    3 -> if (!currentUser.isOwner) {
-                        Kartu("Makro • Akses Member") {
-                            Text("Preset dasar dan panduan tetap tersedia. Penyimpanan macro lanjutan dan Macro Bantu dikelola oleh Owner.", color = TX, fontSize = 12.sp)
-                            Text("Hubungi Admin bila akunmu membutuhkan izin fitur lanjutan.", color = DIM, fontSize = 10.sp)
+                    3 -> if (!currentUser.isOwner && !accountStore.hasFeature(currentUser.username, FeatureIds.MACRO_ADVANCED)) {
+                        Kartu("MACRO ADVANCED • 120 DIAMOND") {
+                            Text("Buka pengaturan lanjutan mouse virtual: FLIKER, LICINNYA, FLASHER, VIRTUAL MOUSE SUPER FAST, dan KELICINAN. Pembelian satu kali untuk akun ini.", color = TX, fontSize = 12.sp)
+                            Text("Saldo: ${currentUser.diamonds} 💎  •  Harga: ${accountStore.featurePrice(FeatureIds.MACRO_ADVANCED)} 💎", color = SILVER, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Tombol("BUKA MACRO ADVANCED • ${accountStore.featurePrice(FeatureIds.MACRO_ADVANCED)} 💎", false) {
+                                val result = accountStore.unlockFeature(currentUser.username, FeatureIds.MACRO_ADVANCED)
+                                if (result.account != null) currentUser = result.account
+                                else Toast.makeText(c, result.error ?: "Pembelian gagal", Toast.LENGTH_LONG).show()
+                            }
                         }
                     } else {
                         val names = listOf("FLIKER", "LICINNYA", "FLASHER", "VIRTUAL MOUSE SUPER FAST", "KELICINAN")
@@ -291,9 +313,19 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    4 -> Bantu()
+                    4 -> if (!currentUser.isOwner && !accountStore.hasFeature(currentUser.username, FeatureIds.MACRO_BANTU)) {
+                        Kartu("MACRO BANTU • 90 DIAMOND") {
+                            Text("Buka Builder Macro Bantu, trigger cepat, slot racikan, pengaturan jeda, kecepatan, dan pengelolaan langkah. Pembelian satu kali untuk akun ini.", color = TX, fontSize = 12.sp)
+                            Text("Saldo: ${currentUser.diamonds} 💎  •  Harga: ${accountStore.featurePrice(FeatureIds.MACRO_BANTU)} 💎", color = SILVER, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Tombol("BUKA MACRO BANTU • ${accountStore.featurePrice(FeatureIds.MACRO_BANTU)} 💎", false) {
+                                val result = accountStore.unlockFeature(currentUser.username, FeatureIds.MACRO_BANTU)
+                                if (result.account != null) currentUser = result.account
+                                else Toast.makeText(c, result.error ?: "Pembelian gagal", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } else Bantu()
                     5 -> MenyalaPage()
-                    6 -> ToolsHub(toolsSection) { toolsSection = it }
+                    6 -> ToolsHub(toolsSection, { toolsSection = it }, currentUser, accountStore) { currentUser = it }
             }
         }
     }

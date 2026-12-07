@@ -168,7 +168,7 @@ object FileCenterStore {
                 connectTimeout = 15000
                 readTimeout = 45000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "KosmikTurboX/1.5.27 (com.imzyy.kosmikturbox)")
+                setRequestProperty("User-Agent", "KosmikTurboX/1.5.30 (com.imzyy.kosmikturbox)")
                 setRequestProperty("Accept", "*/*")
             }
             val code = try { connection.responseCode } catch (t: Throwable) { connection.disconnect(); throw t }
@@ -372,7 +372,7 @@ data class ModrinthProject(
 
 object ModrinthClient {
     private const val BASE = "https://api.modrinth.com/v2"
-    private const val USER_AGENT = "KosmikTurboX/1.5.27 (com.imzyy.kosmikturbox)"
+    private const val USER_AGENT = "KosmikTurboX/1.5.30 (com.imzyy.kosmikturbox)"
 
     private fun get(url: String): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -606,18 +606,33 @@ private fun buildGameProfile(c: Context, packageName: String): GameProfile? = tr
 // ---------------- TOOLS HUB UI ----------------
 
 @Composable
-fun ToolsHub(section: String, onSectionChange: (String) -> Unit) {
+fun ToolsHub(
+    section: String,
+    onSectionChange: (String) -> Unit,
+    account: KosmikAccount,
+    store: AccountStore,
+    onAccountUpdated: (KosmikAccount) -> Unit
+) {
     Column(Modifier.fillMaxWidth().animateContentSize()) {
         Kartu("TOOLS • KOSMIK TURBOX") {
-            Text("Satu tempat untuk panduan game, pencarian resource Minecraft, dan pengelolaan file.", color = DIM, fontSize = 12.sp)
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) { Tombol("TOOLS PEMBANTU", section == "helper") { onSectionChange("helper") } }
-                Box(Modifier.weight(1f)) { Tombol("FILE CENTER", section == "files") { onSectionChange("files") } }
+            Text("Game assistant, file manager, audio tuning, dan PC-style FPS display.", color = DIM, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.weight(1f)) { Tombol("PEMBANTU", section == "helper") { onSectionChange("helper") } }
+                Box(Modifier.weight(1f)) { Tombol("FILE", section == "files") { onSectionChange("files") } }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.weight(1f)) { Tombol("AUDIO", section == "audio") { onSectionChange("audio") } }
+                Box(Modifier.weight(1f)) { Tombol("FPS MONITOR", section == "fps") { onSectionChange("fps") } }
             }
         }
         Crossfade(section, animationSpec = tween(240), label = "tools-section") { selected ->
-            if (selected == "files") FileCenterScreen() else ToolsAssistantScreen { onSectionChange("files") }
+            when (selected) {
+                "files" -> FileCenterScreen()
+                "audio" -> AudioEnhancerScreen(account, store, onAccountUpdated)
+                "fps" -> FpsMonitorScreen()
+                else -> ToolsAssistantScreen { onSectionChange("files") }
+            }
         }
     }
 }
