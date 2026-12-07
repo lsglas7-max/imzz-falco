@@ -125,9 +125,9 @@ fun Modifier.glass(r: Int = 22, base: Color = Color(0x99111113)): Modifier {
 
 // ---------- NAVBAR LIQUID GLASS ----------
 
-private val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu", "Menyala")
+internal val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu", "Menyala")
 
-@Composable private fun TabIcon(i: Int, col: Color, mod: Modifier = Modifier) {
+@Composable internal fun TabIcon(i: Int, col: Color, mod: Modifier = Modifier) {
     Canvas(mod) {
         val w = size.width; val h = size.height
         val st = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)

@@ -15,6 +15,8 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import java.util.ArrayDeque
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -50,6 +52,10 @@ class TouchControlAccessibilityService : AccessibilityService() {
         }
 
         private const val SEGMENT_MS = 180L
+        /** Jari joystick: DOWN diam dulu di pusat (dibaca game sebagai sentuhan joystick), baru digeser. */
+        private const val PRESS_MS = 90L
+        private const val MOVE_MS = 110L
+        private const val RELEASE_MS = 30L
         private const val TAP_MS = 65L
         private const val MAX_HELD = 6
         private const val MAX_PENDING = 24
@@ -72,7 +78,13 @@ class TouchControlAccessibilityService : AccessibilityService() {
         val done: ((Boolean) -> Unit)? = null
     )
 
+    /** Satu arah joystick (W/A/S/D) dari satu pemilik: tombol layar atau keyboard fisik. */
+    private data class JoyOwner(val cx: Int, val cy: Int, val dx: Float, val dy: Float, val radius: Int)
+
     private val main = Handler(Looper.getMainLooper())
+    private val joyOwners = LinkedHashMap<String, JoyOwner>()
+    private var joyId: String? = null
+    private var joySeq = 0
     private val wantedHeld = LinkedHashMap<String, HeldTouch>()
     @Volatile private var heldIdsSnapshot: Set<String> = emptySet()
     private var continuedStrokes = LinkedHashMap<String, GestureDescription.StrokeDescription>()
@@ -99,7 +111,12 @@ class TouchControlAccessibilityService : AccessibilityService() {
         // Read only the package identifier for app/game scoping. Never inspect text or window nodes.
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString().orEmpty()
-            if (pkg.isNotBlank()) {
+            val cls = event.className?.toString().orEmpty()
+            // Panel/overlay Kosmik sendiri dan panel sistem (volume, shade) tidak boleh menghapus package game
+            // yang sedang dimainkan; kalau tidak, keyboard fisik mati sampai window game berganti lagi.
+            val ownOverlay = pkg == packageName && !cls.endsWith("MainActivity")
+            val systemPanel = pkg == "com.android.systemui"
+            if (pkg.isNotBlank() && !ownOverlay && !systemPanel) {
                 if (pkg != activePackage) { try { keyBridge.releaseAll() } catch (_: Throwable) {} }
                 activePackage = pkg
             }
@@ -123,7 +140,7 @@ class TouchControlAccessibilityService : AccessibilityService() {
     fun isHolding(id: String): Boolean = heldIdsSnapshot.contains(id)
 
     private fun publishHeldIds() {
-        heldIdsSnapshot = wantedHeld.keys.toSet()
+        heldIdsSnapshot = wantedHeld.keys.toSet() + joyOwners.keys
     }
 
     fun tap(x: Int, y: Int): Boolean = enqueue(OneShot(x, y, x, y, TAP_MS))
@@ -135,7 +152,7 @@ class TouchControlAccessibilityService : AccessibilityService() {
         if (id.isBlank() || (wantedHeld.size >= MAX_HELD && !wantedHeld.containsKey(id))) return false
         wantedHeld[id] = HeldTouch(id, x1, y1, x2, y2)
         publishHeldIds()
-        lastPoints[id] = x2 to y2
+        lastPoints[id] = x1 to y1
         dispatchNext()
         return true
     }
@@ -160,6 +177,7 @@ class TouchControlAccessibilityService : AccessibilityService() {
     fun endHold(id: String) {
         main.post {
             wantedHeld.remove(id)
+            if (joyOwners.remove(id) != null) syncJoystick()
             publishHeldIds()
             dispatchNext()
         }
@@ -168,9 +186,69 @@ class TouchControlAccessibilityService : AccessibilityService() {
     fun releaseAll() {
         main.post {
             wantedHeld.clear()
+            joyOwners.clear()
+            joyId = null
             publishHeldIds()
             dispatchNext()
         }
+    }
+
+    private fun <T> onMainSync(default: T, block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        val latch = CountDownLatch(1)
+        var out = default
+        main.post { out = block(); latch.countDown() }
+        return try { if (latch.await(900, TimeUnit.MILLISECONDS)) out else default }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); default }
+    }
+
+    /**
+     * Joystick W/A/S/D digabung jadi SATU jari: tombol layar dan keyboard fisik berbagi pointer yang sama.
+     * Tekan W lalu D = jari yang sama bergeser ke diagonal (tidak ada jari kedua yang dibaca game sebagai
+     * kamera). Lepas semua arah = jari diangkat.
+     */
+    fun beginJoystick(id: String, cx: Int, cy: Int, dx: Float, dy: Float, radius: Int): Boolean =
+        onMainSync(false) {
+            if (id.isBlank()) return@onMainSync false
+            joyOwners[id] = JoyOwner(cx, cy, dx, dy, radius)
+            val ok = syncJoystick()
+            if (!ok) joyOwners.remove(id)
+            publishHeldIds()
+            ok
+        }
+
+    private fun syncJoystick(): Boolean {
+        val cur = joyId
+        var sx = 0f
+        var sy = 0f
+        joyOwners.values.forEach { sx += it.dx; sy += it.dy }
+        val mag = sqrt(sx * sx + sy * sy)
+        if (joyOwners.isEmpty() || mag < 0.01f) {
+            if (cur != null) wantedHeld.remove(cur)
+            joyId = null
+            publishHeldIds()
+            dispatchNext()
+            return true
+        }
+        if (mag > 1f) { sx /= mag; sy /= mag }
+        val first = joyOwners.values.first()
+        val dm = resources.displayMetrics
+        val tx = (first.cx + sx * first.radius).roundToInt().coerceIn(0, (dm.widthPixels - 1).coerceAtLeast(0))
+        val ty = (first.cy + sy * first.radius).roundToInt().coerceIn(0, (dm.heightPixels - 1).coerceAtLeast(0))
+        val existing = cur?.let { wantedHeld[it] }
+        if (cur != null && existing != null && existing.x1 == first.cx && existing.y1 == first.cy) {
+            wantedHeld[cur] = existing.copy(x2 = tx, y2 = ty)
+        } else {
+            if (cur != null) wantedHeld.remove(cur)
+            if (wantedHeld.size >= MAX_HELD) { joyId = null; return false }
+            val nid = "__joy_${++joySeq}"
+            wantedHeld[nid] = HeldTouch(nid, first.cx, first.cy, tx, ty)
+            lastPoints[nid] = first.cx to first.cy
+            joyId = nid
+        }
+        publishHeldIds()
+        dispatchNext()
+        return true
     }
 
     fun tapBlocking(x: Int, y: Int, timeoutMs: Long = 4_000): Boolean =
@@ -216,15 +294,20 @@ class TouchControlAccessibilityService : AccessibilityService() {
      * Continued strokes keep touch pointers down between short gesture batches. This lets a
      * button remain held until ACTION_UP and permits several configured keys to be held together.
      */
+    private fun needsMove(): Boolean = wantedHeld.any { (id, w) ->
+        continuedStrokes.containsKey(id) &&
+            lastPoints[id]?.let { it.first != w.x2 || it.second != w.y2 } == true
+    }
+
     private fun dispatchNext() {
         if (dispatching) return
 
         // A continued pointer remains DOWN after its first stroke completes. Do not resend
         // empty 180 ms gestures continuously: that would interrupt a player's other finger.
-        // Dispatch again only when a pointer is added/released or a one-shot action is queued.
+        // Dispatch again only when a pointer is added/released/moved or a one-shot action is queued.
         val hasNewHeld = wantedHeld.keys.any { !continuedStrokes.containsKey(it) }
         val hasReleasedHeld = continuedStrokes.keys.any { !wantedHeld.containsKey(it) }
-        if (pending.isEmpty() && !hasNewHeld && !hasReleasedHeld) return
+        if (pending.isEmpty() && !hasNewHeld && !hasReleasedHeld && !needsMove()) return
 
         val ids = LinkedHashSet<String>().apply {
             addAll(continuedStrokes.keys)
@@ -232,6 +315,7 @@ class TouchControlAccessibilityService : AccessibilityService() {
         }
         val builder = GestureDescription.Builder()
         val nextStrokes = LinkedHashMap<String, GestureDescription.StrokeDescription>()
+        val ends = HashMap<String, Pair<Int, Int>>()
         var strokeCount = 0
 
         ids.forEach { id ->
@@ -243,15 +327,25 @@ class TouchControlAccessibilityService : AccessibilityService() {
             val path = Path()
             val stroke = when {
                 previous == null && wanted != null -> {
+                    // Tekan dulu di titik awal (pusat joystick / tombol) tanpa bergerak. Game membaca ini
+                    // sebagai sentuhan di tombol, bukan swipe kamera. Geser ke arah target menyusul.
                     path.moveTo(wanted.x1.toFloat(), wanted.y1.toFloat())
-                    path.lineTo(wanted.x2.toFloat(), wanted.y2.toFloat())
-                    GestureDescription.StrokeDescription(path, 0, SEGMENT_MS, true)
+                    path.lineTo(wanted.x1.toFloat(), wanted.y1.toFloat())
+                    ends[id] = wanted.x1 to wanted.y1
+                    GestureDescription.StrokeDescription(path, 0, PRESS_MS, true)
                 }
                 previous != null -> {
-                    val point = lastPoints[id] ?: if (wanted != null) (wanted.x2 to wanted.y2) else return@forEach
-                    path.moveTo(point.first.toFloat(), point.second.toFloat())
-                    path.lineTo(point.first.toFloat(), point.second.toFloat())
-                    previous.continueStroke(path, 0, SEGMENT_MS, wanted != null)
+                    val from = lastPoints[id] ?: if (wanted != null) (wanted.x1 to wanted.y1) else return@forEach
+                    val dest = if (wanted != null) (wanted.x2 to wanted.y2) else from
+                    path.moveTo(from.first.toFloat(), from.second.toFloat())
+                    path.lineTo(dest.first.toFloat(), dest.second.toFloat())
+                    ends[id] = dest
+                    val duration = when {
+                        wanted == null -> RELEASE_MS
+                        dest != from -> MOVE_MS
+                        else -> SEGMENT_MS
+                    }
+                    previous.continueStroke(path, 0, duration, wanted != null)
                 }
                 else -> return@forEach
             }
@@ -279,9 +373,10 @@ class TouchControlAccessibilityService : AccessibilityService() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     dispatching = false
                     continuedStrokes = nextStrokes
+                    ends.forEach { (id, point) -> if (nextStrokes.containsKey(id)) lastPoints[id] = point }
                     sent.forEach { it.done?.invoke(true) }
                     lastPoints.keys.retainAll(continuedStrokes.keys + wantedHeld.keys)
-                    // Processes any press/release queued while this gesture was in flight.
+                    // Processes any press/release/move queued while this gesture was in flight.
                     dispatchNext()
                 }
 
@@ -290,6 +385,8 @@ class TouchControlAccessibilityService : AccessibilityService() {
                     continuedStrokes.clear()
                     lastPoints.clear()
                     wantedHeld.clear()
+                    joyOwners.clear()
+                    joyId = null
                     publishHeldIds()
                     sent.forEach { it.done?.invoke(false) }
                     while (pending.isNotEmpty()) pending.removeFirst().done?.invoke(false)
@@ -303,6 +400,8 @@ class TouchControlAccessibilityService : AccessibilityService() {
             continuedStrokes.clear()
             lastPoints.clear()
             wantedHeld.clear()
+            joyOwners.clear()
+            joyId = null
             publishHeldIds()
             sent.forEach { it.done?.invoke(false) }
             while (pending.isNotEmpty()) pending.removeFirst().done?.invoke(false)

@@ -1,8 +1,6 @@
 package com.imzyy.kosmikturbox
 
 import android.view.KeyEvent
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * Jembatan keyboard fisik (USB / Bluetooth / OTG) -> kontrol sentuh PC KEYS.
@@ -24,9 +22,13 @@ class PhysicalKeyBridge(private val service: TouchControlAccessibilityService) {
     private var cache: List<Mapped> = emptyList()
     private val down = HashSet<Int>()
     private val holds = HashMap<Int, String>()
-    private var joyId: String? = null
-    private var joySig = ""
+    private val physJoy = HashSet<String>()
     private var seq = 0
+
+    private val dirVec = mapOf(
+        KeyEvent.KEYCODE_W to (0f to -1f), KeyEvent.KEYCODE_A to (-1f to 0f),
+        KeyEvent.KEYCODE_S to (0f to 1f), KeyEvent.KEYCODE_D to (1f to 0f)
+    )
 
     private val dirCodes = mapOf(
         "W" to KeyEvent.KEYCODE_W, "A" to KeyEvent.KEYCODE_A,
@@ -60,9 +62,8 @@ class PhysicalKeyBridge(private val service: TouchControlAccessibilityService) {
         down.clear()
         holds.values.forEach { service.endHold(it) }
         holds.clear()
-        joyId?.let { service.endHold(it) }
-        joyId = null
-        joySig = ""
+        physJoy.toList().forEach { service.endHold(it) }
+        physJoy.clear()
     }
 
     fun onKey(event: KeyEvent): Boolean {
@@ -70,13 +71,13 @@ class PhysicalKeyBridge(private val service: TouchControlAccessibilityService) {
         val mode = Engine.prefs(ctx).getInt("phys_kbd_mode", 1)
         val pkg = TouchControlAccessibilityService.activePackage
         if (mode == 0 || pkg.isBlank() || pkg == ctx.packageName) {
-            if (down.isNotEmpty() || joyId != null || holds.isNotEmpty()) releaseAll()
+            if (down.isNotEmpty() || physJoy.isNotEmpty() || holds.isNotEmpty()) releaseAll()
             return false
         }
         val code = event.keyCode
         val list = controls().filter { it.pkg == pkg || (mode == 2 && it.pkg.isBlank()) }
         if (list.isEmpty()) {
-            if (down.isNotEmpty() || joyId != null || holds.isNotEmpty()) releaseAll()
+            if (down.isNotEmpty() || physJoy.isNotEmpty() || holds.isNotEmpty()) releaseAll()
             return false
         }
 
@@ -92,12 +93,12 @@ class PhysicalKeyBridge(private val service: TouchControlAccessibilityService) {
             KeyEvent.ACTION_DOWN -> {
                 if (event.repeatCount > 0) return true // tahan fisik = tidak spam, cukup ditelan
                 down.add(code)
-                if (isDir) updateJoystick(joys.first())
+                if (isDir) joyDown(code, joys.first())
                 else fireDown(code, single!!)
             }
             KeyEvent.ACTION_UP -> {
                 down.remove(code)
-                if (isDir) updateJoystick(joys.first())
+                if (isDir) joyUp(code)
                 else holds.remove(code)?.let { service.endHold(it) }
             }
         }
@@ -118,25 +119,19 @@ class PhysicalKeyBridge(private val service: TouchControlAccessibilityService) {
         }
     }
 
-    /** W/A/S/D fisik digabung jadi satu vektor joystick; berubah arah = lepas lalu tahan lagi. */
-    private fun updateJoystick(center: Mapped) {
-        var dx = 0f; var dy = 0f
-        if (KeyEvent.KEYCODE_D in down) dx += 1f
-        if (KeyEvent.KEYCODE_A in down) dx -= 1f
-        if (KeyEvent.KEYCODE_S in down) dy += 1f
-        if (KeyEvent.KEYCODE_W in down) dy -= 1f
-        val sig = "$dx,$dy"
-        if (sig == joySig) return
-        joySig = sig
-        joyId?.let { service.endHold(it) }
-        joyId = null
-        val mag = sqrt(dx * dx + dy * dy)
-        if (mag <= 0f) return
+    /**
+     * W/A/S/D fisik = satu jari joystick yang dibagi bersama tombol layar. Tekan W lalu D = jari yang
+     * sama bergeser ke diagonal, bukan jari kedua (yang di Minecraft dibaca sebagai geser kamera).
+     */
+    private fun joyDown(code: Int, center: Mapped) {
+        val v = dirVec[code] ?: return
         val radius = center.duration.takeIf { it in 80..180 } ?: 88
-        val dm = service.resources.displayMetrics
-        val tx = (center.x + dx / mag * radius).roundToInt().coerceIn(0, (dm.widthPixels - 1).coerceAtLeast(0))
-        val ty = (center.y + dy / mag * radius).roundToInt().coerceIn(0, (dm.heightPixels - 1).coerceAtLeast(0))
-        val id = "phys_joy_${++seq}"
-        if (service.beginHold(id, center.x, center.y, tx, ty)) joyId = id
+        val id = "phys_dir_$code"
+        if (service.beginJoystick(id, center.x, center.y, v.first, v.second, radius)) physJoy.add(id)
+    }
+
+    private fun joyUp(code: Int) {
+        val id = "phys_dir_$code"
+        if (physJoy.remove(id)) service.endHold(id)
     }
 }

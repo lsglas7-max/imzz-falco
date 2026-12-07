@@ -76,20 +76,37 @@ class MainActivity : ComponentActivity() {
         try { Shizuku.addRequestPermissionResultListener(l) } catch (_: Throwable) {}
         onDispose { try { Shizuku.removeRequestPermissionResultListener(l) } catch (_: Throwable) {} }
     }
-    MaterialTheme(colorScheme = darkColorScheme(primary = SILVER, onPrimary = INK, secondary = STEEL,
-        background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF3A3C41))) {
-        CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.merge(Fonts.style(fontIdx))) {
-            Box(Modifier.fillMaxSize()) {
-                Aurora()
-                Column(Modifier.fillMaxSize().padding(horizontal = 9.dp).verticalScroll(scroll)) {
-                    Column(Modifier.padding(start = 6.dp, top = 12.dp, bottom = 8.dp)) {
-                        Text("KOSMIK TURBOX", style = LocalTextStyle.current.copy(
-                            brush = Brush.horizontalGradient(listOf(Color.White, Color(0xFFC9CDD3), Color(0xFF7F858E))), fontSize = 28.sp, fontWeight = FontWeight.Black))
-                        Text("GAME TURBO • BY IMZYY LITE", color = DIM, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    }
-                    Crossfade(tab, animationSpec = tween(260), label = "tab") { t ->
-                        Column {
-                            when (t) {
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    var accIdx by remember { mutableStateOf(Engine.prefs(c).getInt("rog_accent", 0).coerceIn(0, ROG_ACCENTS.lastIndex)) }
+    val shizukuClick: () -> Unit = {
+        try {
+            if (!Shizuku.pingBinder()) Toast.makeText(c, "Buka app Shizuku & start dulu, bro", Toast.LENGTH_LONG).show()
+            else if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) Shizuku.requestPermission(7)
+            else ok = true
+        } catch (e: Throwable) { Toast.makeText(c, "Shizuku nggak kedeteksi", Toast.LENGTH_SHORT).show() }
+    }
+    val floatClick: () -> Unit = {
+        if (!Settings.canDrawOverlays(c)) c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}")))
+        else c.startForegroundService(Intent(c, FloatingService::class.java))
+    }
+    val modeClick: (Int) -> Unit = { i ->
+        modeSel = i; Engine.prefs(c).edit().putInt("mode", i).apply(); Engine.applyMode(c, Engine.modes[i])
+    }
+    val optClick: (Opt) -> Unit = { o ->
+        when (o.id) {
+            "ram" -> Engine.ram(c, false)
+            "ramx" -> Engine.ram(c, true)
+            "cache" -> Engine.cache()
+            "cool" -> Engine.pendingin(c)
+            "net" -> { val v = tg["net"] != true; tg["net"] = v; Engine.net(v) }
+            "dnd" -> { val v = tg["dnd"] != true; tg["dnd"] = v; Engine.dnd(v) }
+            else -> Engine.opsiHp(c)
+        }
+    }
+    val page: @Composable (Int) -> Unit = { t ->
+        Column {
+            when (t) {
                                 0 -> {
                                     Kartu("Shizuku") {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -98,13 +115,7 @@ class MainActivity : ComponentActivity() {
                                             Text(if (ok) "Aktif • siap tempur" else "Belum aktif • start Shizuku dulu", color = TX, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         }
                                         Spacer(Modifier.height(10.dp))
-                                        Tombol(if (ok) "Cek ulang" else "Aktifkan Shizuku", ok) {
-                                            try {
-                                                if (!Shizuku.pingBinder()) Toast.makeText(c, "Buka app Shizuku & start dulu, bro", Toast.LENGTH_LONG).show()
-                                                else if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) Shizuku.requestPermission(7)
-                                                else ok = true
-                                            } catch (e: Throwable) { Toast.makeText(c, "Shizuku nggak kedeteksi", Toast.LENGTH_SHORT).show() }
-                                        }
+                                        Tombol(if (ok) "Cek ulang" else "Aktifkan Shizuku", ok) { shizukuClick() }
                                     }
                                     Kartu("HP Kamu") {
                                         Text(Build.MANUFACTURER.uppercase(), color = TX, fontWeight = FontWeight.Black, fontSize = 20.sp)
@@ -129,26 +140,13 @@ class MainActivity : ComponentActivity() {
                                         Spacer(Modifier.height(12.dp))
                                         FlowRow {
                                             Engine.opts.forEach { o ->
-                                                OptBtn(o, tg[o.id] == true) {
-                                                    when (o.id) {
-                                                        "ram" -> Engine.ram(c, false)
-                                                        "ramx" -> Engine.ram(c, true)
-                                                        "cache" -> Engine.cache()
-                                                        "cool" -> Engine.pendingin(c)
-                                                        "net" -> { val v = tg["net"] != true; tg["net"] = v; Engine.net(v) }
-                                                        "dnd" -> { val v = tg["dnd"] != true; tg["dnd"] = v; Engine.dnd(v) }
-                                                        else -> Engine.opsiHp(c)
-                                                    }
-                                                }
+                                                OptBtn(o, tg[o.id] == true) { optClick(o) }
                                             }
                                         }
                                         Text("Tahan ikon RAM di panel swipe buat bersih dalam. Optimize bisa semua sekaligus atau satu-satu.", color = DIM, fontSize = 11.sp)
                                     }
                                     Row(Modifier.fillMaxWidth()) {
-                                        Tile("FLOAT", "Panel swipe Game Turbo", Modifier.weight(1f), "float") {
-                                            if (!Settings.canDrawOverlays(c)) c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}")))
-                                            else c.startForegroundService(Intent(c, FloatingService::class.java))
-                                        }
+                                        Tile("FLOAT", "Panel swipe Game Turbo", Modifier.weight(1f), "float") { floatClick() }
                                     }
                                     Kartu("Panel Swipe • ukuran & gesture") {
                                         var panelWidth by remember { mutableStateOf(Engine.prefs(c).getInt("panel_width_dp", 248).coerceIn(240, 256).toFloat()) }
@@ -183,7 +181,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     Kartu("Mode Performa" + if (pkg.isNotBlank()) " • $pkg" else " • pilih game dulu") {
-                                        FlowRow { Engine.modes.forEachIndexed { i, m -> Tombol(m.nama, modeSel == i) { modeSel = i; Engine.prefs(c).edit().putInt("mode", i).apply(); Engine.applyMode(c, m) } } }
+                                        FlowRow { Engine.modes.forEachIndexed { i, m -> Tombol(m.nama, modeSel == i) { modeClick(i) } } }
                                     }
                                 }
                     1 -> {
@@ -241,9 +239,30 @@ class MainActivity : ComponentActivity() {
                     }
                     4 -> Bantu()
                     5 -> MenyalaPage()
-                            }
-                        }
+            }
+        }
+    }
+    MaterialTheme(colorScheme = darkColorScheme(primary = SILVER, onPrimary = INK, secondary = STEEL,
+        background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF3A3C41))) {
+        CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.merge(Fonts.style(fontIdx))) {
+            if (landscape) RogLandscape(
+                tab = tab, setTab = { tab = it },
+                shizukuOk = ok, onShizuku = shizukuClick,
+                modeSel = modeSel, onMode = modeClick,
+                tg = tg, onOpt = optClick, onAll = { Engine.semua(c) { tg["net"] = true; tg["dnd"] = true } },
+                onFloat = floatClick,
+                fontIdx = fontIdx, onFont = { fontIdx = (fontIdx + 1) % Fonts.names.size; Engine.prefs(c).edit().putInt("font", fontIdx).apply() },
+                accIdx = accIdx, onAccent = { accIdx = (accIdx + 1) % ROG_ACCENTS.size; Engine.prefs(c).edit().putInt("rog_accent", accIdx).apply() },
+                page = page
+            ) else Box(Modifier.fillMaxSize()) {
+                Aurora()
+                Column(Modifier.fillMaxSize().padding(horizontal = 9.dp).verticalScroll(scroll)) {
+                    Column(Modifier.padding(start = 6.dp, top = 12.dp, bottom = 8.dp)) {
+                        Text("KOSMIK TURBOX", style = LocalTextStyle.current.copy(
+                            brush = Brush.horizontalGradient(listOf(Color.White, Color(0xFFC9CDD3), Color(0xFF7F858E))), fontSize = 28.sp, fontWeight = FontWeight.Black))
+                        Text("GAME TURBO • BY IMZYY LITE", color = DIM, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     }
+                    Crossfade(tab, animationSpec = tween(260), label = "tab") { t -> page(t) }
                     Kartu("Log") { Text(Engine.log.value, color = TX, fontSize = 12.sp) }
                     Spacer(Modifier.height(dockDp + 8.dp))
                 }

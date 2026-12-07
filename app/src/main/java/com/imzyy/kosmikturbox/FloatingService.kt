@@ -167,9 +167,13 @@ class FloatingService : Service() {
     private var externalBarSignature = ""
     private val activeExternalTouchHolds = LinkedHashSet<String>()
     private val externalKeyButtonStyles = HashMap<String, (Boolean) -> Unit>()
+    /** Tombol PC bebas: tiap tombol punya jendela overlay sendiri yang bisa ditaruh di mana saja. */
+    private val padViews = ArrayList<View>()
+    private var padEditMode = false
     private var closePanelAction: (() -> Unit)? = null
     private var externalToggleText: TextView? = null
     private var touchCalibrationOverlay: View? = null
+    private var pasKanOverlay: View? = null
     private var refreshExternalRowsAction: (() -> Unit)? = null
     private var refreshFloatingOptionsAction: (() -> Unit)? = null
     private var foregroundPackage = ""
@@ -456,11 +460,11 @@ class FloatingService : Service() {
                     parts.getOrNull(8).orEmpty()
                 )
             } catch (_: Throwable) { null }
-        }.filter { it.name.isNotBlank() && validFloatingKey(it) }.take(16).toMutableList()
+        }.filter { it.name.isNotBlank() && validFloatingKey(it) }.take(40).toMutableList()
     }
 
     private fun saveFloatingKeys(items: List<FloatingKeyControl>) {
-        val encoded = items.take(16).joinToString("\n") {
+        val encoded = items.take(40).joinToString("\n") {
             val safeName = it.name.replace("|", " ").replace("\n", " ").take(16)
             "$safeName|${it.spec}|${it.mode}|${it.x}|${it.y}|${it.x2}|${it.y2}|${it.duration}|${it.profilePackage}"
         }
@@ -482,11 +486,11 @@ class FloatingService : Service() {
                  (item.type == "B" && item.payload == "bantu") ||
                  (item.type == "R" && item.payload.toIntOrNull() in 1..3) ||
                  (item.type == "S" && item.payload == "stop"))
-        }.take(12).toMutableList()
+        }.take(30).toMutableList()
     }
 
     private fun saveExternalControls(items: List<ExternalControl>) {
-        val raw = items.take(12).joinToString("\n") { item ->
+        val raw = items.take(30).joinToString("\n") { item ->
             val label = item.label.replace("|", " ").replace("\n", " ").take(18)
             "${item.type}|$label|${item.payload}|${item.scope}|${item.visible}|${item.targetPackage}"
         }
@@ -540,8 +544,8 @@ class FloatingService : Service() {
             Engine.say("${finalControl.label} sudah ada di tombol luar • ubah target atau pakai tombol yang tersimpan")
             return
         }
-        if (current.size >= 12) {
-            Engine.say("Quick Controls penuh • hapus satu tombol dulu (maksimal 12)")
+        if (current.size >= 30) {
+            Engine.say("Quick Controls penuh • hapus satu tombol dulu (maksimal 30)")
             return
         }
         current.add(finalControl)
@@ -583,8 +587,82 @@ class FloatingService : Service() {
         externalKeyButtonStyles.values.forEach { style -> try { style(false) } catch (_: Throwable) {} }
     }
 
+    private fun padPosKey(item: ExternalControl) = "pad_pos_${item.targetPackage}_${item.label}"
+
+    private fun externalVisible(visible: Boolean) {
+        val v = if (visible) View.VISIBLE else View.GONE
+        externalBar?.visibility = v
+        padViews.forEach { it.visibility = v }
+    }
+
+    private fun padLpFor(pos: Pair<Int, Int>?, w: Int, h: Int) = WindowManager.LayoutParams(
+        w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_SPLIT_TOUCH,
+        PixelFormat.TRANSLUCENT
+    ).apply { gravity = Gravity.TOP or Gravity.START; x = pos?.first ?: dp(12); y = pos?.second ?: dp(12) }
+
+    /**
+     * Posisi awal tombol layar bebas. Tombol TIDAK boleh menutupi titik tombol game: sentuhan yang
+     * dikirim Touch Engine akan mengenai jendela tombol kita sendiri, bukan game. Jadi tiap tombol
+     * dicarikan ruang kosong (W/A/S/D dibentuk silang), dan posisi yang sudah disimpan dipakai lagi.
+     */
+    private fun computePadPositions(items: List<ExternalControl>, sw: Int, sh: Int, w: Int, h: Int, out: MutableMap<String, Pair<Int, Int>>) {
+        val prefs = Engine.prefs(this)
+        val gap = dp(8)
+        val avoid = ArrayList<android.graphics.Rect>()
+        val keyItems = items.filter { it.type == "K" }
+        keyItems.forEach { item ->
+            decodeFloatingKey(item.label, item.payload)?.let { c ->
+                val half = dp(30)
+                avoid.add(android.graphics.Rect(c.x - half, c.y - half, c.x + half, c.y + half))
+            }
+        }
+        val pending = ArrayList<ExternalControl>()
+        keyItems.forEach { item ->
+            val saved = prefs.getString(padPosKey(item), null)?.split(",")?.mapNotNull { it.trim().toIntOrNull() }
+            if (saved != null && saved.size == 2) {
+                val px = saved[0].coerceIn(0, (sw - w).coerceAtLeast(0))
+                val py = saved[1].coerceIn(0, (sh - h).coerceAtLeast(0))
+                out[externalHoldId(item)] = px to py
+                avoid.add(android.graphics.Rect(px, py, px + w, py + h))
+            } else pending.add(item)
+        }
+        fun spot(rw: Int, rh: Int): Pair<Int, Int> {
+            val cols = ((sw - rw - gap) / (rw + gap)).coerceAtLeast(0)
+            val order = (0..cols).sortedBy { abs(it - cols / 2) }
+            var y = sh - rh - dp(14)
+            while (y >= dp(8)) {
+                for (c in order) {
+                    val x = gap + c * (rw + gap)
+                    val r = android.graphics.Rect(x - gap, y - gap, x + rw + gap, y + rh + gap)
+                    if (avoid.none { android.graphics.Rect.intersects(it, r) }) return x to y
+                }
+                y -= rh + gap
+            }
+            return dp(12) to dp(12)
+        }
+        val wasd = listOf("W", "A", "S", "D").map { n -> pending.firstOrNull { it.label.equals(n, true) } }
+        if (wasd.all { it != null }) {
+            val cw = w * 3 + gap * 2
+            val ch = h * 2 + gap
+            val (cx, cy) = spot(cw, ch)
+            val cells = listOf((w + gap) to 0, 0 to (h + gap), (w + gap) to (h + gap), (2 * (w + gap)) to (h + gap))
+            wasd.forEachIndexed { i, ctl -> out[externalHoldId(ctl!!)] = (cx + cells[i].first) to (cy + cells[i].second) }
+            avoid.add(android.graphics.Rect(cx, cy, cx + cw, cy + ch))
+            pending.removeAll { p -> wasd.any { it === p } }
+        }
+        pending.forEach { item ->
+            val (x, y) = spot(w, h)
+            out[externalHoldId(item)] = x to y
+            avoid.add(android.graphics.Rect(x, y, x + w, y + h))
+        }
+    }
+
     private fun removeExternalControlBar() {
         releaseExternalTouchHolds()
+        padViews.forEach { try { wm.removeView(it) } catch (_: Throwable) {} }
+        padViews.clear()
         try { externalBar?.let { wm.removeView(it) } } catch (_: Throwable) {}
         externalBar = null
         externalBarLp = null
@@ -622,13 +700,13 @@ class FloatingService : Service() {
         }
         if (open || visible.isEmpty()) {
             releaseExternalTouchHolds()
-            externalBar?.visibility = View.GONE
+            externalVisible(false)
             return
         }
         val labelOnly = Engine.prefs(this).getBoolean("pc_keys_label_only", false)
-        val signature = "labelOnly=$labelOnly;" + visible.joinToString(";") { "${it.type}:${it.label}:${it.payload}:${it.scope}:${it.visible}:${it.targetPackage}" }
+        val signature = "labelOnly=$labelOnly;pad=${Engine.prefs(this).getBoolean("pad_free", true)}:${Engine.prefs(this).getInt("pad_size_dp", 54)}:${Engine.prefs(this).getInt("pad_alpha", 85)};" + visible.joinToString(";") { "${it.type}:${it.label}:${it.payload}:${it.scope}:${it.visible}:${it.targetPackage}" }
         if (externalBar != null && externalBarSignature == signature) {
-            externalBar?.visibility = View.VISIBLE
+            externalVisible(true)
             return
         }
         removeExternalControlBar()
@@ -638,6 +716,18 @@ class FloatingService : Service() {
     private fun createExternalControlBar(items: List<ExternalControl>, signature: String) {
         externalKeyButtonStyles.clear()
         val bounds = wm.currentWindowMetrics.bounds
+        val padFree = Engine.prefs(this).getBoolean("pad_free", true)
+        val padSize = Engine.prefs(this).getInt("pad_size_dp", 54).coerceIn(36, 80)
+        val padAlpha = Engine.prefs(this).getInt("pad_alpha", 85).coerceIn(30, 100)
+        val padW = dp(padSize)
+        val padH = (padW * 0.88f).roundToInt()
+        val padPositions = HashMap<String, Pair<Int, Int>>()
+        val padLpByHold = HashMap<String, WindowManager.LayoutParams>()
+        val padTargets = items.filter { it.type == "K" }.mapNotNull { decodeFloatingKey(it.label, it.payload) }.map { c ->
+            val half = dp(30)
+            android.graphics.Rect(c.x - half, c.y - half, c.x + half, c.y + half)
+        }
+        if (padFree) computePadPositions(items, bounds.width(), bounds.height(), padW, padH, padPositions)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(7), dp(5), dp(7), dp(6))
@@ -647,7 +737,7 @@ class FloatingService : Service() {
             elevation = dp(14).toFloat()
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val grip = txt("⠿ QUICK CONTROLS • DRAG", 7.2f, SILV, true).apply {
+        val grip = txt(if (padFree) "⠿ PAPAN TOMBOL • DRAG" else "⠿ QUICK CONTROLS • DRAG", 7.2f, SILV, true).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(24), 1f)
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -669,7 +759,16 @@ class FloatingService : Service() {
                 Engine.say("Semua tombol arah dilepas")
             }
         }
-        header.addView(grip); header.addView(release); header.addView(hide); root.addView(header)
+        val editBtn = txt(if (padEditMode) "SELESAI" else "ATUR", 7.6f, 0xFFFFD36B.toInt(), true).apply {
+            setPadding(dp(7), 0, dp(7), 0)
+            setOnClickListener {
+                padEditMode = !padEditMode
+                releaseExternalTouchHolds()
+                text = if (padEditMode) "SELESAI" else "ATUR"
+                Engine.say(if (padEditMode) "Mode ATUR: seret tombol ke posisi bebas • jangan tutupi titik tombol game • tekan SELESAI" else "Tata letak tombol disimpan")
+            }
+        }
+        header.addView(grip); if (padFree) header.addView(editBtn); header.addView(release); header.addView(hide); root.addView(header)
         val scroller = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -680,9 +779,13 @@ class FloatingService : Service() {
                 val keyControl = decodeFloatingKey(item.label, item.payload)
                 val labelOnly = Engine.prefs(this@FloatingService).getBoolean("pc_keys_label_only", false)
                 val holdId = externalHoldId(item)
+                val padLp: WindowManager.LayoutParams? = if (padFree) padLpFor(padPositions[holdId], padW, padH) else null
+                if (padLp != null) padLpByHold[holdId] = padLp
+                val sameName = item.label.equals(keyControl?.spec, true)
                 val baseText = if (labelOnly) item.label.uppercase().take(12)
+                    else if (sameName) item.label.uppercase().take(9)
                     else "${item.label.uppercase().take(9)}\n${(keyControl?.spec ?: "TOUCH").uppercase().take(11)}"
-                val keyButton = txt(baseText, 7.8f, Color.WHITE, true)
+                val keyButton = txt(baseText, if (sameName && !labelOnly) 11f else 7.8f, Color.WHITE, true)
                 fun styleKeyButton(active: Boolean) {
                     // LABEL-ONLY must remain frameless even while a joystick key is active.
                     keyButton.text = when {
@@ -696,6 +799,9 @@ class FloatingService : Service() {
                         active -> grad(7, 0xFF42634D.toInt(), 0xFF243D30.toInt()).apply {
                             setStroke(dp(2), 0xFF9BE5AE.toInt())
                         }
+                        padFree && padEditMode -> grad(7, 0xFF59616B.toInt(), 0xFF343B45.toInt(), 0xFF20252C.toInt()).apply {
+                            setStroke(dp(2), 0xFFFFD36B.toInt())
+                        }
                         else -> grad(7, 0xFF59616B.toInt(), 0xFF343B45.toInt(), 0xFF20252C.toInt()).apply {
                             setStroke(dp(2), 0xFFB5BDC7.toInt())
                         }
@@ -703,7 +809,7 @@ class FloatingService : Service() {
                     keyButton.elevation = if (labelOnly) 0f else dp(4).toFloat()
                     keyButton.setPadding(if (labelOnly) dp(3) else dp(7), if (labelOnly) dp(2) else dp(5),
                         if (labelOnly) dp(3) else dp(7), if (labelOnly) dp(2) else dp(5))
-                    keyButton.alpha = if (active) 1f else 0.92f
+                    keyButton.alpha = if (active || (padFree && padEditMode)) 1f else if (padFree) padAlpha / 100f else 0.92f
                 }
                 externalKeyButtonStyles[holdId] = { active -> styleKeyButton(active) }
                 keyButton.apply {
@@ -719,7 +825,51 @@ class FloatingService : Service() {
                     tooltipText = "${item.label} • ${keyControl?.mode ?: "KEY"}"
                     var downAt = 0L
                     var acceptedDown = false
+                    var heldByFinger = false
+                    var padDX = 0f; var padDY = 0f; var padSX = 0; var padSY = 0
+                    fun startTouchHold(control: FloatingKeyControl): Boolean {
+                        val service = TouchControlAccessibilityService.current ?: return false
+                        activeExternalTouchHolds.add(holdId)
+                        val vec = if (control.mode == "JOYSTICK") joystickVector(control.spec) else null
+                        val ok = when {
+                            vec != null -> service.beginJoystick(holdId, control.x, control.y, vec.first, vec.second, joystickRadius(control))
+                            control.mode == "JOYSTICK" -> {
+                                val target = joystickTarget(control)
+                                service.beginHold(holdId, control.x, control.y, target.first, target.second)
+                            }
+                            else -> service.beginHold(holdId, control.x, control.y, control.x, control.y)
+                        }
+                        if (ok) styleKeyButton(true) else { activeExternalTouchHolds.remove(holdId); styleKeyButton(false) }
+                        return ok
+                    }
+                    fun stopTouchHold() {
+                        activeExternalTouchHolds.remove(holdId)
+                        TouchControlAccessibilityService.current?.endHold(holdId)
+                        styleKeyButton(false)
+                    }
                     setOnTouchListener { v, event ->
+                        if (padLp != null && padEditMode) {
+                            when (event.actionMasked) {
+                                MotionEvent.ACTION_DOWN -> { padDX = event.rawX; padDY = event.rawY; padSX = padLp.x; padSY = padLp.y }
+                                MotionEvent.ACTION_MOVE -> {
+                                    val b2 = wm.currentWindowMetrics.bounds
+                                    padLp.x = (padSX + event.rawX - padDX).roundToInt().coerceIn(0, (b2.width() - padLp.width).coerceAtLeast(0))
+                                    padLp.y = (padSY + event.rawY - padDY).roundToInt().coerceIn(0, (b2.height() - padLp.height).coerceAtLeast(0))
+                                    try { wm.updateViewLayout(v, padLp) } catch (_: Throwable) {}
+                                }
+                                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                    val r = android.graphics.Rect(padLp.x, padLp.y, padLp.x + padLp.width, padLp.y + padLp.height)
+                                    if (padTargets.any { android.graphics.Rect.intersects(it, r) }) {
+                                        padLp.x = padSX; padLp.y = padSY
+                                        try { wm.updateViewLayout(v, padLp) } catch (_: Throwable) {}
+                                        Engine.say("${item.label}: menutupi titik tombol game • dikembalikan, taruh di area kosong")
+                                    } else {
+                                        Engine.prefs(this@FloatingService).edit().putString(padPosKey(item), "${padLp.x},${padLp.y}").apply()
+                                    }
+                                }
+                            }
+                            return@setOnTouchListener true
+                        }
                         val control = keyControl
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
@@ -731,9 +881,25 @@ class FloatingService : Service() {
                                     Engine.say("Touch Engine belum aktif • buka PC KEYS lalu aktifkan izin Aksesibilitas")
                                 }
                                 v.isPressed = true
+                                // Gaya TAHAN: seperti keyboard PC, ditekan = jalan, dilepas = berhenti.
+                                val fingerStyle = Engine.prefs(this@FloatingService).getInt("key_hold_style", 0) == 1
+                                if (acceptedDown && fingerStyle && control != null &&
+                                    (control.mode == "JOYSTICK" || control.mode == "HOLD") &&
+                                    TouchControlAccessibilityService.current?.isHolding(holdId) != true) {
+                                    heldByFinger = startTouchHold(control)
+                                    if (!heldByFinger) Engine.say("Touch Engine menolak input • coba kalibrasi ulang")
+                                }
                                 true
                             }
                             MotionEvent.ACTION_UP -> {
+                                if (heldByFinger) {
+                                    heldByFinger = false
+                                    acceptedDown = false
+                                    v.isPressed = false
+                                    v.performClick()
+                                    stopTouchHold()
+                                    return@setOnTouchListener true
+                                }
                                 val shouldRun = acceptedDown && control != null
                                 val pressDuration = SystemClock.uptimeMillis() - downAt
                                 acceptedDown = false
@@ -753,19 +919,8 @@ class FloatingService : Service() {
                                                 styleKeyButton(false)
                                                 Engine.say("${item.label} dilepas")
                                             } else {
-                                                activeExternalTouchHolds.add(holdId)
-                                                val accepted = if (control.mode == "JOYSTICK") {
-                                                    val target = joystickTarget(control)
-                                                    service.beginHold(holdId, control.x, control.y, target.first, target.second)
-                                                } else service.beginHold(holdId, control.x, control.y, control.x, control.y)
-                                                if (accepted) {
-                                                    styleKeyButton(true)
-                                                    Engine.say("${item.label} ditahan • ketuk lagi untuk lepas")
-                                                } else {
-                                                    activeExternalTouchHolds.remove(holdId)
-                                                    styleKeyButton(false)
-                                                    Engine.say("Touch Engine menolak input • coba kalibrasi ulang")
-                                                }
+                                                if (startTouchHold(control)) Engine.say("${item.label} ditahan • ketuk lagi untuk lepas")
+                                                else Engine.say("Touch Engine menolak input • coba kalibrasi ulang")
                                             }
                                         }
                                         else -> {
@@ -787,7 +942,8 @@ class FloatingService : Service() {
                             MotionEvent.ACTION_CANCEL -> {
                                 acceptedDown = false
                                 v.isPressed = false
-                                if ((control?.mode == "JOYSTICK" || control?.mode == "HOLD") && TouchControlAccessibilityService.current?.isHolding(holdId) == true) {
+                                if (heldByFinger) { heldByFinger = false; stopTouchHold() }
+                                else if ((control?.mode == "JOYSTICK" || control?.mode == "HOLD") && TouchControlAccessibilityService.current?.isHolding(holdId) == true) {
                                     TouchControlAccessibilityService.current?.endHold(holdId)
                                     activeExternalTouchHolds.remove(holdId)
                                     styleKeyButton(false)
@@ -840,9 +996,12 @@ class FloatingService : Service() {
                     }
                 }
             }
-            buttons.addView(button)
+            val freeLp = if (item.type == "K") padLpByHold[externalHoldId(item)] else null
+            if (freeLp != null) {
+                try { wm.addView(button, freeLp); padViews.add(button) } catch (_: Throwable) {}
+            } else buttons.addView(button)
         }
-        scroller.addView(buttons); root.addView(scroller)
+        if (!padFree || buttons.childCount > 0) { scroller.addView(buttons); root.addView(scroller) }
         val lp = lp(
             Engine.prefs(this).getInt("external_bar_x", dp(12)).coerceIn(0, (bounds.width() - dp(170)).coerceAtLeast(0)),
             Engine.prefs(this).getInt("external_bar_y", (bounds.height() - dp(100)).coerceAtLeast(dp(8))).coerceIn(0, (bounds.height() - dp(70)).coerceAtLeast(0))
@@ -914,6 +1073,7 @@ class FloatingService : Service() {
         openPanelAction = null; closePanelAction = null; scrollMacroAction = null; scrollSectionAction = null; refreshMacroStepsAction = null
         externalToggleText = null
         refreshExternalRowsAction = null; refreshFloatingOptionsAction = null
+        removePasKan()
         removeExternalControlBar()
         menyalaMotionAnimator?.cancel(); menyalaMotionAnimator = null
         try { bubble?.let { wm.removeView(it) } } catch (_: Throwable) {}
@@ -1135,6 +1295,8 @@ class FloatingService : Service() {
         return (dx / magnitude) to (dy / magnitude)
     }
 
+    private fun joystickRadius(control: FloatingKeyControl): Int = control.duration.takeIf { it in 80..180 } ?: 88
+
     /** Derive a distinct endpoint for each W/A/S/D direction from one calibrated joystick center. */
     private fun joystickTarget(control: FloatingKeyControl): Pair<Int, Int> {
         val vector = joystickVector(control.spec) ?: return control.x2 to control.y2
@@ -1184,8 +1346,13 @@ class FloatingService : Service() {
                 if (service == null) Engine.say("Aktifkan TOUCH ENGINE di menu PC KEYS untuk kontrol sentuh")
                 else {
                     val id = "pc_test_${SystemClock.uptimeMillis()}"
-                    val target = if (control.mode == "JOYSTICK") joystickTarget(control) else control.x to control.y
-                    val accepted = service.beginHold(id, control.x, control.y, target.first, target.second)
+                    val vec = if (control.mode == "JOYSTICK") joystickVector(control.spec) else null
+                    val accepted = if (vec != null) {
+                        service.beginJoystick(id, control.x, control.y, vec.first, vec.second, joystickRadius(control))
+                    } else {
+                        val target = if (control.mode == "JOYSTICK") joystickTarget(control) else control.x to control.y
+                        service.beginHold(id, control.x, control.y, target.first, target.second)
+                    }
                     if (accepted) {
                         val releaseAfter = if (control.mode == "JOYSTICK") 700L else control.duration.toLong()
                         h.postDelayed({ TouchControlAccessibilityService.current?.endHold(id) }, releaseAfter)
@@ -1244,6 +1411,169 @@ class FloatingService : Service() {
             p.x = p.x.coerceIn(0, (b.width() - dp(160)).coerceAtLeast(0))
             p.y = p.y.coerceIn(0, (b.height() - dp(65)).coerceAtLeast(0))
             try { externalBar?.let { wm.updateViewLayout(it, p) } } catch (_: Throwable) {}
+        }
+    }
+
+    private fun removePasKan() {
+        try { pasKanOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        pasKanOverlay = null
+    }
+
+    /**
+     * PAS-KAN: seret tombol PC (WASD, SPACE, klik kiri/kanan, SHIFT, E, R, dst) ke atas tombol / analog
+     * di game. Titik tempat tombol dilepas = titik sentuh yang dikirim Touch Engine. Setelah SIMPAN,
+     * keyboard fisik langsung jalan dan tombol layar muncul di QUICK BAR untuk game itu.
+     */
+    private fun startPasKan() {
+        val pkg = updateForegroundPackage(force = true)
+        if (pkg.isBlank() || pkg == packageName) {
+            Engine.say("Buka game target dulu lalu tekan PAS-KAN • package game belum terdeteksi")
+            return
+        }
+        removePasKan()
+        try { touchCalibrationOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        touchCalibrationOverlay = null
+        if (open) closePanelAction?.invoke()
+
+        val b = wm.currentWindowMetrics.bounds
+        val sw = b.width().toFloat()
+        val sh = b.height().toFloat()
+        // id, label, hint, mode, joy, spec
+        val defs = listOf(
+            arrayOf("WASD", "WASD", "JALAN / ANALOG", "JOYSTICK", "1", "W"),
+            arrayOf("SPACE", "SPACE", "LOMPAT", "TAP", "0", "SPACE"),
+            arrayOf("LMB", "KLIK KIRI", "TEMBAK / SERANG", "HOLD", "0", "LEFT_CLICK"),
+            arrayOf("RMB", "KLIK KANAN", "BIDIK / PAKAI", "TAP", "0", "RIGHT_CLICK"),
+            arrayOf("SHIFT", "SHIFT", "SPRINT / JONGKOK", "HOLD", "0", "SHIFT"),
+            arrayOf("CTRL", "CTRL", "LARI", "HOLD", "0", "CTRL"),
+            arrayOf("E", "E", "TAS / AKSI", "TAP", "0", "E"),
+            arrayOf("Q", "Q", "BUANG / SKILL", "TAP", "0", "Q"),
+            arrayOf("R", "R", "RELOAD", "TAP", "0", "R"),
+            arrayOf("F", "F", "INTERAKSI", "TAP", "0", "F"),
+            arrayOf("C", "C", "JONGKOK", "HOLD", "0", "C"),
+            arrayOf("TAB", "TAB", "DAFTAR", "TAP", "0", "TAB")
+        )
+        var trayX = dp(64).toFloat()
+        var trayY = sh - dp(62)
+        val items = defs.map { d ->
+            if (trayX > sw - dp(70)) { trayX = dp(64).toFloat(); trayY -= dp(76) }
+            val item = PasKanItem(d[0], d[1], d[2], d[3], d[4] == "1", d[5], trayX, trayY)
+            trayX += dp(96)
+            item
+        }
+
+        val canvas = PasKanView(this, items, sw, sh)
+        val ringChip = TextView(this)
+        fun chip(label: String, onClick: () -> Unit) = txt(label, 9f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = grad(9, 0xDD343B45.toInt(), 0xDD1B1F25.toInt()).apply { setStroke(dp(1), 0xAAFFFFFF.toInt()) }
+            layoutParams = LinearLayout.LayoutParams(-2, dp(38)).apply { rightMargin = dp(6) }
+            setOnClickListener { onClick() }
+        }
+        fun ringLabel() = "RING ${canvas.ringPx.roundToInt()}"
+        val guide = txt(
+            "PAS-KAN • SERET TOMBOL KE TOMBOL DI GAME\nWASD: taruh di tengah analog, samakan lingkaran dengan analog game\nYang tidak dipindah tidak disimpan",
+            9f, Color.WHITE, true
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = grad(10, 0xEE15191F.toInt(), 0xDD252B34.toInt()).apply { setStroke(dp(1), 0xFF8FA3B8.toInt()) }
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        }
+        val ringMinus = chip("−") { canvas.ringPx = (canvas.ringPx - 10f).coerceAtLeast(80f); ringChip.text = ringLabel() }
+        ringChip.apply {
+            text = ringLabel()
+            textSize = 9f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = grad(9, 0xDD343B45.toInt(), 0xDD1B1F25.toInt()).apply { setStroke(dp(1), 0xAAFFFFFF.toInt()) }
+            layoutParams = LinearLayout.LayoutParams(-2, dp(38)).apply { rightMargin = dp(6) }
+        }
+        val ringPlus = chip("+") { canvas.ringPx = (canvas.ringPx + 10f).coerceAtMost(180f); ringChip.text = ringLabel() }
+        val cancel = chip("BATAL") {
+            removePasKan()
+            externalVisible(true)
+            if (!open) openPanelAction?.invoke()
+            Engine.say("PAS-KAN dibatalkan • tidak ada yang disimpan")
+        }
+        val save = chip("SIMPAN") {
+            val placed = items.filter { it.placed }
+            if (placed.isEmpty()) {
+                Engine.say("Belum ada tombol yang dipas-kan • seret dulu ke tombol game")
+            } else {
+                val radius = canvas.ringPx.roundToInt().coerceIn(80, 180)
+                val newKeys = ArrayList<FloatingKeyControl>()
+                placed.forEach { item ->
+                    val x = item.x.roundToInt().coerceAtLeast(1)
+                    val y = item.y.roundToInt().coerceAtLeast(1)
+                    if (item.joy) {
+                        listOf("W", "A", "S", "D").forEach { letter ->
+                            newKeys.add(FloatingKeyControl(letter, letter, "JOYSTICK", x, y, x, y, radius, pkg))
+                        }
+                    } else {
+                        newKeys.add(FloatingKeyControl(item.label.take(16), item.spec, item.mode, x, y, x, y, 650, pkg))
+                    }
+                }
+                val keys = readFloatingKeys()
+                keys.removeAll { k -> k.profilePackage == pkg && newKeys.any { it.name.equals(k.name, true) } }
+                keys.addAll(newKeys)
+                saveFloatingKeys(keys)
+                val ext = readExternalControls()
+                ext.removeAll { e -> e.type == "K" && e.scope == "PACKAGE" && e.targetPackage == pkg && newKeys.any { it.name.equals(e.label, true) } }
+                newKeys.forEach { ext.add(ExternalControl("K", it.name, it.externalPayload(), "PACKAGE", true, pkg)) }
+                val sp = Engine.prefs(this@FloatingService)
+                val spEdit = sp.edit().putBoolean("external_controls_enabled", true)
+                // Pertama kali: tombol layar bebas + gaya TAHAN supaya terasa seperti keyboard PC.
+                if (!sp.contains("key_hold_style")) spEdit.putInt("key_hold_style", 1)
+                spEdit.apply()
+                saveExternalControls(ext)
+                externalToggleText?.text = "QUICK BAR: ON • KETUK UNTUK SEMBUNYIKAN"
+                refreshExternalRowsAction?.invoke()
+                refreshFloatingOptionsAction?.invoke()
+                pollForegroundOnly()
+                removePasKan()
+                val touchOn = TouchControlAccessibilityService.current != null
+                Engine.say("${newKeys.size} tombol dipas-kan ke ${pkg.split('.').takeLast(2).joinToString(".")} • keyboard fisik langsung jalan, tombol layar muncul bebas di atas game • tekan ATUR untuk menggeser" +
+                    if (touchOn) "" else " • aktifkan Touch Engine dulu")
+            }
+        }
+        bar.addView(ringMinus); bar.addView(ringChip); bar.addView(ringPlus); bar.addView(cancel); bar.addView(save)
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(guide, LinearLayout.LayoutParams(-2, -2))
+            addView(bar, LinearLayout.LayoutParams(-2, -2))
+        }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(0x44000000)
+            addView(canvas, FrameLayout.LayoutParams(-1, -1))
+            addView(top, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(18) })
+        }
+        val params = WindowManager.LayoutParams(
+            b.width(), b.height(),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START; x = 0; y = 0
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        try {
+            wm.addView(root, params)
+            pasKanOverlay = root
+            externalVisible(false)
+            Engine.say("PAS-KAN dibuka • seret tombol ke tombol game, lalu SIMPAN")
+        } catch (_: Throwable) {
+            pasKanOverlay = null
+            Engine.say("Gagal membuka PAS-KAN • cek izin tampil di atas aplikasi")
+            if (!open) openPanelAction?.invoke()
         }
     }
 
@@ -2015,6 +2345,37 @@ class FloatingService : Service() {
                     Engine.prefs(me).edit().putInt("phys_kbd_mode", next).apply()
                     t.text = listOf("OFF", "GAME", "SEMUA")[next]
                     Engine.say(when (next) { 0 -> "Keyboard fisik: OFF"; 1 -> "Keyboard fisik: hanya mapping terikat game"; else -> "Keyboard fisik: semua mapping aktif di app mana pun" })
+                },
+                chipCell("Tombol layar", if (Engine.prefs(me).getInt("key_hold_style", 0) == 1) "TAHAN" else "TOGGLE") { t ->
+                    val next = if (Engine.prefs(me).getInt("key_hold_style", 0) == 1) 0 else 1
+                    Engine.prefs(me).edit().putInt("key_hold_style", next).apply()
+                    t.text = if (next == 1) "TAHAN" else "TOGGLE"
+                    Engine.say(if (next == 1) "Tombol layar: TAHAN • ditekan = jalan, dilepas = berhenti (kayak keyboard PC)" else "Tombol layar: TOGGLE • ketuk sekali untuk tahan, ketuk lagi untuk lepas")
+                },
+                chipCell("Papan tombol", if (Engine.prefs(me).getBoolean("pad_free", true)) "BEBAS" else "BAR") { t ->
+                    val next = !Engine.prefs(me).getBoolean("pad_free", true)
+                    val ed = Engine.prefs(me).edit().putBoolean("pad_free", next)
+                    if (next) ed.putInt("key_hold_style", 1)
+                    ed.apply()
+                    t.text = if (next) "BEBAS" else "BAR"
+                    externalBarSignature = ""; syncExternalControls()
+                    Engine.say(if (next) "Papan tombol BEBAS • tiap tombol jadi jendela sendiri, tekan ATUR di strip untuk menggeser • gaya TAHAN aktif" else "Papan tombol BAR • semua tombol di satu bar geser")
+                },
+                chipCell("Ukuran tombol", "${Engine.prefs(me).getInt("pad_size_dp", 54)} dp") { t ->
+                    val sizes = listOf(40, 48, 54, 62, 70)
+                    val cur = Engine.prefs(me).getInt("pad_size_dp", 54)
+                    val next = sizes[(sizes.indexOf(cur).let { if (it < 0) 2 else it } + 1) % sizes.size]
+                    Engine.prefs(me).edit().putInt("pad_size_dp", next).apply()
+                    t.text = "$next dp"
+                    externalBarSignature = ""; syncExternalControls()
+                },
+                chipCell("Transparan", "${Engine.prefs(me).getInt("pad_alpha", 85)}%") { t ->
+                    val levels = listOf(100, 85, 65, 45)
+                    val cur = Engine.prefs(me).getInt("pad_alpha", 85)
+                    val next = levels[(levels.indexOf(cur).let { if (it < 0) 1 else it } + 1) % levels.size]
+                    Engine.prefs(me).edit().putInt("pad_alpha", next).apply()
+                    t.text = "$next%"
+                    externalBarSignature = ""; syncExternalControls()
                 }))
             addView(anchoredSection("keys", "PC KEYS • CUSTOM GAME CONTROL"))
             addView(howTo("PC KEYS", listOf(
@@ -2022,7 +2383,8 @@ class FloatingService : Service() {
                 "Pilih metode: KEYBOARD EVENT (game yang menerima keyboard), TOUCH TAP, TOUCH HOLD, JOYSTICK HOLD (WASD), atau TOUCH SWIPE.",
                 "Mode TOUCH / JOYSTICK: nyalakan TOUCH ENGINE (izin Aksesibilitas), tekan ◎ PILIH TITIK DI LAYAR GAME, lalu ketuk posisi tombol di game.",
                 "SIMPAN, lalu tekan ＋ LUAR supaya tombolnya muncul di layar game. Pilih GAME INI SAJA kalau mau per game.",
-                "Punya keyboard fisik? Colok, set chip Keyboard fisik = GAME. Tombol yang sudah kamu mapping langsung jalan, W/A/S/D jadi joystick."
+                "Punya keyboard fisik? Colok, set chip Keyboard fisik = GAME. Tombol yang sudah kamu mapping langsung jalan, W/A/S/D jadi joystick.",
+                "Chip Tombol layar: TOGGLE = ketuk sekali tahan, ketuk lagi lepas. TAHAN = kayak keyboard PC, ditekan jalan, dilepas berhenti. W+D dari dua tombol digabung jadi satu jari joystick diagonal."
             )))
             addView(sec("1 • NAMA TOMBOL & KODE KEY"))
             val keyNameField = EditText(me).apply {
@@ -2389,6 +2751,12 @@ class FloatingService : Service() {
             addView(sec("2 • PILIH MODE INPUT"))
             addView(keyModeSpinner)
             addView(bedrockPresetButton)
+            addView(txt("▦ PAS-KAN • SERET TOMBOL PC KE TOMBOL GAME (WASD, KLIK, SPACE)", 7.6f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = grad(8, 0x44566A52, 0x22222E22).apply { setStroke(dp(1), 0x8877DD99.toInt()) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(4) }
+                setOnClickListener { startPasKan() }
+            })
             addView(sec("3 • MAPPING / KALIBRASI"))
             addView(joystickDirectionHint)
             addView(touchPointRow)
@@ -2464,7 +2832,7 @@ class FloatingService : Service() {
                         }
                         if (externalChanged) saveExternalControls(external)
                         Engine.say("Tombol $label diperbarui • mapping luar ikut diperbarui • mode $mode")
-                    } else if (items.size >= 16) {
+                    } else if (items.size >= 40) {
                         Engine.say("Maksimal 16 tombol custom")
                     } else {
                         items.add(control); saveFloatingKeys(items)
@@ -3381,7 +3749,7 @@ class FloatingService : Service() {
             open = !open
             val dx0 = dp(28).toFloat() * (if (rightSide) 1 else -1)
             if (open) {
-                externalBar?.visibility = View.GONE
+                externalVisible(false)
                 placeHandle(); placePanel(); body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = dx0
                 body.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
                 handle.animate().alpha(1f).setDuration(100).start()
