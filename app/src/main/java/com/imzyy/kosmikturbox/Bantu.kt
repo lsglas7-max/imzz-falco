@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -304,13 +305,71 @@ object Macro {
         } else { Macro.steps.add(Step(type, sx, sy, 0, 0, par.toInt())); Macro.save(c) }
     }
 
+    Kartu("ULANGI • LOOP BLOCK") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ULANGI RACIKAN", color = TX, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+                Text(if (loops.toInt() == 0) "FOREVER • berjalan sampai tombol STOP" else "${loops.toInt()} PUTARAN • selesai otomatis", color = DIM, fontSize = 10.sp)
+            }
+            Tombol(if (loops.toInt() == 0) "∞ FOREVER" else "${loops.toInt()}x") {
+                val cycle = listOf(1f, 5f, 10f, 25f, 0f)
+                val idx = cycle.indexOf(loops).let { if (it < 0) 0 else it }
+                loops = cycle[(idx + 1) % cycle.size]
+            }
+        }
+        FlowRow {
+            listOf("1x" to 1f, "5x" to 5f, "10x" to 10f, "25x" to 25f, "FOREVER" to 0f).forEach { (label, value) ->
+                Tombol(label, loops == value) { loops = value }
+            }
+        }
+        Text("Loop membungkus seluruh susunan block di bawah. FOREVER hanya berhenti saat kamu menekan STOP.", color = DIM, fontSize = 10.sp)
+    }
+
+    Kartu("BLOCK PALETTE • TAMBAH KOMPONEN") {
+        Text("Pilih blok untuk diracik, lalu tap screenshot game atau isi koordinat. Setiap blok akan masuk ke urutan dan dieksekusi dari atas ke bawah.", color = TX, fontSize = 11.sp)
+        FlowRow {
+            MacroBlocks.definitions.forEach { def ->
+                Button(
+                    onClick = {
+                        type = def.type
+                        par = def.defaultValue.toFloat()
+                        pend = null
+                    },
+                    modifier = Modifier.padding(end = 6.dp, bottom = 5.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(def.color),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(def.title, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+                }
+            }
+        }
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(Color(MacroBlocks.definition(type).color), RoundedCornerShape(3.dp)))
+            Spacer(Modifier.width(7.dp))
+            Text("BLOCK AKTIF • ${MacroBlocks.definition(type).title}", color = SILVER, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+        }
+        Text(MacroBlocks.description(type), color = DIM, fontSize = 10.sp)
+        val touchReady = TouchControlAccessibilityService.current != null
+        val shellReady = Engine.ready()
+        Text(
+            "ENGINE • TOUCH ${if (touchReady) "SIAP" else "OFF"} • SHIZUKU ${if (shellReady) "SIAP" else "OFF"}",
+            color = if (touchReady || shellReady) SILVER else Color(0xFFFFA0A0),
+            fontSize = 9.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+        )
+    }
+
     Kartu("Makro Membantu • Gambar") {
         FlowRow {
             Tombol("Dari galeri") { pick.launch("image/*") }
             Tombol("Screenshot terakhir") { loadShot() }
             Tombol(if (cropMode) "Mode: CROP" else "Mode: TITIK", cropMode) { cropMode = !cropMode; d0 = null; d1 = null }
         }
-        Text("Dari Imzyy: tekan SHOT dari sidebar saat game terbuka. Pilih jenis aksi, lalu tap titik pada screenshot. Untuk GESER, tap titik awal lalu titik akhir. Kalau belum ada screenshot, pakai editor koordinat manual di sidebar. Setiap slot menyimpan urutannya sendiri.", color = TX, fontSize = 11.sp)
+        Text("Cara pakai: tekan SHOT saat game terbuka atau pilih gambar dari galeri. Pilih block, lalu tap titik pada screenshot. Untuk GESER, tap titik awal lalu titik akhir. Atur durasi/jumlah, susun block, lalu tekan SIMPAN. Setiap slot menyimpan urutannya sendiri; jalankan hanya setelah posisi titik diperiksa.", color = TX, fontSize = 11.sp)
         if (b == null) Text("Belum ada gambar.", color = TX) else {
             val img = remember(b) { b.asImageBitmap() }
             val cl = crop[0]; val ct = crop[1]; val cw = crop[2]; val chh = crop[3]
@@ -355,22 +414,16 @@ object Macro {
         }
     }
 
-    Kartu("Tombol Makro (tambah sesuka lu)") {
-        FlowRow {
-            listOf("TAP", "DOUBLE", "MULTI", "TAHAN", "GESER", "SPAM", "TUNGGU").forEach { t ->
-                Tombol(t, type == t) {
-                    type = t; pend = null
-                    par = when (t) { "DOUBLE" -> 100f; "MULTI" -> 3f; "TAHAN" -> 500f; "GESER" -> 300f; "SPAM" -> 10f; "TUNGGU" -> 500f; else -> 0f }
-                }
-            }
-        }
+    Kartu("RACIK BLOCK • PARAMETER AKSI") {
+        val def = MacroBlocks.definition(type)
+        Text("${def.title} • ${def.help}", color = TX, fontSize = 11.sp)
         if (type != "TAP") {
             val lab = when (type) { "DOUBLE" -> "Jeda ketuk kedua"; "MULTI" -> "Jumlah ketukan"; "TAHAN" -> "Lama tahan"; "GESER" -> "Durasi geser"; "SPAM" -> "Jumlah tap"; else -> "Lama tunggu" }
-            Text("$lab: ${par.toInt()}" + if (type == "SPAM") "x" else " ms", color = TX, fontSize = 13.sp)
-            Slider(par, { par = it }, valueRange = when (type) { "DOUBLE" -> 40f..500f; "MULTI" -> 2f..10f; "TAHAN" -> 100f..3000f; "GESER" -> 100f..1500f; "SPAM" -> 2f..50f; else -> 50f..3000f })
+            Text("$lab: ${par.toInt()}" + if (type == "MULTI" || type == "SPAM") " kali" else " ms", color = SILVER, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Slider(par, { par = it }, valueRange = when (type) { "DOUBLE" -> 40f..2000f; "MULTI" -> 2f..10f; "TAHAN" -> 100f..8000f; "GESER" -> 100f..8000f; "SPAM" -> 1f..50f; else -> 50f..10000f })
         }
-        if (type == "TUNGGU") Tombol("Tambah jeda", true) { add(0, 0) }
-        else Text(if (type == "GESER") "Tap titik awal, lalu titik akhir di gambar." else "Tap gambar buat nambah titik.", color = TX, fontSize = 11.sp)
+        if (type == "TUNGGU") Tombol("＋ TAMBAH BLOCK JEDA", true) { add(0, 0) }
+        else Text(if (type == "GESER") "Di screenshot: tap titik awal, lalu tap titik akhir untuk membuat garis geser." else "Di screenshot: tap titik tujuan. Setelah block masuk ke urutan, kamu bisa pindah, duplikat, atau hapus.", color = DIM, fontSize = 10.sp)
     }
 
     Kartu("Slot Makro • simpan sampai 3 racikan") {
@@ -407,11 +460,39 @@ object Macro {
         Text("Ketuk tombol trigger di floating panel untuk menjalankan slot yang dipilih. Pastikan Shizuku aktif.", color = DIM, fontSize = 10.sp)
     }
 
-    Kartu("Urutan Makro (${Macro.steps.size}) • tap baris buat hapus") {
-        Macro.steps.forEachIndexed { i, s ->
-            val d = when (s.t) { "TUNGGU" -> "${s.p} ms"; "GESER" -> "${s.x},${s.y} → ${s.x2},${s.y2} (${s.p} ms)"; else -> "${s.x},${s.y}" + if (s.t == "TAP") "" else " (${s.p})" }
-            Text("${i + 1}. ${s.t}  $d", color = TX, fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth().clickable { Macro.steps.removeAt(i); Macro.save(c) }.padding(vertical = 5.dp))
+    Kartu("URUTAN BLOCK • ${Macro.steps.size}/120 • SLOT $slot") {
+        if (Macro.steps.isEmpty()) Text("Belum ada block. Pilih komponen, tap screenshot, lalu block akan tersusun di sini.", color = DIM, fontSize = 11.sp)
+        Macro.steps.forEachIndexed { i, step ->
+            val def = MacroBlocks.definition(step.t)
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(def.color).copy(alpha = 0.22f))
+            ) {
+                Row(Modifier.fillMaxWidth().padding(9.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Box(Modifier.size(width = 5.dp, height = 42.dp).background(Color(def.color), RoundedCornerShape(4.dp)))
+                    Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                        Text("${i + 1}. ${def.title}", color = TX, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+                        Text(MacroBlocks.detail(step), color = DIM, fontSize = 9.sp)
+                    }
+                    Column {
+                        Text("↑", color = TX, modifier = Modifier.clickable {
+                            if (i > 0) { val item = Macro.steps.removeAt(i); Macro.steps.add(i - 1, item); Macro.save(c) }
+                        }.padding(horizontal = 7.dp, vertical = 2.dp))
+                        Text("↓", color = TX, modifier = Modifier.clickable {
+                            if (i < Macro.steps.lastIndex) { val item = Macro.steps.removeAt(i); Macro.steps.add(i + 1, item); Macro.save(c) }
+                        }.padding(horizontal = 7.dp, vertical = 2.dp))
+                    }
+                    Column {
+                        Text("⧉", color = SILVER, modifier = Modifier.clickable {
+                            if (Macro.steps.size < 120) { Macro.steps.add(i + 1, Step(step.t, step.x, step.y, step.x2, step.y2, step.p)); Macro.save(c) }
+                        }.padding(horizontal = 7.dp, vertical = 2.dp))
+                        Text("×", color = Color(0xFFFF9A9A), modifier = Modifier.clickable {
+                            Macro.steps.removeAt(i); Macro.save(c)
+                        }.padding(horizontal = 7.dp, vertical = 2.dp))
+                    }
+                }
+            }
         }
         if (Macro.steps.isNotEmpty()) FlowRow {
             Tombol("Hapus terakhir") { Macro.steps.removeAt(Macro.steps.lastIndex); Macro.save(c) }
@@ -431,6 +512,12 @@ object Macro {
         Text("Mulai setelah: ${delay.toInt()} detik", color = TX, fontSize = 13.sp)
         Slider(delay, { delay = it }, valueRange = 0f..10f, steps = 9)
         FlowRow {
+            Tombol("Simpan ✓") {
+                Macro.save(c)
+                Engine.prefs(c).edit().putInt("mk_loop", loops.toInt()).putInt("mk_gap", gap.toInt())
+                    .putFloat("mk_speed", speed).putInt("mk_jit", jitter.toInt()).putInt("mk_delay", delay.toInt()).apply()
+                Toast.makeText(c, "Slot $slot tersimpan • ${Macro.steps.size} block", Toast.LENGTH_SHORT).show()
+            }
             Tombol("Jalankan ▶", true) {
                 Engine.prefs(c).edit().putInt("mk_loop", loops.toInt()).putInt("mk_gap", gap.toInt())
                     .putFloat("mk_speed", speed).putInt("mk_jit", jitter.toInt()).putInt("mk_delay", delay.toInt()).apply()

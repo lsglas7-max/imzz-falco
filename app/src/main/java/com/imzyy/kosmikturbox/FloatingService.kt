@@ -915,7 +915,8 @@ class FloatingService : Service() {
                                     Engine.say("Touch Engine belum aktif • buka PC KEYS lalu aktifkan izin Aksesibilitas")
                                 }
                                 v.isPressed = true
-                                // KEYBOARD PC asli: ditekan = key turun, dilepas = key naik (Shizuku). Gagal -> cara lama.
+                                // KEYBOARD PC asli: ditekan = key turun, dilepas = key naik (Shizuku).
+                                // Jika InputManager menolak, tampilkan status gagal; jangan berpura-pura memakai keyevent biasa.
                                 if (acceptedDown && control != null && control.mode == "KEY" &&
                                     Engine.prefs(this@FloatingService).getBoolean("key_real_inject", true)) {
                                     injectHeld = KeyInjector.press(control.spec, true, injX(), injY())
@@ -1425,41 +1426,23 @@ class FloatingService : Service() {
                     if (accepted) {
                         val releaseAfter = if (control.mode == "JOYSTICK") 700L else control.duration.toLong()
                         h.postDelayed({ TouchControlAccessibilityService.current?.endHold(id) }, releaseAfter)
-                    }
-                    else Engine.say("Touch Engine menolak HOLD • batas pointer atau gesture sedang sibuk")
+                    } else Engine.say("Touch Engine menolak HOLD • batas pointer atau gesture sedang sibuk")
                 }
             }
-            else -> {
-                if (!Engine.ready()) { Engine.say("Shizuku belum aktif • izinkan dulu biar keyboard keyevent jalan"); return }
-                val tokens = if (control.spec.equals("WASD", true)) listOf("W", "A", "S", "D")
-                    else control.spec.uppercase().split("+").map { it.trim() }
-                val script = when {
-                    tokens.size == 1 && tokens[0] == "LEFT_CLICK" -> "input mouse tap $mouseX $mouseY"
-                    tokens.size == 1 && tokens[0] == "RIGHT_CLICK" -> "input gamepad keyevent 97"
-                    tokens.size == 1 && tokens[0] == "SCROLL_UP" -> "input mouse scroll $mouseX $mouseY --axis VSCROLL,2"
-                    tokens.size == 1 && tokens[0] == "SCROLL_DOWN" -> "input mouse scroll $mouseX $mouseY --axis VSCROLL,-2"
-                    else -> {
-                        val codes = tokens.mapNotNull { keyCode(it) }
-                        if (codes.isEmpty()) { Engine.say("Key spec tidak dikenal: ${control.spec}"); return }
-                        val codeList = codes.joinToString(" ")
-                        val gamepad = tokens.all { it.startsWith("GAMEPAD_") }
-                        when {
-                            gamepad -> "input gamepad keyevent $codeList"
-                            codes.size == 1 && hold -> "input keyevent --longpress ${codes.first()}"
-                            codes.size == 1 -> "input keyevent ${codes.first()}"
-                            else -> {
-                                val sdk = "SDK=\$(getprop ro.build.version.sdk)"
-                                "$sdk; if [ \"\$SDK\" -ge 34 ]; then input keycombination -t 55 $codeList; else " +
-                                    codes.joinToString("; ") { "input keyevent $it" } + "; fi"
-                            }
-                        }
-                    }
+            "KEY" -> {
+                // A real PC-style key event needs Shizuku's InputManager injection. Do not claim
+                // success via `input keyevent`, which cannot maintain a key-down state for a hold.
+                if (!KeyInjector.available()) {
+                    Engine.say("Keyboard event gagal • aktifkan Shizuku dan izinkan Kosmik TurboX")
+                    return
                 }
                 thread {
-                    val result = Engine.sh(script)
-                    if (result.startsWith("ERROR:") || result.contains("Permission denied", true) || result.contains("not found", true)) {
-                        Engine.say("Gagal mengirim ${control.spec} • ${result.take(120)}")
-                    }
+                    val downOk = KeyInjector.press(control.spec, true, mouseX, mouseY)
+                    if (downOk) {
+                        try { Thread.sleep(if (hold) 420L else 65L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                        val upOk = KeyInjector.press(control.spec, false, mouseX, mouseY)
+                        if (!upOk) Engine.say("Key-up ${control.spec} gagal • tekan RELEASE ALL pada panel PC Keys")
+                    } else Engine.say("Gagal mengirim key ${control.spec} • perangkat menolak InputManager injection")
                 }
             }
         }
@@ -1507,35 +1490,29 @@ class FloatingService : Service() {
         val b = wm.currentWindowMetrics.bounds
         val sw = b.width().toFloat()
         val sh = b.height().toFloat()
-        // id, label, hint, mode, joy, spec
-        val defs = listOf(
-            arrayOf("WASD", "WASD", "JALAN / ANALOG", "JOYSTICK", "1", "W"),
-            arrayOf("SPACE", "SPACE", "LOMPAT", "TAP", "0", "SPACE"),
-            arrayOf("LMB", "KLIK KIRI", "TEMBAK / SERANG", "HOLD", "0", "LEFT_CLICK"),
-            arrayOf("RMB", "KLIK KANAN", "BIDIK / PAKAI", "TAP", "0", "RIGHT_CLICK"),
-            arrayOf("SHIFT", "SHIFT", "SPRINT / JONGKOK", "HOLD", "0", "SHIFT"),
-            arrayOf("CTRL", "CTRL", "LARI", "HOLD", "0", "CTRL"),
-            arrayOf("E", "E", "TAS / AKSI", "TAP", "0", "E"),
-            arrayOf("Q", "Q", "BUANG / SKILL", "TAP", "0", "Q"),
-            arrayOf("R", "R", "RELOAD", "TAP", "0", "R"),
-            arrayOf("F", "F", "INTERAKSI", "TAP", "0", "F"),
-            arrayOf("C", "C", "JONGKOK", "HOLD", "0", "C"),
-            arrayOf("TAB", "TAB", "DAFTAR", "TAP", "0", "TAB")
-        )
+        // Auto-detect the installed game and build a matching recommended control tray.
+        // Exact HUD coordinates are never guessed: the player aligns each suggested key to the
+        // visible in-game control once, then the package-scoped profile is saved and auto-applied.
+        val preset = GameKeyPresets.detect(this, pkg)
+        val modePrefKey = "paskan_kbd_$pkg"
+        val hadGameMode = Engine.prefs(this).contains(modePrefKey)
+        var kbdMode = if (hadGameMode) Engine.prefs(this).getBoolean(modePrefKey, preset.keyboardPreferred)
+            else preset.keyboardPreferred
+        Engine.prefs(this).edit().putString("pc_key_preset_$pkg", preset.id).apply()
+        val defs = preset.controls
         var trayX = dp(64).toFloat()
         var trayY = sh - dp(62)
         val items = defs.map { d ->
-            if (trayX > sw - dp(70)) { trayX = dp(64).toFloat(); trayY -= dp(62) }
-            val item = PasKanItem(d[0], d[1], d[2], d[3], d[4] == "1", d[5], trayX, trayY)
-            trayX += if (d[1].length <= 3) dp(64) else dp(92)
+            if (trayX > sw - dp(78)) { trayX = dp(64).toFloat(); trayY -= dp(62) }
+            val item = PasKanItem(d.id, d.label, d.hint, d.mode, d.joystick, d.spec, trayX, trayY)
+            trayX += if (d.label.length <= 3) dp(64) else dp(92)
             item
         }.toMutableList()
-        var kbdMode = Engine.prefs(this).getBoolean("paskan_kbd", false)
         fun modeLabel() = if (kbdMode) "MODE: KEYBOARD" else "MODE: SENTUH"
         fun guideText() = if (kbdMode)
-            "PAS-KAN • KEYBOARD PC ASLI\nSeret tombol ke MANA SAJA di layar = di situ tombolnya muncul\nDitekan = key turun, dilepas = key naik (butuh Shizuku)\nYang tidak dipindah tidak disimpan"
+            "${preset.title} • PRESET TERDETEKSI\nPAS-KAN • KEYBOARD PC ASLI\nSeret keycap ke area kosong tempat tombol layar akan muncul. Tekan = key turun, lepas = key naik. Perlu Shizuku + dukungan keyboard dari game.\n${preset.description}\nYang tidak dipindah tidak disimpan."
         else
-            "PAS-KAN • SERET TOMBOL KE TOMBOL DI GAME\nWASD: taruh di tengah analog, samakan lingkaran dengan analog game\nYang tidak dipindah tidak disimpan"
+            "${preset.title} • PRESET TERDETEKSI\nPAS-KAN • TOUCH MAPPING\nSeret setiap blok ke tombol HUD yang sesuai. WASD diletakkan di pusat analog; arah dihitung otomatis.\n${preset.description}\nPosisi HUD tiap game bisa berbeda, jadi cocokkan sekali sebelum SIMPAN."
 
         val canvas = PasKanView(this, items, sw, sh)
         val ringChip = TextView(this)
@@ -1574,10 +1551,14 @@ class FloatingService : Service() {
             if (!open) openPanelAction?.invoke()
             Engine.say("PAS-KAN dibatalkan • tidak ada yang disimpan")
         }
-        val save = chip("SIMPAN") {
+        val save = chip("SIMPAN • APPLY") {
             val placed = items.filter { it.placed }
-            if (placed.isEmpty()) {
-                Engine.say("Belum ada tombol yang dipas-kan • seret dulu ke tombol game")
+            if (kbdMode && !KeyInjector.available()) {
+                Engine.say("KEYBOARD PC belum siap • aktifkan Shizuku dan izinkan Kosmik TurboX sebelum Apply")
+            } else if (!kbdMode && TouchControlAccessibilityService.current == null) {
+                Engine.say("TOUCH ENGINE belum aktif • aktifkan Aksesibilitas Kosmik TurboX dulu, lalu Apply preset")
+            } else if (placed.isEmpty()) {
+                Engine.say("Belum ada kontrol yang dipas-kan • seret blok ke HUD game dulu")
             } else {
                 val radius = canvas.ringPx.roundToInt().coerceIn(80, 180)
                 val newKeys = ArrayList<FloatingKeyControl>()
@@ -1634,20 +1615,26 @@ class FloatingService : Service() {
                 pollForegroundOnly()
                 removePasKan()
                 val touchOn = TouchControlAccessibilityService.current != null
-                if (kbdMode) Engine.say("${newKeys.size} tombol KEYBOARD PC dipasang di ${pkg.split('.').takeLast(2).joinToString(".")} • muncul di titik yang kamu taruh • tekan ATUR untk geser, RAPIKAN untuk susun ulang" +
-                    if (Engine.ready()) "" else " • aktifkan Shizuku dulu")
-                else Engine.say("${newKeys.size} tombol dipas-kan ke ${pkg.split('.').takeLast(2).joinToString(".")} • keyboard fisik langsung jalan, tombol layar muncul bebas di atas game • tekan ATUR untuk menggeser" +
-                    if (touchOn) "" else " • aktifkan Touch Engine dulu")
+                if (kbdMode) Engine.say("PRESET ${preset.title} diterapkan • ${newKeys.size} keycap aktif untuk ${pkg.split('.').takeLast(2).joinToString(".")} • tekan keycap untuk mengirim keyboard event")
+                else Engine.say("PRESET ${preset.title} diterapkan • ${newKeys.size} kontrol touch aktif untuk ${pkg.split('.').takeLast(2).joinToString(".")} • keyboard fisik juga terhubung ke mapping")
             }
         }
         lateinit var modeChipRef: TextView
         val modeChip = chip(modeLabel()) {
-            kbdMode = !kbdMode
-            Engine.prefs(this@FloatingService).edit().putBoolean("paskan_kbd", kbdMode).apply()
+            val nextMode = !kbdMode
+            if (nextMode && !KeyInjector.available()) {
+                Engine.say("Mode KEYBOARD PC perlu Shizuku aktif dan izin Kosmik TurboX • tetap di MODE SENTUH")
+                return@chip
+            }
+            kbdMode = nextMode
+            Engine.prefs(this@FloatingService).edit()
+                .putBoolean("paskan_kbd", kbdMode)
+                .putBoolean(modePrefKey, kbdMode)
+                .apply()
             modeChipRef.text = modeLabel(); guide.text = guideText()
         }
         modeChipRef = modeChip
-        val extraKeys = listOf("G", "V", "X", "Z", "T", "B", "M", "N", "1", "2", "3", "4", "5", "ESC", "ALT", "H", "J", "K", "L", "Y", "U", "I", "O", "P")
+        val extraKeys = (preset.extraKeys + listOf("G", "V", "X", "Z", "T", "B", "M", "N", "1", "2", "3", "4", "5", "ESC", "ALT", "H", "J", "K", "L", "Y", "U", "I", "O", "P")).distinct()
         var extraIdx = 0
         lateinit var extraChipRef: TextView
         val extraChip = chip("＋ ${extraKeys[0]}") {
@@ -3259,7 +3246,29 @@ class FloatingService : Service() {
                 "Tekan SIMPAN. Tombol langsung muncul di atas game, tanpa setting lagi. ATUR = geser, RAPIKAN = susun ulang otomatis.",
                 "Berlaku untuk game dari Play Store, Galaxy Store, Palm Store, Vivo, APK manual, dll. Satu profil per game."
             )))
-            addView(txt("▦ PAS-KAN • RACIK TOMBOL PC, LANGSUNG PAKAI (SENTUH / KEYBOARD)", 7.6f, Color.WHITE, true).apply {
+            val detectedGamePackage = updateForegroundPackage(force = true).takeUnless { it == packageName }.orEmpty()
+            val detectedPreset = detectedGamePackage.takeIf { it.isNotBlank() }?.let { GameKeyPresets.detect(me, it) }
+            addView(txt(
+                if (detectedPreset != null) "GAME TERDETEKSI • ${detectedPreset.title}\n${detectedGamePackage.take(54)}\n${detectedPreset.description}"
+                else "GAME BELUM TERDETEKSI • buka game target dulu, lalu tekan AUTO DETECT.",
+                7f, SILV, true
+            ).apply { maxLines = 4; setPadding(dp(3), dp(5), dp(3), dp(4)) })
+            val inputHealth = txt("INPUT ENGINE • SHIZUKU: ${if (Engine.ready()) "SIAP" else "OFF"} • TOUCH: ${if (TouchControlAccessibilityService.current != null) "SIAP" else "OFF"}", 7f, LIGHT, true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(5), dp(6), dp(5), dp(6))
+                background = grad(7, 0x332D333B, 0x11191E24)
+                layoutParams = LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(3) }
+                setOnClickListener {
+                    val keyReady = KeyInjector.available()
+                    val touchReady = TouchControlAccessibilityService.current != null
+                    text = "INPUT ENGINE • KEY: ${if (keyReady) "READY ✓" else "OFF"} • TOUCH: ${if (touchReady) "READY ✓" else "OFF"}"
+                    Engine.say(if (keyReady || touchReady) "Input check selesai • Key ${if (keyReady) "siap" else "belum aktif"}, Touch ${if (touchReady) "siap" else "belum aktif"}" else "Tidak ada input engine aktif • aktifkan Shizuku atau Touch Engine")
+                }
+            }
+            addView(inputHealth)
+            addView(txt("AUTO APPLY = deteksi jenis game + siapkan layout key yang sesuai. Untuk game sentuh, PAS-KAN tetap perlu dicocokkan ke posisi HUD yang terlihat karena tiap game dapat mengubah letak tombol.", 6.8f, DIM).apply {
+                maxLines = 4; setPadding(dp(2), dp(3), dp(2), dp(4))
+            })
+            addView(txt("▦ AUTO DETECT GAME • APPLY PC KEY PRESET", 7.6f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER
                 background = grad(8, 0x44566A52, 0x22222E22).apply { setStroke(dp(1), 0x8877DD99.toInt()) }
                 layoutParams = LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(4) }
@@ -3341,7 +3350,7 @@ class FloatingService : Service() {
                         if (externalChanged) saveExternalControls(external)
                         Engine.say("Tombol $label diperbarui • mapping luar ikut diperbarui • mode $mode")
                     } else if (items.size >= 40) {
-                        Engine.say("Maksimal 16 tombol custom")
+                        Engine.say("Maksimal 40 tombol custom per instalasi")
                     } else {
                         items.add(control); saveFloatingKeys(items)
                         Engine.say("Tombol $label disimpan • mode $mode • tekan ＋ LUAR")
@@ -3716,6 +3725,40 @@ class FloatingService : Service() {
                 maxLines = 6; setPadding(0, 0, 0, dp(5))
             })
             macroEditor.addView(macroType, LinearLayout.LayoutParams(-1, dp(38)))
+            val macroActionHelp = txt(MacroBlocks.description("TAP"), 7.1f, LIGHT).apply {
+                maxLines = 3; setPadding(dp(3), dp(3), dp(3), dp(4))
+            }
+            fun macroBlockChip(title: String, type: String): TextView = txt(title, 6.7f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(6), dp(2), dp(6))
+                tooltipText = MacroBlocks.description(type)
+                background = grad(8, MacroBlocks.definition(type).color, 0xFF1C2026.toInt()).apply {
+                    setStroke(dp(1), 0x66FFFFFF)
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(3); bottomMargin = dp(3) }
+                setOnClickListener {
+                    val index = listOf("TAP", "DOUBLE", "MULTI", "TAHAN", "GESER", "SPAM", "TUNGGU").indexOf(type)
+                    if (index >= 0) macroType.setSelection(index)
+                    macroActionHelp.text = "${MacroBlocks.definition(type).title} • ${MacroBlocks.description(type)}"
+                    Engine.say("Block ${MacroBlocks.definition(type).title} dipilih • ${MacroBlocks.description(type)}")
+                }
+            }
+            fun paletteRow(items: List<Pair<String, String>>): LinearLayout = LinearLayout(me).apply {
+                orientation = LinearLayout.HORIZONTAL
+                items.forEach { (type, title) -> addView(macroBlockChip(title, type)) }
+            }
+            val blockPaletteRow1 = paletteRow(listOf("TAP" to "KLIK", "DOUBLE" to "DOUBLE", "MULTI" to "MULTI"))
+            val blockPaletteRow2 = paletteRow(listOf("TAHAN" to "TAHAN", "GESER" to "GESER", "SPAM" to "M. TEKAN"))
+            val blockPaletteRow3 = paletteRow(listOf("TUNGGU" to "JEDA"))
+            macroEditor.addView(txt("TAMBAH KOMPONEN • PILIH BLOCK, LALU TAP SCREENSHOT / ISI KOORDINAT", 7f, SILV, true).apply {
+                setPadding(dp(2), dp(4), 0, dp(3))
+            })
+            macroEditor.addView(blockPaletteRow1)
+            macroEditor.addView(blockPaletteRow2)
+            macroEditor.addView(blockPaletteRow3)
+            macroEditor.addView(macroActionHelp)
             fun field(hint: String, initial: String, weight: Float = 1f) = EditText(me).apply {
                 this.hint = hint; setSingleLine(true); setText(initial); textSize = 10f
                 inputType = InputType.TYPE_CLASS_NUMBER
@@ -3751,6 +3794,7 @@ class FloatingService : Service() {
                     }
                     durationField.setText(preset)
                     durationField.hint = if (action == "MULTI" || action == "SPAM") "Jumlah" else if (action == "TUNGGU") "Jeda ms" else "Durasi ms"
+                    macroActionHelp.text = MacroBlocks.description(action)
                 }
             }
             macroEditor.addView(row(durationField, txt("Durasi / jeda (ms)", 7.5f, DIM).apply {
@@ -3778,8 +3822,24 @@ class FloatingService : Service() {
             val macroSummary = txt("0 / 120 LANGKAH • SLOT ${Macro.slot(me)}", 7f, SILV, true).apply {
                 setPadding(0, dp(3), 0, dp(2))
             }
-            macroEditor.addView(txt("URUTAN LANGKAH • DUPLIKAT / PINDAH / HAPUS", 7f, SILV, true).apply { setPadding(0, dp(4), 0, dp(2)) })
+            macroEditor.addView(txt("RACIKAN BLOCK • SEPERTI WORKFLOW", 7f, SILV, true).apply { setPadding(0, dp(4), 0, dp(2)) })
             macroEditor.addView(macroSummary)
+            val macroLoopBlock = txt("ULANGI • ${loopLbl(Engine.prefs(me).getInt("mk_loop", 1))} PUTARAN", 7.6f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = grad(9, 0xFFD17B2B.toInt(), 0xFF8F4B24.toInt()).apply { setStroke(dp(1), 0x88FFFFFF.toInt()) }
+                layoutParams = LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(3); bottomMargin = dp(4) }
+                setOnClickListener {
+                    val current = Engine.prefs(me).getInt("mk_loop", 1)
+                    val index = loopVals.indexOf(current).let { if (it < 0) 0 else it }
+                    val next = loopVals[(index + 1) % loopVals.size]
+                    Engine.prefs(me).edit().putInt("mk_loop", next).apply()
+                    text = "ULANGI • ${loopLbl(next)} PUTARAN"
+                    Engine.say(if (next == 0) "Loop Forever aktif • hentikan dengan STOP" else "Loop ${next} putaran")
+                }
+            }
+            macroEditor.addView(macroLoopBlock)
+            macroEditor.addView(txt("URUTAN LANGKAH • TIAP KARTU ADALAH SATU BLOCK YANG AKAN DIJALANKAN BERURUTAN", 6.8f, SILV, true).apply { setPadding(0, dp(2), 0, dp(2)) })
             macroEditor.addView(macroStepRows)
             fun renderMacroSteps() {
                 macroStepRows.removeAllViews()
@@ -3787,16 +3847,21 @@ class FloatingService : Service() {
                 val tapCount = Macro.steps.count { it.t == "TAP" || it.t == "DOUBLE" || it.t == "MULTI" || it.t == "SPAM" }
                 val dragCount = Macro.steps.count { it.t == "GESER" }
                 val waitCount = Macro.steps.count { it.t == "TUNGGU" }
-                macroSummary.text = "${Macro.steps.size} / 120 LANGKAH • TAP $tapCount • GESER $dragCount • JEDA $waitCount • SLOT ${Macro.slot(me)}"
+                macroSummary.text = "${Macro.steps.size} / 120 BLOCK • TAP $tapCount • GESER $dragCount • JEDA $waitCount • SLOT ${Macro.slot(me)}"
+                macroLoopBlock.text = "ULANGI • ${loopLbl(Engine.prefs(me).getInt("mk_loop", 1))} PUTARAN"
                 if (Macro.steps.isEmpty()) {
                     macroStepRows.addView(txt("Belum ada langkah. Tambahkan dari screenshot, koordinat, atau tombol TUNGGU.", 7f, DIM).apply { maxLines = 2 })
                 } else {
                     Macro.steps.forEachIndexed { index, step ->
-                        val detail = if (step.t == "TUNGGU") "${step.p} ms" else if (step.t == "GESER")
-                            "${step.x},${step.y} → ${step.x2},${step.y2} • ${step.p} ms"
-                        else "${step.x},${step.y}" + if (step.p > 0) " • ${step.p}" else ""
-                        val label = txt("${index + 1}. ${step.t} • $detail", 7f, Color.WHITE, true).apply {
-                            layoutParams = LinearLayout.LayoutParams(0, dp(29), 1f)
+                        val blockDef = MacroBlocks.definition(step.t)
+                        val card = LinearLayout(me).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(7), dp(5), dp(5), dp(5))
+                            background = grad(8, blockDef.color, 0xFF191D23.toInt()).apply { setStroke(dp(1), 0x55FFFFFF) }
+                            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) }
+                        }
+                        val label = txt("${index + 1}  •  ${blockDef.title}", 7.5f, Color.WHITE, true).apply {
+                            layoutParams = LinearLayout.LayoutParams(0, dp(26), 1f)
                             gravity = Gravity.CENTER_VERTICAL; maxLines = 1
                         }
                         val up = txt("↑", 10f, LIGHT, true).apply {
@@ -3804,7 +3869,7 @@ class FloatingService : Service() {
                             setOnClickListener {
                                 if (index > 0) {
                                     val item = Macro.steps.removeAt(index); Macro.steps.add(index - 1, item); Macro.save(me)
-                                    renderMacroSteps(); status.text = "Langkah dipindah ke atas"
+                                    renderMacroSteps(); status.text = "Block dipindah ke atas"
                                 }
                             }
                         }
@@ -3813,7 +3878,7 @@ class FloatingService : Service() {
                             setOnClickListener {
                                 if (index < Macro.steps.lastIndex) {
                                     val item = Macro.steps.removeAt(index); Macro.steps.add(index + 1, item); Macro.save(me)
-                                    renderMacroSteps(); status.text = "Langkah dipindah ke bawah"
+                                    renderMacroSteps(); status.text = "Block dipindah ke bawah"
                                 }
                             }
                         }
@@ -3824,7 +3889,7 @@ class FloatingService : Service() {
                                 else {
                                     Macro.steps.add(index + 1, Step(step.t, step.x, step.y, step.x2, step.y2, step.p))
                                     Macro.save(me); renderMacroSteps()
-                                    status.text = "Langkah ${index + 1} berhasil diduplikat"
+                                    status.text = "Block ${index + 1} berhasil diduplikat"
                                 }
                             }
                         }
@@ -3832,14 +3897,12 @@ class FloatingService : Service() {
                             setPadding(dp(6), dp(4), dp(3), dp(4))
                             setOnClickListener {
                                 Macro.steps.removeAt(index); Macro.save(me); renderMacroSteps()
-                                status.text = "Langkah ${index + 1} dihapus • ${Macro.steps.size} tersisa"
+                                status.text = "Block ${index + 1} dihapus • ${Macro.steps.size} tersisa"
                             }
                         }
-                        macroStepRows.addView(row(label, up, down, duplicateStep, deleteStep).apply {
-                            gravity = Gravity.CENTER_VERTICAL
-                            if (index % 2 == 0) background = grad(6, 0x221F252D, 0x1115191F)
-                            setPadding(dp(3), 0, dp(2), 0)
-                        })
+                        card.addView(row(label, up, down, duplicateStep, deleteStep).apply { gravity = Gravity.CENTER_VERTICAL })
+                        card.addView(txt(MacroBlocks.detail(step), 6.8f, LIGHT).apply { setPadding(0, dp(2), 0, 0) })
+                        macroStepRows.addView(card)
                     }
                 }
             }

@@ -11,7 +11,8 @@ import java.lang.reflect.Method
 /**
  * Keyboard + mouse PC ASLI lewat Shizuku (InputManager.injectInputEvent).
  * Beda dengan `input keyevent` (cuma ketuk), di sini key bisa DITAHAN: tekan = key turun, lepas = key naik,
- * persis keyboard fisik. Semua lewat refleksi, jadi kalau perangkat menolak, pemanggil jatuh ke cara lama.
+ * persis keyboard fisik. Semua lewat refleksi; bila perangkat menolak event, hasilnya FALSE dan UI
+ * menampilkan kegagalan. Tidak ada fallback palsu yang mengaku berhasil.
  */
 object KeyInjector {
     private var service: Any? = null
@@ -63,11 +64,20 @@ object KeyInjector {
         if (!down && !downAt.containsKey(code)) return true
         val now = SystemClock.uptimeMillis()
         val t0 = if (down) now else (downAt[code] ?: now)
-        if (down) { downAt[code] = now; order.add(code) }
         val src = if (code in KeyEvent.KEYCODE_BUTTON_A..KeyEvent.KEYCODE_BUTTON_MODE) InputDevice.SOURCE_GAMEPAD else InputDevice.SOURCE_KEYBOARD
         val ev = KeyEvent(t0, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, 0, metaNow(), -1, 0, 0, src)
         val ok = send(ev)
-        if (!down) { downAt.remove(code); order.remove(code) }
+        if (ok) {
+            if (down) {
+                downAt[code] = now
+                if (code !in order) order.add(code)
+            } else {
+                downAt.remove(code)
+                order.remove(code)
+            }
+        }
+        // On rejected key-up, keep the pressed state so RELEASE ALL can retry instead of
+        // forgetting a key that may still be down in the target input pipeline.
         return ok
     }
 
@@ -86,6 +96,10 @@ object KeyInjector {
         val ev = MotionEvent.obtain(mouseDownTime, now, action, 1, props, coords, metaNow(), mouseBtn, 1f, 1f, -1, 0, InputDevice.SOURCE_MOUSE, 0)
         val ok = send(ev)
         ev.recycle()
+        if (!ok) {
+            // Restore our bookkeeping on failure; a later RELEASE ALL may retry the release.
+            mouseBtn = before
+        }
         return ok
     }
 
@@ -109,7 +123,8 @@ object KeyInjector {
         if (tokens.isEmpty()) return false
         val list = if (down) tokens else tokens.reversed()
         var ok = true
-        list.forEach { t ->
+        val pressed = ArrayList<String>()
+        for (t in list) {
             val r = when (t) {
                 "LEFT_CLICK" -> mouse(MotionEvent.BUTTON_PRIMARY, down, x.toFloat(), y.toFloat())
                 "RIGHT_CLICK" -> mouse(MotionEvent.BUTTON_SECONDARY, down, x.toFloat(), y.toFloat())
@@ -117,7 +132,21 @@ object KeyInjector {
                 "SCROLL_DOWN" -> if (down) scroll(false, x.toFloat(), y.toFloat()) else true
                 else -> KeyMap.code(t)?.let { key(it, down) } ?: false
             }
-            if (!r) ok = false
+            if (r && down) pressed.add(t)
+            if (!r) {
+                ok = false
+                // A chord is all-or-nothing: release earlier keys if a later key was rejected.
+                if (down) {
+                    pressed.asReversed().forEach { token ->
+                        when (token) {
+                            "LEFT_CLICK" -> mouse(MotionEvent.BUTTON_PRIMARY, false, x.toFloat(), y.toFloat())
+                            "RIGHT_CLICK" -> mouse(MotionEvent.BUTTON_SECONDARY, false, x.toFloat(), y.toFloat())
+                            else -> KeyMap.code(token)?.let { key(it, false) }
+                        }
+                    }
+                    break
+                }
+            }
         }
         return ok
     }
