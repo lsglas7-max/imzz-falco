@@ -1,0 +1,14 @@
+KOSMIK TURBOX v1.5.37 — LANDSCAPE FLOATING LAYOUT + LOGIN UI REFRESH
+
+Perubahan:
+- Landscape floating rails menggunakan lebar adaptif berdasarkan lebar layar.
+- Memberi safe margin di tepi dan menghapus FLAG_LAYOUT_NO_LIMITS dari jendela panel landscape untuk menghindari konten terpotong.
+- Menambahkan chevron neon merah di ruang tengah memakai overlay non-touchable, sehingga game tetap terlihat dan menerima sentuhan.
+- Menghapus FLAG_LAYOUT_NO_LIMITS pada panel landscape agar safe margin dan batas layar dihormati.
+- Tap pada area kosong di luar kedua rail menutup panel; tap pada rail seberang tidak menutup panel.
+- Tombol X menutup panel tanpa menghentikan service floating.
+- Panel kanan memiliki label SYSTEM MONITOR dan tetap scrollable untuk quick controls.
+- Halaman login dirapikan menjadi desain graphite/monochrome dengan grid halus, tipografi lebih tegas, form ringkas, dan layout dua kolom pada layar lebar.
+- Tidak mengubah logika akun, Owner, Diamond, audio, File Center, Tools Pembantu, atau FPS Monitor.
+
+Build status: source-level changes only; assembleDebug perlu diverifikasi melalui Android SDK/Gradle.

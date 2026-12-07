@@ -112,6 +112,8 @@ class FloatingService : Service() {
     /** Jendela kanan terpisah agar area tengah game benar-benar tidak tertutup saat landscape. */
     private var rightPanel: View? = null
     private var rightPanelLp: WindowManager.LayoutParams? = null
+    /** Non-touchable center chevrons that complete the RedMagic-style landscape frame. */
+    private var landscapeFrame: View? = null
     private var pointer: View? = null
     private var pointerLp: WindowManager.LayoutParams? = null
     private var cursorOverlay: View? = null
@@ -1129,7 +1131,8 @@ class FloatingService : Service() {
         val keepMonitor = Engine.prefs(this).getBoolean("monitor_enabled", false)
         try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { rightPanel?.let { wm.removeView(it) } } catch (_: Throwable) {}
-        rightPanel = null; rightPanelLp = null
+        try { landscapeFrame?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        rightPanel = null; rightPanelLp = null; landscapeFrame = null
         monitorCard = null; monitorLp = null; monitorTexts.clear(); monitorIcon = null; monitorIconPackage = ""; monitorOpen = false
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}
@@ -4120,7 +4123,7 @@ class FloatingService : Service() {
             addView(row(
                 txt("KOSMIK TURBOX", if (wide) 9f else 10f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
                 txt("⇄", 14f, CY, true).apply { setPadding(dp(7), dp(2), dp(7), dp(2)); setOnClickListener { flip() } },
-                txt("✕", 13f, CY, true).apply { setPadding(dp(7), dp(2), dp(2), dp(2)); setOnClickListener { stopSelf() } }
+                txt("✕", 13f, CY, true).apply { setPadding(dp(7), dp(2), dp(2), dp(2)); contentDescription = "Tutup panel"; setOnClickListener { if (open) closePanelAction?.invoke() } }
             ).apply { gravity = Gravity.CENTER_VERTICAL })
             if (wide) {
                 addView(row(gauge("fps", "GAME FPS", 120f, CY, 62), gauge("cpu", "CPU", 100f, GOLD, 62)).apply { setPadding(0, dp(5), 0, 0) })
@@ -4142,6 +4145,10 @@ class FloatingService : Service() {
         val rightBody: LinearLayout? = if (wide) LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(7), dp(7), dp(7), dp(7))
             background = panelSurface()
+            addView(row(
+                txt("SYSTEM MONITOR", 8.5f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f); letterSpacing = 0.08f },
+                txt("● LIVE", 7f, 0xFFFF6676.toInt(), true)
+            ).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(1), dp(2), dp(4)) })
             addView(row(gauge("gpu", "GPU", 100f, 0xFFC4C8CF.toInt(), 62), gauge("bat", "BAT", 100f, Color.WHITE, 62)).apply { setPadding(0, dp(3), 0, 0) })
             addView(row(stat("appfps", "APP FPS", Color.WHITE), stat("therm", "THERM", Color.WHITE),
                 stat("mode", "MODE", Color.WHITE), stat("fpscap", "FRAME CAP", Color.WHITE)).apply { setPadding(0, dp(5), 0, 0) })
@@ -4218,25 +4225,55 @@ class FloatingService : Service() {
         }
 
         val hl = lp(0, dp(220)).apply { width = HW; height = HH }
-        val panelHeight = if (wide) (screen().height() - dp(12)).coerceAtLeast(dp(200)) else minOf(
+        val safePanelMargin = dp(if (wide) 12 else 5)
+        val panelHeight = if (wide) (screen().height() - dp(24)).coerceAtLeast(dp(200)) else minOf(
             dp(400),
             (screen().height() * 0.72f).roundToInt(),
             (screen().height() - dp(72)).coerceAtLeast(dp(280))
         )
-        val wideLeftWidth = minOf(dp(238), (screen().width() / 2 - dp(30)).coerceAtLeast(dp(176)))
-        val wideRightWidth = minOf(dp(224), (screen().width() / 2 - dp(30)).coerceAtLeast(dp(166)))
+        // Side rails scale with the actual landscape width. Keep a generous transparent
+        // center lane so the game remains visible and receives touch input.
+        val centerReserveDp = when {
+            availableDp >= 900 -> 220
+            availableDp >= 700 -> 176
+            else -> 124
+        }
+        val maxSideDp = ((availableDp - centerReserveDp - 36) / 2).coerceAtLeast(138)
+        val wideLeftWidth = dp(minOf(maxSideDp, maxOf(156, (availableDp * 0.30f).roundToInt())))
+        val wideRightWidth = dp(minOf(maxSideDp, maxOf(152, (availableDp * 0.29f).roundToInt())))
         val pp = lp(0, 0).apply {
             width = if (wide) wideLeftWidth else PW
             height = panelHeight
-            flags = if (wide) flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                else flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            flags = if (wide) {
+                (flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) and
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()
+            } else flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         }
         val rpp = if (wide) lp(0, 0).apply {
             width = wideRightWidth
             height = panelHeight
-            // Sentuhan di tengah layar harus diteruskan ke game, bukan menutup floating panel.
-            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            // Touches outside both rails pass through to the game and are observed to dismiss the overlay.
+            flags = (flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) and
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()
         } else null
+        val frameView: View? = if (wide && rpp != null) {
+            val totalWidth = screen().width().toFloat().coerceAtLeast(1f)
+            val frameLeft = ((safePanelMargin + wideLeftWidth + dp(8)).toFloat() / totalWidth).coerceIn(0.12f, 0.48f)
+            val frameRight = ((screen().width() - safePanelMargin - wideRightWidth - dp(8)).toFloat() / totalWidth).coerceIn(0.52f, 0.88f)
+            RogFrameView(this, frameLeft, frameRight).apply {
+                visibility = View.INVISIBLE
+                isClickable = false
+                isFocusable = false
+            }
+        } else null
+        val frameWindowParams = if (frameView != null) WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START } else null
 
         fun placeHandle() {
             val scr = screen()
@@ -4249,13 +4286,13 @@ class FloatingService : Service() {
             pp.height = if (wide) panelHeight.coerceAtMost((scr.height() - dp(8)).coerceAtLeast(dp(200))) else minOf(panelHeight, (scr.height() - dp(56)).coerceAtLeast(dp(260)))
             if (wide) {
                 pp.width = wideLeftWidth
-                pp.x = dp(5)
-                pp.y = dp(5)
+                pp.x = safePanelMargin
+                pp.y = safePanelMargin
                 rpp?.let { rightLp ->
                     rightLp.width = wideRightWidth
                     rightLp.height = pp.height
-                    rightLp.x = (scr.width() - wideRightWidth - dp(5)).coerceAtLeast(wideLeftWidth + dp(20))
-                    rightLp.y = dp(5)
+                    rightLp.x = (scr.width() - wideRightWidth - safePanelMargin).coerceAtLeast(wideLeftWidth + dp(24))
+                    rightLp.y = safePanelMargin
                     try { rightBody?.let { if (it.isAttachedToWindow) wm.updateViewLayout(it, rightLp) } } catch (_: Throwable) {}
                 }
             } else {
@@ -4275,6 +4312,8 @@ class FloatingService : Service() {
                 externalVisible(false)
                 placeHandle(); placePanel()
                 handle.visibility = View.GONE
+                frameView?.visibility = View.VISIBLE
+                frameView?.invalidate()
                 body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = leftOffset
                 body.animate().alpha(1f).translationX(0f).setDuration(210).setInterpolator(DecelerateInterpolator()).start()
                 rightPanel?.let { side ->
@@ -4287,6 +4326,7 @@ class FloatingService : Service() {
                 try { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(body.windowToken, 0) } catch (_: Throwable) {}
                 panelInputFocus(false)
                 stopMenyalaMotion()
+                frameView?.visibility = View.GONE
                 body.animate().alpha(0f).translationX(leftOffset).setDuration(155).withEndAction {
                     if (!open) body.visibility = View.GONE
                     syncExternalControls()
@@ -4333,18 +4373,36 @@ class FloatingService : Service() {
             }
             true
         }
-        // tap di luar panel = tutup (abaikan kalau yang disentuh adalah handle)
+        // Tap in the empty game area closes the overlay. A tap on the opposite rail must
+        // not close it, because the left and right rails are separate pass-through windows.
+        var lastOutsideDismissAt = 0L
         val outsideListener = View.OnTouchListener { _, e ->
-            if (e.action == MotionEvent.ACTION_OUTSIDE) h.postDelayed({
-                if (open && SystemClock.uptimeMillis() - lastHandleDown > 400) togglePanel()
-            }, 80)
+            if (e.action == MotionEvent.ACTION_OUTSIDE) {
+                val x = e.rawX.toInt()
+                val y = e.rawY.toInt()
+                fun inside(lp: WindowManager.LayoutParams?): Boolean = lp != null &&
+                    x >= lp.x && x < lp.x + lp.width && y >= lp.y && y < lp.y + lp.height
+                val touchedAnotherRail = wide && (inside(pp) || inside(rpp))
+                val now = SystemClock.uptimeMillis()
+                if (!touchedAnotherRail && open && now - lastHandleDown > 400 && now - lastOutsideDismissAt > 260) {
+                    lastOutsideDismissAt = now
+                    h.postDelayed({ if (open) togglePanel() }, 70)
+                }
+            }
             false
         }
-        if (!wide) body.setOnTouchListener(outsideListener)
+        body.setOnTouchListener(outsideListener)
+        if (wide) rightBody?.setOnTouchListener(outsideListener)
 
         body.visibility = View.GONE
         rightBody?.visibility = View.GONE
         skinHandle(); placeHandle(); placePanel()
+        if (frameView != null && frameWindowParams != null) {
+            try {
+                wm.addView(frameView, frameWindowParams)
+                landscapeFrame = frameView
+            } catch (_: Throwable) { landscapeFrame = null }
+        } else landscapeFrame = null
         wm.addView(body, pp)
         if (rightBody != null && rpp != null) {
             try {
@@ -4409,7 +4467,7 @@ class FloatingService : Service() {
 
     private fun shot() {
         if (!Engine.ready()) { Engine.say("Shizuku belum aktif, screenshot gagal."); return }
-        panel?.visibility = View.INVISIBLE; rightPanel?.visibility = View.INVISIBLE
+        panel?.visibility = View.INVISIBLE; rightPanel?.visibility = View.INVISIBLE; landscapeFrame?.visibility = View.INVISIBLE
         bubble?.visibility = View.INVISIBLE; pointer?.visibility = View.INVISIBLE
         cursorOverlay?.visibility = View.INVISIBLE; monitorCard?.visibility = View.INVISIBLE
         h.postDelayed({
@@ -4419,6 +4477,7 @@ class FloatingService : Service() {
                 h.post {
                     panel?.visibility = if (open) View.VISIBLE else View.GONE
                     rightPanel?.visibility = if (open) View.VISIBLE else View.GONE
+                    landscapeFrame?.visibility = if (open) View.VISIBLE else View.GONE
                     bubble?.visibility = View.VISIBLE
                     pointer?.visibility = if (on.contains("vmouse")) View.VISIBLE else View.GONE
                     cursorOverlay?.visibility = if (on.contains("cursor")) View.VISIBLE else View.GONE
@@ -4447,6 +4506,7 @@ class FloatingService : Service() {
         TouchControlAccessibilityService.current?.releaseAll()
         try { toneGenerator?.release() } catch (_: Throwable) {}
         try { rightPanel?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { landscapeFrame?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { bubble?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { panel?.let { wm.removeView(it) } } catch (_: Throwable) {}
         super.onDestroy()
