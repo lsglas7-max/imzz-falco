@@ -1,0 +1,19 @@
+KOSMIK TURBOX v1.5.36 — FPS MONITOR COMPOSE IMPORT FIX
+
+Fixed:
+- Added androidx.compose.foundation.layout.padding import in FpsMonitor.kt.
+- Resolves the reported Kotlin compile error at FpsMonitor.kt:227 (Unresolved reference: padding).
+
+Preserved:
+- Existing Owner gate and local account behavior from v1.5.35.
+- FPS visual/random monitor and manual frame limiter UI.
+- Existing app design and other modules.
+
+Version:
+- versionName: 1.5.36
+- versionCode: 41
+
+Validation:
+- Source import verified.
+- Version metadata verified.
+- Full Android assembleDebug must still be run in GitHub Actions/Android SDK.
