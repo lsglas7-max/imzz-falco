@@ -5,7 +5,7 @@ android {
     defaultConfig {
         applicationId = "com.imzyy.kosmikturbox"
         minSdk = 30; targetSdk = 34
-        versionCode = 45; versionName = "1.5.40"
+        versionCode = 46; versionName = "1.5.41"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

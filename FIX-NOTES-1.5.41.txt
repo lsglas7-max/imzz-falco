@@ -1,0 +1,39 @@
+KOSMIK TURBOX v1.5.41 — TOMBOL MAKRO LANGSUNG + PC KEYS AUTO LETAK + HUD LANDSCAPE BERDIRI
+
+1. TOMBOL MAKRO LANGSUNG (file baru MacroPads.kt)
+- Menu Makro > "＋ TOMBOL MAKRO BARU" (juga ada di Tools Pembantu dan Quick Controls landscape).
+  Panel menutup, tombol bulat langsung muncul di atas game dan editor racik terbuka.
+- Tombol baru berstatus ✎ (racik). Ketuk tombolnya = editor kecil terbuka DI LAYAR:
+  blok KLIK / 2x KLIK / MULTI / TAHAN / GESER / SPAM / JEDA, ketuk blok lalu ketuk titik di game.
+  Tiap langkah punya − / + (durasi atau jumlah), ▲ ▼ (urutan), ✕ (hapus).
+  Footer: TES, LOOP (1x/3x/5x/10x/∞ per tombol), WARNA, HAPUS (2 ketukan), SELESAI.
+- Setelah SELESAI tombol jadi ▶: ketuk = jalan / berhenti, tahan lama = racik lagi, seret = pindah posisi.
+- Pemilih titik sendiri (ada tombol BATAL), tidak membuka panel utama.
+- Slot makro diperluas dari 3 menjadi 24 (S1-S3 klasik tetap sama, data lama aman).
+- Posisi disimpan sebagai pecahan layar, jadi ikut benar saat layar diputar.
+- Tombol makro disembunyikan otomatis saat panel utama terbuka; TAMPIL/SEMBUNYI ada di menu Makro.
+
+2. PC KEYS UNIVERSAL (PAS-KAN)
+- Tombol baru AUTO LETAK: semua tombol PC langsung ditaruh di posisi umum game (WASD, spasi, klik kiri/kanan,
+  skill, dst). Setelah itu geser yang kurang pas lalu SIMPAN.
+- Tombol baru JENIS: ganti pola Universal / Shooter / MOBA / Racing / Minecraft Bedrock / Minecraft Java
+  untuk game apa pun, walau game tidak terdeteksi otomatis.
+- Berlaku untuk semua game dan semua store (Play Store, Galaxy Store, Palm, Vivo, APK manual).
+  Tanpa PC dan tanpa Mobilador.
+
+3. TAMPILAN LANDSCAPE (floating window)
+- Bar status baru di tengah-atas (TopStrip.kt): nama game, jam, baterai, suhu, tombol BERDIRI dan ✕.
+- BERDIRI (default aktif): panel tetap tampil seperti HUD saat game disentuh; area tengah tetap tembus sentuhan.
+  Tutup lewat ✕. Matikan BERDIRI bila mau perilaku lama (ketuk area game = tutup).
+- Bingkai neon: vignette merah tipis di sisi dalam rail dan garis aksen atas/bawah.
+
+4. TOOLS PEMBANTU
+- Baris pintasan baru di kartu game: PAS-KAN KEYS, MAKRO ＋, BERSIH RAM, SHOT.
+
+BATAS / CATATAN JUJUR
+- Posisi AUTO LETAK adalah tebakan layout umum per jenis game, bukan pengukuran HUD; tiap game bisa beda,
+  jadi satu kali geser-sedikit dan SIMPAN tetap dibutuhkan.
+- Makro dan tombol PC mode SENTUH butuh TOUCH ENGINE (Aksesibilitas) atau Shizuku untuk makro.
+- Hanya pemeriksaan sumber secara statis (tanda kurung, import, referensi). assembleDebug BELUM dijalankan
+  di sini; jalankan GitHub Actions dan uji di perangkat.
+- Versi: versionCode 46, versionName 1.5.41.

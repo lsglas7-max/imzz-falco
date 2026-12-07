@@ -154,6 +154,52 @@ object GameKeyPresets {
         extraKeys = listOf("Q", "R", "C", "X", "Z", "1", "2", "3", "ESC")
     )
 
+    /** Semua jenis preset, dipakai tombol JENIS di PAS-KAN supaya semua game bisa dipilihkan layout-nya. */
+    val all: List<GameKeyPreset>
+        get() = listOf(generic, shooter, moba, racing, minecraftBedrock, minecraftJava)
+
+    private fun fr(x: Float, y: Float) = x to y
+
+    private val layoutGeneric = mapOf(
+        "WASD" to fr(0.15f, 0.70f), "SPACE" to fr(0.90f, 0.70f), "LMB" to fr(0.80f, 0.50f), "RMB" to fr(0.70f, 0.64f),
+        "E" to fr(0.78f, 0.86f), "F" to fr(0.66f, 0.84f), "SHIFT" to fr(0.08f, 0.40f), "TAB" to fr(0.50f, 0.07f)
+    )
+    private val layoutShooter = mapOf(
+        "WASD" to fr(0.14f, 0.70f), "LMB" to fr(0.86f, 0.58f), "RMB" to fr(0.74f, 0.36f), "SPACE" to fr(0.93f, 0.80f),
+        "SHIFT" to fr(0.07f, 0.42f), "C" to fr(0.83f, 0.82f), "R" to fr(0.70f, 0.82f), "G" to fr(0.62f, 0.30f),
+        "F" to fr(0.80f, 0.28f), "1" to fr(0.42f, 0.92f), "2" to fr(0.50f, 0.92f), "M" to fr(0.50f, 0.07f)
+    )
+    private val layoutMoba = mapOf(
+        "WASD" to fr(0.14f, 0.70f), "Q" to fr(0.70f, 0.86f), "E" to fr(0.78f, 0.68f), "R" to fr(0.88f, 0.54f),
+        "T" to fr(0.91f, 0.82f), "F" to fr(0.60f, 0.88f), "G" to fr(0.60f, 0.76f), "1" to fr(0.30f, 0.92f),
+        "2" to fr(0.37f, 0.92f), "3" to fr(0.44f, 0.92f), "B" to fr(0.52f, 0.92f), "SPACE" to fr(0.07f, 0.30f)
+    )
+    private val layoutRacing = mapOf(
+        "A" to fr(0.08f, 0.82f), "D" to fr(0.22f, 0.82f), "W" to fr(0.92f, 0.74f), "S" to fr(0.80f, 0.84f),
+        "SPACE" to fr(0.68f, 0.84f), "SHIFT" to fr(0.92f, 0.50f), "C" to fr(0.50f, 0.08f), "R" to fr(0.58f, 0.08f)
+    )
+    private val layoutMinecraft = mapOf(
+        "WASD" to fr(0.14f, 0.72f), "SPACE" to fr(0.90f, 0.66f), "LMB" to fr(0.80f, 0.48f), "RMB" to fr(0.70f, 0.60f),
+        "SHIFT" to fr(0.90f, 0.84f), "E" to fr(0.58f, 0.92f), "Q" to fr(0.60f, 0.07f), "F" to fr(0.40f, 0.07f),
+        "1" to fr(0.34f, 0.92f), "2" to fr(0.41f, 0.92f), "3" to fr(0.48f, 0.92f), "TAB" to fr(0.50f, 0.07f),
+        "CTRL" to fr(0.08f, 0.40f)
+    )
+
+    /**
+     * Titik awal AUTO LETAK sebagai pecahan layar landscape (x, y). Ini tebakan posisi HUD yang umum per jenis
+     * game, bukan pengukuran: pemain tinggal menggeser sedikit tiap tombol ke HUD yang terlihat, lalu SIMPAN.
+     */
+    fun autoLayout(presetId: String, itemId: String): Pair<Float, Float>? {
+        val table = when (presetId) {
+            "shooter_touch" -> layoutShooter
+            "moba_touch" -> layoutMoba
+            "racing_touch" -> layoutRacing
+            "minecraft_bedrock", "minecraft_java" -> layoutMinecraft
+            else -> layoutGeneric
+        }
+        return table[itemId] ?: layoutGeneric[itemId]
+    }
+
     fun detect(context: Context, packageName: String): GameKeyPreset {
         val pkg = packageName.lowercase()
         val label = try {

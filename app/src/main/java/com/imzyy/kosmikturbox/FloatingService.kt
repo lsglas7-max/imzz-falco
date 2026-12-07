@@ -127,6 +127,8 @@ class FloatingService : Service() {
     private var toneGenerator: ToneGenerator? = null
     private val h = Handler(Looper.getMainLooper())
     private var builtWide: Boolean? = null
+    private var macroPads: MacroPads? = null
+    private var topStrip: TopStrip? = null
     private val displayManager by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
@@ -134,6 +136,7 @@ class FloatingService : Service() {
         override fun onDisplayChanged(displayId: Int) {
             h.postDelayed({
                 repositionFloatingControls()
+                macroPads?.reposition()
                 val wideNow = isWideNow()
                 if (builtWide != null && builtWide != wideNow && bubble != null) rebuildUi()
             }, 140)
@@ -1134,6 +1137,8 @@ class FloatingService : Service() {
         try { monitorCard?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { rightPanel?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { landscapeFrame?.let { wm.removeView(it) } } catch (_: Throwable) {}
+        try { topStrip?.destroy() } catch (_: Throwable) {}
+        topStrip = null
         rightPanel = null; rightPanelLp = null; landscapeFrame = null
         monitorCard = null; monitorLp = null; monitorTexts.clear(); monitorIcon = null; monitorIconPackage = ""; monitorOpen = false
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
@@ -1493,7 +1498,7 @@ class FloatingService : Service() {
         // Auto-detect the installed game and build a matching recommended control tray.
         // Exact HUD coordinates are never guessed: the player aligns each suggested key to the
         // visible in-game control once, then the package-scoped profile is saved and auto-applied.
-        val preset = GameKeyPresets.detect(this, pkg)
+        var preset = GameKeyPresets.detect(this, pkg)
         val modePrefKey = "paskan_kbd_$pkg"
         val hadGameMode = Engine.prefs(this).contains(modePrefKey)
         var kbdMode = if (hadGameMode) Engine.prefs(this).getBoolean(modePrefKey, preset.keyboardPreferred)
@@ -1509,10 +1514,12 @@ class FloatingService : Service() {
             item
         }.toMutableList()
         fun modeLabel() = if (kbdMode) "MODE: KEYBOARD" else "MODE: SENTUH"
-        fun guideText() = if (kbdMode)
+        fun baseGuideText() = if (kbdMode)
             "${preset.title} • PRESET TERDETEKSI\nPAS-KAN • KEYBOARD PC ASLI\nSeret keycap ke area kosong tempat tombol layar akan muncul. Tekan = key turun, lepas = key naik. Perlu Shizuku + dukungan keyboard dari game.\n${preset.description}\nYang tidak dipindah tidak disimpan."
         else
             "${preset.title} • PRESET TERDETEKSI\nPAS-KAN • TOUCH MAPPING\nSeret setiap blok ke tombol HUD yang sesuai. WASD diletakkan di pusat analog; arah dihitung otomatis.\n${preset.description}\nPosisi HUD tiap game bisa berbeda, jadi cocokkan sekali sebelum SIMPAN."
+
+        fun guideText() = baseGuideText() + "\nAUTO LETAK = semua tombol langsung ditaruh di posisi umum game (landscape), lalu geser tiap tombol agar pas di HUD. JENIS = ganti pola game."
 
         val canvas = PasKanView(this, items, sw, sh)
         val ringChip = TextView(this)
@@ -1651,6 +1658,56 @@ class FloatingService : Service() {
             extraChipRef.text = "＋ ${extraKeys[extraIdx % extraKeys.size]}"
         }
         extraChipRef = extraChip
+        fun fillTray() {
+            items.clear()
+            var tx = dp(64).toFloat()
+            var ty = sh - dp(62)
+            preset.controls.forEach { d ->
+                if (tx > sw - dp(78)) { tx = dp(64).toFloat(); ty -= dp(62) }
+                items.add(PasKanItem(d.id, d.label, d.hint, d.mode, d.joystick, d.spec, tx, ty))
+                tx += if (d.label.length <= 3) dp(64) else dp(92)
+            }
+            trayX = tx; trayY = ty
+        }
+        fun autoLetak() {
+            var extra = 0
+            val edgePad = dp(26).toFloat()
+            items.forEach { it0 ->
+                val f = GameKeyPresets.autoLayout(preset.id, it0.id)
+                val px: Float
+                val py: Float
+                if (f != null) { px = sw * f.first; py = sh * f.second }
+                else { px = sw * (0.28f + 0.075f * (extra % 6)); py = sh * (0.20f + 0.12f * (extra / 6)); extra++ }
+                it0.x = px.coerceIn(edgePad, (sw - edgePad).coerceAtLeast(edgePad))
+                it0.y = py.coerceIn(edgePad, (sh - edgePad).coerceAtLeast(edgePad))
+                it0.placed = true
+            }
+            canvas.invalidate()
+            Engine.say(if (sw < sh) "AUTO LETAK dipakai di layar portrait • putar game ke landscape lalu AUTO LETAK lagi biar pas"
+                else "AUTO LETAK: ${items.size} tombol ditaruh di posisi umum ${preset.title} • geser yang kurang pas, lalu SIMPAN")
+        }
+        lateinit var jenisChipRef: TextView
+        fun jenisLabel() = "JENIS: ${preset.title.take(16)}"
+        val jenisChip = chip(jenisLabel()) {
+            val list = GameKeyPresets.all
+            val cur = list.indexOfFirst { it.id == preset.id }
+            preset = list[(cur + 1) % list.size]
+            Engine.prefs(this@FloatingService).edit().putString("pc_key_preset_$pkg", preset.id).apply()
+            fillTray()
+            jenisChipRef.text = jenisLabel()
+            guide.text = guideText()
+            canvas.invalidate()
+        }
+        jenisChipRef = jenisChip
+        val autoChip = chip("AUTO LETAK") { autoLetak() }.apply {
+            background = grad(9, 0xFFFF344B.toInt(), 0xFF8D1020.toInt()).apply { setStroke(dp(1), 0xAAFFFFFF.toInt()) }
+        }
+        val bar2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
+            addView(autoChip); addView(jenisChip)
+        }
         bar.addView(modeChip); bar.addView(extraChip)
         bar.addView(ringMinus); bar.addView(ringChip); bar.addView(ringPlus); bar.addView(cancel); bar.addView(save)
         val top = LinearLayout(this).apply {
@@ -1658,6 +1715,7 @@ class FloatingService : Service() {
             gravity = Gravity.CENTER_HORIZONTAL
             addView(guide, LinearLayout.LayoutParams(-2, -2))
             addView(bar, LinearLayout.LayoutParams(-2, -2))
+            addView(bar2, LinearLayout.LayoutParams(-2, -2))
         }
         val root = FrameLayout(this).apply {
             setBackgroundColor(0x44000000)
@@ -1684,6 +1742,12 @@ class FloatingService : Service() {
             Engine.say("Gagal membuka PAS-KAN • cek izin tampil di atas aplikasi")
             if (!open) openPanelAction?.invoke()
         }
+    }
+
+    /** Tutup panel lalu munculkan tombol makro baru di layar; editor racik terbuka langsung di tombolnya. */
+    private fun addMacroPad() {
+        if (open) closePanelAction?.invoke()
+        h.postDelayed({ macroPads?.addNew() }, 380)
     }
 
     private fun startTouchCalibration(needsEndPoint: Boolean, onPicked: (Int, Int, Int, Int) -> Unit) {
@@ -2175,6 +2239,7 @@ class FloatingService : Service() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         displayManager.registerDisplayListener(displayListener, h)
         buildUi()
+        macroPads = MacroPads(this, wm).also { it.start() }
         h.post(tick)
     }
 
@@ -2711,6 +2776,12 @@ class FloatingService : Service() {
 
             assistantCard.addView(assistantGame)
             assistantCard.addView(assistantStatus)
+            assistantCard.addView(row(
+                assistantAction("PAS-KAN KEYS") { startPasKan() },
+                assistantAction("MAKRO ＋") { addMacroPad() },
+                assistantAction("BERSIH RAM") { Engine.ram(me, false) },
+                assistantAction("SHOT") { shot() }
+            ))
             assistantCard.addView(assistantTabs)
             assistantCard.addView(assistantPanelContent)
             addView(assistantCard)
@@ -3240,6 +3311,7 @@ class FloatingService : Service() {
             addView(keyModeSpinner)
             addView(bedrockPresetButton)
             addView(howTo("PAS-KAN", listOf(
+                "CEPAT: tekan PAS-KAN lalu AUTO LETAK. Semua tombol PC langsung ditaruh di posisi umum game itu (JENIS bisa diganti: Shooter, MOBA, Racing, Minecraft, Universal). Geser yang kurang pas, SIMPAN. Tanpa PC dan tanpa Mobilador, berlaku untuk game apa saja.",
                 "Buka game dulu, tekan tombol PAS-KAN di bawah. Kosmik langsung menutup panel dan menampilkan rak tombol PC.",
                 "MODE SENTUH: seret tombol PC ke atas tombol / analog di game (untuk game HP biasa). MODE KEYBOARD: seret ke mana saja, tombol layar muncul di situ dan mengirim key PC asli (Minecraft Java, emulator, game yang dukung keyboard).",
                 "WASD = satu kotak, taruh di tengah analog (sentuh) atau di mana kamu mau (keyboard). ＋ KEY menambah tombol lain (G, V, 1-5, ESC, dst).",
@@ -3580,6 +3652,27 @@ class FloatingService : Service() {
             }
             addView(txt("TOMBOL MAKRO DI LUAR SIDEBAR • TARGET", 7f, SILV, true).apply { setPadding(dp(2), dp(4), 0, 0) })
             addView(row(macroQuickScope, addMacroQuick))
+            addView(txt("TOMBOL MAKRO LANGSUNG • RACIK DI DALAM TOMBOL", 7f, SILV, true).apply { setPadding(dp(2), dp(6), 0, 0) })
+            addView(row(
+                txt("＋ TOMBOL MAKRO BARU", 7.6f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(4) }
+                    background = grad(8, 0x44566A52, 0x22222E22).apply { setStroke(dp(1), 0x8877DD99.toInt()) }
+                    setOnClickListener { addMacroPad() }
+                },
+                txt("TAMPIL / SEMBUNYI", 7.2f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+                    background = grad(8, 0x33404C3C, 0x22192319).apply { setStroke(dp(1), 0x6677DD99) }
+                    setOnClickListener { macroPads?.toggleVisible() }
+                }
+            ))
+            addView(howTo("TOMBOL MAKRO LANGSUNG", listOf(
+                "Tekan ＋ TOMBOL MAKRO BARU: panel menutup dan tombol bulat langsung muncul di layar.",
+                "Ketuk tombolnya (status ✎) → editor kecil terbuka. Pilih blok KLIK / TAHAN / GESER / JEDA, lalu ketuk titik di game.",
+                "Tekan ✓ SELESAI. Tombol jadi ▶: ketuk = jalan / berhenti, tahan lama = racik lagi. Seret tombol untuk memindah posisinya.",
+                "Tiap tombol punya racikan, loop, dan warna sendiri. Maksimal ${Macro.MAX_SLOT} slot. Perlu TOUCH ENGINE (Aksesibilitas) atau Shizuku."
+            )))
             addView(row(
                 cell("mk", "Makro", true) {
                     if (it) {
@@ -4310,6 +4403,9 @@ class FloatingService : Service() {
                 addView(row(
                     cell("auto", "Auto FPS", true, mirror = true) { FramePacer.setEnabled(me, it) },
                     cell("file", "File", false, mirror = true) { openFiles() }))
+                addView(row(
+                    cell("float", "Makro ＋", false, mirror = true) { addMacroPad() },
+                    cell("mk", "Tampil/Sembunyi", false, mirror = true) { macroPads?.toggleVisible() }))
             }
             quickScroll.addView(quickItems)
             addView(quickScroll)
@@ -4395,6 +4491,22 @@ class FloatingService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START } else null
 
+        try { topStrip?.destroy() } catch (_: Throwable) {}
+        topStrip = if (wide && frameView != null) {
+            val laneL = safePanelMargin + wideLeftWidth + dp(8)
+            val laneR = screen().width() - safePanelMargin - wideRightWidth - dp(8)
+            TopStrip(
+                this, wm, laneL, (laneR - laneL).coerceAtLeast(dp(120)), safePanelMargin + dp(2),
+                {
+                    foregroundPackage.takeIf { it.isNotBlank() && it != packageName }?.let { pkg ->
+                        try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }
+                        catch (_: Throwable) { pkg.substringAfterLast('.') }
+                    } ?: ""
+                },
+                { closePanelAction?.invoke() }
+            )
+        } else null
+
         fun placeHandle() {
             val scr = screen()
             hl.x = if (rightSide) scr.width() - HW else 0
@@ -4430,10 +4542,12 @@ class FloatingService : Service() {
             val rightOffset = -leftOffset
             if (open) {
                 externalVisible(false)
+                macroPads?.setHidden(true)
                 placeHandle(); placePanel()
                 handle.visibility = View.GONE
                 frameView?.visibility = View.VISIBLE
                 frameView?.invalidate()
+                topStrip?.show()
                 body.visibility = View.VISIBLE; body.alpha = 0f; body.translationX = leftOffset
                 body.animate().alpha(1f).translationX(0f).setDuration(210).setInterpolator(DecelerateInterpolator()).start()
                 rightPanel?.let { side ->
@@ -4449,9 +4563,11 @@ class FloatingService : Service() {
                 panelInputFocus(false)
                 stopMenyalaMotion()
                 frameView?.visibility = View.GONE
+                topStrip?.hide()
                 body.animate().alpha(0f).translationX(leftOffset).setDuration(155).withEndAction {
                     if (!open) body.visibility = View.GONE
                     syncExternalControls()
+                    macroPads?.setHidden(open)
                 }.start()
                 rightPanel?.animate()?.alpha(0f)?.translationX(rightOffset)?.setDuration(155)?.withEndAction {
                     if (!open) rightPanel?.visibility = View.GONE
@@ -4506,7 +4622,7 @@ class FloatingService : Service() {
                     x >= lp.x && x < lp.x + lp.width && y >= lp.y && y < lp.y + lp.height
                 val touchedAnotherRail = wide && (inside(pp) || inside(rpp))
                 val now = SystemClock.uptimeMillis()
-                if (!touchedAnotherRail && open && now - lastHandleDown > 400 && now - lastOutsideDismissAt > 260) {
+                if (!touchedAnotherRail && open && !(wide && TopStrip.pinned(this@FloatingService)) && now - lastHandleDown > 400 && now - lastOutsideDismissAt > 260) {
                     lastOutsideDismissAt = now
                     h.postDelayed({ if (open) togglePanel() }, 70)
                 }
@@ -4621,6 +4737,10 @@ class FloatingService : Service() {
         h.removeCallbacksAndMessages(null)
         stopMenyalaMotion()
         removeExternalControlBar()
+        try { macroPads?.destroy() } catch (_: Throwable) {}
+        macroPads = null
+        try { topStrip?.destroy() } catch (_: Throwable) {}
+        topStrip = null
         try { displayManager.unregisterDisplayListener(displayListener) } catch (_: Throwable) {}
         try { pointer?.let { wm.removeView(it) } } catch (_: Throwable) {}
         try { cursorOverlay?.let { wm.removeView(it) } } catch (_: Throwable) {}

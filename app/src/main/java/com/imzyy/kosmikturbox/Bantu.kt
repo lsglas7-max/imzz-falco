@@ -43,13 +43,20 @@ object Macro {
     @Volatile private var proc: Process? = null
     @Volatile private var gen = 0
 
-    fun slot(c: Context) = Engine.prefs(c).getInt("mk_slot", 1).coerceIn(1, 3)
+    /** Slot klasik S1-S3 + slot tambahan untuk tombol makro langsung di layar (MacroPads). */
+    const val MAX_SLOT = 24
+    fun slot(c: Context) = Engine.prefs(c).getInt("mk_slot", 1).coerceIn(1, MAX_SLOT)
     private fun key(n: Int) = if (n == 1) "macro" else "macro$n"
-    fun stepCount(c: Context, n: Int): Int = (Engine.prefs(c).getString(key(n.coerceIn(1, 3)), "") ?: "")
+    fun stepCount(c: Context, n: Int): Int = (Engine.prefs(c).getString(key(n.coerceIn(1, MAX_SLOT)), "") ?: "")
         .split(";").count { it.isNotBlank() }
     fun hasSteps(c: Context, n: Int): Boolean = stepCount(c, n) > 0
-    fun setSlot(c: Context, n: Int) { stop(); Engine.prefs(c).edit().putInt("mk_slot", n.coerceIn(1, 3)).apply(); load(c) }
-    fun runSlot(c: Context, n: Int) { setSlot(c, n.coerceIn(1, 3)); start(c) }
+    fun setSlot(c: Context, n: Int) { stop(); Engine.prefs(c).edit().putInt("mk_slot", n.coerceIn(1, MAX_SLOT)).apply(); load(c) }
+    fun runSlot(c: Context, n: Int) { setSlot(c, n.coerceIn(1, MAX_SLOT)); start(c) }
+    fun clearSlot(c: Context, n: Int) {
+        val no = n.coerceIn(1, MAX_SLOT)
+        Engine.prefs(c).edit().remove(key(no)).apply()
+        if (slot(c) == no) steps.clear()
+    }
 
     fun load(c: Context) {
         steps.clear()
