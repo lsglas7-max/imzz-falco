@@ -221,19 +221,34 @@ echo "CACHE|§B|§A"
     fun cache() = task("cache", "Cache", cacheScript()) { fmtCache(it) }
 
     // ---------- lainnya ----------
-    private fun modeCmd(c: Context, m: Mode): String {
-        val p = pkg(c)
-        var cmd = "settings put global low_power 0\n"
-        if (p.isNotBlank()) {
+    private fun modeCmd(c: Context, m: Mode, packageName: String = pkg(c), changePowerSave: Boolean = true): String {
+        var cmd = if (changePowerSave) "settings put global low_power 0\n" else ""
+        if (packageName.matches(Regex("[A-Za-z0-9_.]+"))) {
             val manualCap = prefs(c).getInt("manual_frame_cap", 0)
-            val useManualCap = prefs(c).getBoolean("manual_frame_cap_enabled", false) && manualCap in 30..120
+            val manualCapPackage = prefs(c).getString("auto_frame_pkg", "").orEmpty()
+            val useManualCap = prefs(c).getBoolean("manual_frame_cap_enabled", false) &&
+                manualCapPackage == packageName && manualCap in 30..120
             val fpsCap = if (useManualCap) manualCap else m.fps
-            cmd += "cmd game set --mode ${m.gm} --downscale ${m.scale} --fps $fpsCap $p\n"
+            cmd += "cmd game set --mode ${m.gm} --downscale ${m.scale} --fps $fpsCap $packageName\n"
         }
         return cmd + m.extra
     }
 
     fun applyMode(c: Context, m: Mode) = run("Mode ${m.nama}", modeCmd(c, m))
+
+    /** Applies a saved profile to a detected foreground game without changing the user's selected game. */
+    fun applyModeForPackage(c: Context, packageName: String, m: Mode): Boolean {
+        if (!packageName.matches(Regex("[A-Za-z0-9_.]+"))) {
+            say("Auto Profile dibatalkan: package game tidak valid.")
+            return false
+        }
+        if (!ready()) {
+            say("Auto Profile menunggu Shizuku aktif dan diizinkan.")
+            return false
+        }
+        run("Auto Profile • ${m.nama}", modeCmd(c, m, packageName, changePowerSave = false))
+        return true
+    }
 
     // Network toggle is Wi-Fi-only. Never disable Data Saver or force mobile data to stay active.
     private fun netCmd(on: Boolean) =

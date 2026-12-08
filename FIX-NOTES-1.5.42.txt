@@ -1,0 +1,33 @@
+KOSMIK TURBOX v1.5.42 — COSMIC COMMAND DECK + PROFIL PER GAME
+
+1. KOSMIK COMMAND DECK
+- Beranda mendapat dashboard orisinal Kosmik TurboX dengan identitas grafit/perak.
+- Status koneksi Shizuku, game pilihan, dan profil performa ditampilkan dalam satu panel.
+- Tombol BOOST CORE menjalankan alur Optimize yang sudah tersedia.
+- Tombol FLOAT HUD membuka layanan floating Kosmik yang sudah tersedia.
+- Grid delapan pintasan mengarah langsung ke Game, Grafik, Makro, Game Assist, Menyala,
+  Audio, FPS Monitor, dan File Center yang memang sudah ada di proyek Kosmik.
+- Semua halaman dan kontrol lama tetap dipertahankan; dashboard hanya menambahkan jalur akses.
+
+2. PROFIL PERFORMA PER GAME
+- Mode performa yang dipilih ketika sebuah game aktif sekarang disimpan dengan kunci package game.
+- Saat game dipilih kembali, Kosmik memulihkan mode terakhir yang tersimpan untuk game tersebut.
+- Game yang belum memiliki profil memakai mode umum yang sudah tersimpan.
+- Pemilihan game menerapkan profil otomatis hanya ketika Shizuku siap; tanpa Shizuku, profil tetap
+  tersimpan dan pengguna mendapat keterangan status.
+- Profil grafik kotak yang telah tersimpan per game tetap dipertahankan.
+
+3. IDENTITAS DAN BATAS INTEGRASI
+- UI Command Deck dibuat baru untuk Kosmik TurboX; tidak mengemas source, gambar, font, atau
+  stylesheet dari ZKMNEXT GameSpace.
+- ZIP ZKMNEXT yang diberikan berisi dokumentasi/aset web dan lisensi proprietary, bukan source
+  Android/Kotlin yang dapat dipindahkan langsung.
+- Fitur perangkat yang membutuhkan API, sensor, hak akses, atau dukungan kernel tersendiri tidak
+  ditandai aktif hanya karena ditampilkan pada daftar fitur aplikasi lain.
+- Fitur lama Kosmik tidak dihapus atau diganti.
+
+4. BUILD / VALIDASI
+- Version code: 47
+- Version name: 1.5.42
+- Perubahan sumber ditinjau secara statis. Build assembleDebug dan uji perangkat belum dijalankan
+  dalam lingkungan ini karena Gradle wrapper tidak disertakan dan Gradle tidak tersedia.

@@ -114,7 +114,11 @@ class MainActivity : ComponentActivity() {
     var ok by remember { mutableStateOf(Engine.ready()) }
     var pkg by remember { mutableStateOf(Engine.pkg(c)) }
     var brand by remember { mutableStateOf(Engine.brand(c)) }
-    var modeSel by remember { mutableStateOf(Engine.prefs(c).getInt("mode", 1)) }
+    var modeSel by remember {
+        val savedGame = Engine.pkg(c)
+        val key = if (savedGame.isBlank()) "mode" else "mode_$savedGame"
+        mutableStateOf(Engine.prefs(c).getInt(key, Engine.prefs(c).getInt("mode", 1)).coerceIn(0, Engine.modes.lastIndex))
+    }
     var grafSel by remember { mutableStateOf("Standar") }
     var fontIdx by remember { mutableStateOf(Fonts.idx(c)) }
     var dockH by remember { mutableStateOf(0) }
@@ -150,7 +154,11 @@ class MainActivity : ComponentActivity() {
         tab = 6
     }
     val modeClick: (Int) -> Unit = { i ->
-        modeSel = i; Engine.prefs(c).edit().putInt("mode", i).apply(); Engine.applyMode(c, Engine.modes[i])
+        modeSel = i
+        val editor = Engine.prefs(c).edit().putInt("mode", i)
+        if (pkg.isNotBlank()) editor.putInt("mode_$pkg", i)
+        editor.apply()
+        Engine.applyMode(c, Engine.modes[i])
     }
     val optClick: (Opt) -> Unit = { o ->
         when (o.id) {
@@ -173,6 +181,27 @@ class MainActivity : ComponentActivity() {
                                         onUpdate = { currentUser = it },
                                         onLogout = onLogout,
                                         onOwnerMenu = { ownerMenuOpen = true })
+                                    val selectedGameTitle = remember(pkg) {
+                                        if (pkg.isBlank()) "Belum ada game" else try {
+                                            c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString()
+                                        } catch (_: Throwable) { pkg.substringAfterLast('.') }
+                                    }
+                                    KosmikCommandDeck(
+                                        gameTitle = selectedGameTitle,
+                                        packageName = pkg,
+                                        performanceMode = Engine.modes[modeSel.coerceIn(0, Engine.modes.lastIndex)].nama,
+                                        shizukuReady = ok,
+                                        onOpenGame = { tab = 1 },
+                                        onOpenGraphics = { tab = 2 },
+                                        onOpenMacro = { tab = 3 },
+                                        onOpenAssistant = { tab = 6; toolsSection = "helper" },
+                                        onOpenMenyala = { tab = 5 },
+                                        onOpenAudio = { tab = 6; toolsSection = "audio" },
+                                        onOpenFps = { tab = 6; toolsSection = "fps" },
+                                        onOpenFiles = { tab = 6; toolsSection = "files" },
+                                        onFloat = floatClick,
+                                        onBoost = { Engine.semua(c) { tg["net"] = true; tg["dnd"] = true } }
+                                    )
                                     Kartu("Shizuku") {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Box(Modifier.size(10.dp).background(if (ok) Color(0xFF3DFFA2) else Color(0xFFFF5C7A), CircleShape))
@@ -266,8 +295,15 @@ class MainActivity : ComponentActivity() {
                                     try { c.packageManager.getApplicationIcon(p).toBitmap(96, 96).asImageBitmap() }
                                     catch (_: Throwable) { null }
                                 }
-                                Row(Modifier.fillMaxWidth().clickable { pkg = p; Engine.prefs(c).edit().putString("pkg", p).apply() }
-                                    .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    pkg = p
+                                    val prefs = Engine.prefs(c)
+                                    val restoredMode = prefs.getInt("mode_$p", prefs.getInt("mode", 1)).coerceIn(0, Engine.modes.lastIndex)
+                                    modeSel = restoredMode
+                                    prefs.edit().putString("pkg", p).apply()
+                                    if (Engine.ready()) Engine.applyMode(c, Engine.modes[restoredMode])
+                                    else Engine.say("Game dipilih. Profil ${Engine.modes[restoredMode].nama} tersimpan; aktifkan Shizuku untuk menerapkannya.")
+                                }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (gameIcon != null) Image(gameIcon, contentDescription = "$n icon", modifier = Modifier.size(38.dp))
                                     else Box(Modifier.size(38.dp).background(CARD, CircleShape), contentAlignment = Alignment.Center) { Text("🎮") }
                                     Column(Modifier.weight(1f).padding(start = 9.dp)) {
@@ -278,9 +314,19 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        if (pkg.isNotBlank()) Kartu("Grafik Kotak: level ${lvl.toInt()} (0 = mati, 4 = paling kotak)") {
-                            Slider(lvl, { lvl = it }, valueRange = 0f..4f, steps = 3)
-                            Tombol("Terapkan ke game ini", true) { Engine.applyGraphicsLevel(c, lvl.toInt()) }
+                        if (pkg.isNotBlank()) {
+                            Kartu("PROFIL PER GAME • ${Engine.modes[modeSel.coerceIn(0, Engine.modes.lastIndex)].nama}") {
+                                Text("Mode performa disimpan untuk game yang sedang dipilih. Game lain dapat memakai profil berbeda.", color = DIM, fontSize = 10.sp)
+                                FlowRow {
+                                    Engine.modes.forEachIndexed { i, mode ->
+                                        Tombol(mode.nama, modeSel == i) { modeClick(i) }
+                                    }
+                                }
+                            }
+                            Kartu("Grafik Kotak: level ${lvl.toInt()} (0 = mati, 4 = paling kotak)") {
+                                Slider(lvl, { lvl = it }, valueRange = 0f..4f, steps = 3)
+                                Tombol("Terapkan ke game ini", true) { Engine.applyGraphicsLevel(c, lvl.toInt()) }
+                            }
                         }
                     }
                     2 -> {

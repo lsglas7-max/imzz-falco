@@ -522,8 +522,30 @@ class GameAssistMonitorService : Service() {
                 if (old != game) {
                     prefs.edit().putString("assist_detected_pkg", game)
                         .putLong("assist_detected_at", if (game.isBlank()) 0L else System.currentTimeMillis()).apply()
+                    if (game.isBlank()) {
+                        prefs.edit().putString("auto_profile_last_applied_pkg", "").apply()
+                    }
                     val title = if (game.isBlank()) "Menunggu game dibuka" else "Game terdeteksi: ${gameLabel(this, game)}"
                     try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification(title)) } catch (_: Throwable) {}
+                }
+
+                val autoProfile = prefs.getBoolean("auto_profile_enabled", false)
+                if (!autoProfile) {
+                    prefs.edit().putString("auto_profile_last_applied_pkg", "").apply()
+                } else if (game.isBlank()) {
+                    prefs.edit().putString("auto_profile_last_applied_pkg", "").apply()
+                } else {
+                    val lastApplied = prefs.getString("auto_profile_last_applied_pkg", "").orEmpty()
+                    if (lastApplied != game && Engine.ready()) {
+                        val modeIndex = prefs.getInt("mode_$game", prefs.getInt("mode", 1))
+                            .coerceIn(0, Engine.modes.lastIndex)
+                        val selectedMode = Engine.modes[modeIndex]
+                        if (Engine.applyModeForPackage(this, game, selectedMode)) {
+                            prefs.edit().putString("auto_profile_last_applied_pkg", game).apply()
+                            val title = "Auto Profile: ${selectedMode.nama} • ${gameLabel(this, game)}"
+                            try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification(title)) } catch (_: Throwable) {}
+                        }
+                    }
                 }
                 try { Thread.sleep(1400) } catch (_: InterruptedException) { break }
             }
@@ -819,6 +841,7 @@ private fun ToolsAssistantScreen(onOpenFiles: () -> Unit) {
     val c = LocalContext.current
     var usageGranted by remember { mutableStateOf(UsageAccess.granted(c)) }
     var monitoring by remember { mutableStateOf(Engine.prefs(c).getBoolean("assist_monitoring", false)) }
+    var autoProfileEnabled by remember { mutableStateOf(Engine.prefs(c).getBoolean("auto_profile_enabled", false)) }
     var detectedPackage by remember { mutableStateOf(Engine.prefs(c).getString("assist_detected_pkg", "").orEmpty()) }
     var rebuilt by remember { mutableStateOf(false) }
     var scanLine by remember { mutableStateOf("Menunggu izin deteksi game") }
@@ -834,6 +857,7 @@ private fun ToolsAssistantScreen(onOpenFiles: () -> Unit) {
         while (true) {
             usageGranted = UsageAccess.granted(c)
             monitoring = Engine.prefs(c).getBoolean("assist_monitoring", false)
+            autoProfileEnabled = Engine.prefs(c).getBoolean("auto_profile_enabled", false)
             val nowPackage = Engine.prefs(c).getString("assist_detected_pkg", "").orEmpty()
             if (nowPackage != detectedPackage) {
                 detectedPackage = nowPackage
@@ -878,12 +902,68 @@ private fun ToolsAssistantScreen(onOpenFiles: () -> Unit) {
         } else {
             Tombol("MATIKAN AUTO DETECT") {
                 c.stopService(Intent(c, GameAssistMonitorService::class.java))
-                Engine.prefs(c).edit().putBoolean("assist_monitoring", false).putString("assist_detected_pkg", "").apply()
-                monitoring = false; detectedPackage = ""; rebuilt = false; scanLine = "Pemantau dimatikan"
+                Engine.prefs(c).edit()
+                    .putBoolean("assist_monitoring", false)
+                    .putBoolean("auto_profile_enabled", false)
+                    .putString("assist_detected_pkg", "")
+                    .putString("auto_profile_last_applied_pkg", "")
+                    .apply()
+                monitoring = false; autoProfileEnabled = false; detectedPackage = ""; rebuilt = false
+                scanLine = "Pemantau dan Auto Profile dimatikan"
             }
         }
         Text(scanLine, color = Color(0xFFE5E7EB), fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text("Pemantauan memakai notifikasi foreground Android dan bisa dihentikan kapan saja.", color = DIM, fontSize = 10.sp)
+    }
+
+    Kartu("AUTO PROFILE • PER GAME") {
+        Text("Saat game terdeteksi, Kosmik menerapkan mode performa terakhir yang tersimpan untuk package game tersebut. Pilihan profil tetap diatur dari tab Game.", color = DIM, fontSize = 11.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (autoProfileEnabled) "AUTO PROFILE AKTIF" else "AUTO PROFILE NONAKTIF", color = TX, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                Text("Memerlukan Usage Access, pemantau game, dan izin Shizuku untuk menerapkan perubahan.", color = DIM, fontSize = 9.sp)
+            }
+            Switch(
+                checked = autoProfileEnabled,
+                onCheckedChange = { enabled ->
+                    if (enabled && !UsageAccess.granted(c)) {
+                        scanLine = "Izinkan Usage Access terlebih dahulu, lalu aktifkan Auto Profile lagi."
+                        try { c.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        catch (_: Throwable) { scanLine = "Buka Pengaturan Android > Akses penggunaan aplikasi." }
+                    } else if (enabled) {
+                        try {
+                            if (!Engine.prefs(c).getBoolean("assist_monitoring", false)) {
+                                c.startForegroundService(Intent(c, GameAssistMonitorService::class.java))
+                                Engine.prefs(c).edit().putBoolean("assist_monitoring", true).apply()
+                                monitoring = true
+                            }
+                            Engine.prefs(c).edit().putBoolean("auto_profile_enabled", true).apply()
+                            autoProfileEnabled = true
+                            scanLine = if (Engine.ready()) "Auto Profile aktif • menunggu game berikutnya atau deteksi baru."
+                                else "Auto Profile tersimpan • Shizuku perlu aktif agar profil diterapkan."
+                        } catch (t: Throwable) {
+                            Engine.prefs(c).edit().putBoolean("auto_profile_enabled", false).apply()
+                            autoProfileEnabled = false
+                            scanLine = "Auto Profile gagal dimulai: ${t.message}"
+                        }
+                    } else {
+                        Engine.prefs(c).edit()
+                            .putBoolean("auto_profile_enabled", false)
+                            .putString("auto_profile_last_applied_pkg", "")
+                            .apply()
+                        autoProfileEnabled = false
+                        scanLine = "Auto Profile dimatikan. Auto Detect tetap berjalan sesuai pengaturannya."
+                    }
+                }
+            )
+        }
+        val detectedMode = if (detectedPackage.isBlank()) null else {
+            Engine.modes[Engine.prefs(c).getInt("mode_$detectedPackage", Engine.prefs(c).getInt("mode", 1)).coerceIn(0, Engine.modes.lastIndex)]
+        }
+        if (detectedMode != null) {
+            Text("Game terdeteksi: ${gameLabel(c, detectedPackage)}", color = TX, fontSize = 10.sp)
+            Text("Profil tersimpan: ${detectedMode.nama}", color = SILVER, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
     }
 
     val profile = remember(detectedPackage) { if (detectedPackage.isBlank()) null else buildGameProfile(c, detectedPackage) }
