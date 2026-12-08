@@ -3751,7 +3751,7 @@ class FloatingService : Service() {
             addView(howTo("MAKRO BANTU", listOf(
                 "Pilih slot S1 / S2 / S3 dulu (di menu Makro).",
                 "Buka game sampai terlihat, tekan SHOT untuk mengambil gambar layar.",
-                "Pilih jenis aksi: TAP, DOUBLE, MULTI, SPAM, TAHAN, GESER, atau TUNGGU.",
+                "Pilih jenis aksi: TAP, DOUBLE, MULTI, FLICKER, SPAM, TAHAN, GESER, atau TUNGGU.",
                 "Ketuk titik di gambar untuk mengisi koordinat. GESER butuh titik awal lalu titik akhir. Atur durasi atau jumlah.",
                 "Tekan TAMBAH. Urutkan dengan ↑ ↓, duplikat dengan ⧉, hapus dengan ×. Selesai → SIMPAN.",
                 "Jalankan dengan ▶ JALANKAN RACIKAN, atau pasang tombol BANTU Sx di layar lewat ＋ RACIKAN KE LAYAR."
@@ -3763,7 +3763,7 @@ class FloatingService : Service() {
             }
             val macroType = Spinner(me).apply {
                 adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item,
-                    arrayOf("TAP", "DOUBLE", "MULTI", "SPAM", "TAHAN", "GESER", "TUNGGU"))
+                    arrayOf("TAP", "DOUBLE", "MULTI", "FLICKER", "SPAM", "TAHAN", "GESER", "TUNGGU"))
                 setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
             }
             macroEditor.addView(txt("DARI IMZYY: BUILDER INI BUAT NYUSUN URUTAN, BUKAN TOMBOL PAJANGAN. 1) Pilih SLOT S1/S2/S3. 2) Tekan SHOT saat game terlihat untuk mengambil screenshot. 3) Pilih TAP/DOUBLE/MULTI/SPAM/TAHAN/GESER/TUNGGU. 4) TAP gambar untuk koordinat; GESER perlu titik awal dan akhir. 5) Atur durasi/jumlah, lalu TAMBAH. 6) Cek daftar langkah; pakai ↑/↓ untuk urutkan, ⧉ untuk duplikat, × untuk hapus. 7) Tekan SIMPAN. Untuk menjalankan, tutup sidebar lalu ketuk tombol S1/S2/S3 di Quick Bar atau tekan MAKRO di menu. Slot kosong membuka builder otomatis. Tombol STOP menghentikan proses.", 7.2f, LIGHT).apply {
@@ -3814,7 +3814,7 @@ class FloatingService : Service() {
             macroEditor.addView(txt("Dari Imzyy: tombol BANTU Sx di luar menjalankan racikan slot yang dipilih. Tombol EDITOR BANTU hanya membuka builder. Slot kosong akan membuka builder dulu, jadi tidak menjalankan langkah kosong.", 6.8f, DIM).apply {
                 maxLines = 3; setPadding(0, dp(3), 0, dp(4))
             })
-            macroEditor.addView(txt("PANDUAN CEPAT: TAP = sekali ketuk. DOUBLE = dua ketuk dengan jeda ms. MULTI = jumlah ketukan 2–10. SPAM = 1–50 ketukan berulang teratur. TAHAN = tekan lokasi beberapa ms. GESER = swipe dari X/Y ke X2/Y2. TUNGGU = jeda sebelum langkah berikutnya. Batas 120 langkah per slot; koordinat di luar layar akan ditolak sebelum makro dijalankan.", 7f, DIM).apply {
+            macroEditor.addView(txt("PANDUAN CEPAT: TAP = sekali ketuk. DOUBLE = dua ketuk dengan jeda ms. MULTI = jumlah ketukan 2–10. FLICKER = 1–250 tap dengan interval dari menu PELICIN. SPAM = 1–50 ketukan berulang teratur. TAHAN = tekan lokasi beberapa ms. GESER = swipe dari X/Y ke X2/Y2. TUNGGU = jeda sebelum langkah berikutnya. Batas 120 langkah per slot; koordinat di luar layar akan ditolak sebelum makro dijalankan.", 7f, DIM).apply {
                 maxLines = 6; setPadding(0, 0, 0, dp(5))
             })
             macroEditor.addView(macroType, LinearLayout.LayoutParams(-1, dp(38)))
@@ -3832,7 +3832,7 @@ class FloatingService : Service() {
                 }
                 layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(3); bottomMargin = dp(3) }
                 setOnClickListener {
-                    val index = listOf("TAP", "DOUBLE", "MULTI", "TAHAN", "GESER", "SPAM", "TUNGGU").indexOf(type)
+                    val index = listOf("TAP", "DOUBLE", "MULTI", "FLICKER", "SPAM", "TAHAN", "GESER", "TUNGGU").indexOf(type)
                     if (index >= 0) macroType.setSelection(index)
                     macroActionHelp.text = "${MacroBlocks.definition(type).title} • ${MacroBlocks.description(type)}"
                     Engine.say("Block ${MacroBlocks.definition(type).title} dipilih • ${MacroBlocks.description(type)}")
@@ -3844,7 +3844,7 @@ class FloatingService : Service() {
             }
             val blockPaletteRow1 = paletteRow(listOf("TAP" to "KLIK", "DOUBLE" to "DOUBLE", "MULTI" to "MULTI"))
             val blockPaletteRow2 = paletteRow(listOf("TAHAN" to "TAHAN", "GESER" to "GESER", "SPAM" to "M. TEKAN"))
-            val blockPaletteRow3 = paletteRow(listOf("TUNGGU" to "JEDA"))
+            val blockPaletteRow3 = paletteRow(listOf("FLICKER" to "FLICKER", "TUNGGU" to "JEDA"))
             macroEditor.addView(txt("TAMBAH KOMPONEN • PILIH BLOCK, LALU TAP SCREENSHOT / ISI KOORDINAT", 7f, SILV, true).apply {
                 setPadding(dp(2), dp(4), 0, dp(3))
             })
@@ -3881,12 +3881,13 @@ class FloatingService : Service() {
                         "DOUBLE" -> "100"
                         "MULTI" -> "3"
                         "SPAM" -> "10"
+                        "FLICKER" -> "12"
                         "TAHAN", "GESER" -> "350"
                         "TUNGGU" -> "500"
                         else -> "0"
                     }
                     durationField.setText(preset)
-                    durationField.hint = if (action == "MULTI" || action == "SPAM") "Jumlah" else if (action == "TUNGGU") "Jeda ms" else "Durasi ms"
+                    durationField.hint = if (action == "MULTI" || action == "SPAM" || action == "FLICKER") "Jumlah" else if (action == "TUNGGU") "Jeda ms" else "Durasi ms"
                     macroActionHelp.text = MacroBlocks.description(action)
                 }
             }
@@ -3937,7 +3938,7 @@ class FloatingService : Service() {
             fun renderMacroSteps() {
                 macroStepRows.removeAllViews()
                 macroSlotViews.forEach { (n, view) -> view.text = "S$n • ${Macro.stepCount(me, n)}" }
-                val tapCount = Macro.steps.count { it.t == "TAP" || it.t == "DOUBLE" || it.t == "MULTI" || it.t == "SPAM" }
+                val tapCount = Macro.steps.count { it.t == "TAP" || it.t == "DOUBLE" || it.t == "MULTI" || it.t == "SPAM" || it.t == "FLICKER" }
                 val dragCount = Macro.steps.count { it.t == "GESER" }
                 val waitCount = Macro.steps.count { it.t == "TUNGGU" }
                 macroSummary.text = "${Macro.steps.size} / 120 BLOCK • TAP $tapCount • GESER $dragCount • JEDA $waitCount • SLOT ${Macro.slot(me)}"
@@ -4013,6 +4014,7 @@ class FloatingService : Service() {
                 val param = when (action) {
                     "MULTI" -> raw.coerceIn(2, 10)
                     "SPAM" -> raw.coerceIn(1, 50)
+                    "FLICKER" -> raw.coerceIn(1, 250)
                     "DOUBLE" -> raw.coerceIn(30, 2000)
                     "TAHAN", "GESER" -> raw.coerceIn(30, 10000)
                     "TUNGGU" -> raw.coerceIn(50, 10000)
@@ -4094,6 +4096,7 @@ class FloatingService : Service() {
                     val param = when (action) {
                         "MULTI" -> raw.coerceIn(2, 10)
                         "SPAM" -> raw.coerceIn(1, 50)
+                        "FLICKER" -> raw.coerceIn(1, 250)
                         "DOUBLE" -> raw.coerceIn(30, 2000)
                         "TAHAN", "GESER" -> raw.coerceIn(30, 10000)
                         else -> 0

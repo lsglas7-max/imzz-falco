@@ -1,0 +1,20 @@
+KOSMIK TURBOX 1.5.45 — MACRO PELICIN / FLICKER PROFILES
+
+MACRO PAD TOUCH
+- Added a collapsible PELICIN panel for each M slot.
+- Added editable FLICKER interval (0–3000 ms), speed multiplier (0.25x–4x), inter-block gap (0–5000 ms), and swipe arc (-35% to +35%).
+- Added built-in presets: FLICKER, ULTRAMEN, LOYO, FLASHER FLICKED, and LAMBAT KALI. Presets are editable before saving.
+- Tuning values are saved per M slot and applied when that pad is run; other M slots keep independent settings.
+- Added a dedicated FLICKER block with 1–250 taps using the selected interval.
+- MULTI, SPAM, and FLICKER now use the configured tap interval on the Touch Engine and shell fallback paths.
+- Swipe can optionally follow a gentle quadratic arc while retaining the configured start and end coordinates; 0% remains a straight swipe.
+- Tap the coordinate/detail area of an existing macro row to re-pick its target. Swipe rows let the user re-pick both start and end points.
+- Existing TAP, DOUBLE, MULTI, HOLD, SWIPE, SPAM, WAIT, loop, reorder, and delete behavior is retained.
+
+VERSION
+- versionCode 50
+- versionName 1.5.45
+
+VALIDATION
+- Static source checks and archive integrity checks are performed.
+- Full Android build and device-level gesture feel still require Android SDK/Gradle and testing on the target device. Preset names are user-facing labels, not a guarantee that every game interprets injected touch gestures identically.

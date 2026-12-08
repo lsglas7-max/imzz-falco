@@ -75,6 +75,7 @@ class TouchControlAccessibilityService : AccessibilityService() {
         val x2: Int,
         val y2: Int,
         val durationMs: Long,
+        val curvePercent: Int = 0,
         val done: ((Boolean) -> Unit)? = null
     )
 
@@ -254,8 +255,13 @@ class TouchControlAccessibilityService : AccessibilityService() {
     fun tapBlocking(x: Int, y: Int, timeoutMs: Long = 4_000): Boolean =
         enqueueBlocking(OneShot(x, y, x, y, TAP_MS), timeoutMs)
 
-    fun swipeBlocking(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, timeoutMs: Long = 10_000): Boolean =
-        enqueueBlocking(OneShot(x1, y1, x2, y2, durationMs.coerceIn(80, 8_000).toLong()), timeoutMs)
+    fun swipeBlocking(
+        x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int,
+        curvePercent: Int = 0, timeoutMs: Long = 10_000
+    ): Boolean = enqueueBlocking(
+        OneShot(x1, y1, x2, y2, durationMs.coerceIn(80, 8_000).toLong(), curvePercent.coerceIn(-35, 35)),
+        timeoutMs
+    )
 
     fun holdBlocking(id: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean {
         // Macro hold has a known duration, so use one finite stroke and wait for its result.
@@ -359,7 +365,20 @@ class TouchControlAccessibilityService : AccessibilityService() {
             val item = pending.removeFirst()
             val path = Path().apply {
                 moveTo(item.x1.toFloat(), item.y1.toFloat())
-                lineTo(item.x2.toFloat(), item.y2.toFloat())
+                val dx = (item.x2 - item.x1).toFloat()
+                val dy = (item.y2 - item.y1).toFloat()
+                val length = sqrt(dx * dx + dy * dy)
+                val bend = length * (item.curvePercent.coerceIn(-35, 35) / 100f)
+                if (kotlin.math.abs(bend) >= 1f && length > 1f) {
+                    // Quadratic path keeps the exact start/end but adds a user-selected gentle arc.
+                    val nx = -dy / length
+                    val ny = dx / length
+                    val cx = (item.x1 + item.x2) / 2f + nx * bend
+                    val cy = (item.y1 + item.y2) / 2f + ny * bend
+                    quadTo(cx, cy, item.x2.toFloat(), item.y2.toFloat())
+                } else {
+                    lineTo(item.x2.toFloat(), item.y2.toFloat())
+                }
             }
             builder.addStroke(GestureDescription.StrokeDescription(path, 0, item.durationMs.coerceAtLeast(1L)))
             sent.add(item)

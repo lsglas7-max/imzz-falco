@@ -351,6 +351,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
         "TAHAN" -> "TAHAN"
         "GESER" -> "GESER"
         "SPAM" -> "SPAM"
+        "FLICKER" -> "FLICKER"
         else -> "JEDA"
     }
 
@@ -420,10 +421,107 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
         }
 
         val help = TextView(ctx).apply {
-            text = "Ketuk blok → ketuk titik di game. − / + ubah durasi atau jumlah."
+            text = "Tambah blok → pilih titik game. Tekan detail ✎ untuk ubah titik; − / + atur durasi atau jumlah."
             textSize = 6.7f; setTextColor(0xFF9A9EA6.toInt()); typeface = Fonts.tf(ctx, false)
             setPadding(dp(2), dp(4), dp(2), 0)
         }
+
+        // Per-slot PELICIN controls: presets are starting points, every numeric value stays editable.
+        var tuningProfile = MacroTuningStore.load(ctx, slot).profile
+        val savedTuning = MacroTuningStore.load(ctx, slot)
+        fun numberField(value: String, hintText: String, decimals: Boolean = false, signed: Boolean = false): EditText = EditText(ctx).apply {
+            setSingleLine(true)
+            textSize = 8f
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF89909B.toInt())
+            hint = hintText
+            setText(value)
+            inputType = InputType.TYPE_CLASS_NUMBER or
+                (if (decimals) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0) or
+                (if (signed) InputType.TYPE_NUMBER_FLAG_SIGNED else 0)
+            gravity = Gravity.CENTER
+            setPadding(dp(3), 0, dp(3), 0)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat(); setColor(0xFF272B33.toInt()); setStroke(dp(1), 0x665B6472)
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, dp(28))
+        }
+        val flickerField = numberField(savedTuning.flickerMs.toString(), "ms")
+        val speedField = numberField(String.format(java.util.Locale.US, "%.2f", savedTuning.speed), "x", decimals = true)
+        val gapField = numberField(savedTuning.gapMs.toString(), "ms")
+        val curveField = numberField(savedTuning.swipeCurvePercent.toString(), "%", signed = true)
+        fun setTuningFields(value: MacroTuning) {
+            flickerField.setText(value.flickerMs.toString())
+            speedField.setText(String.format(java.util.Locale.US, "%.2f", value.speed))
+            gapField.setText(value.gapMs.toString())
+            curveField.setText(value.swipeCurvePercent.toString())
+            tuningProfile = value.profile
+        }
+        fun tuningField(label: String, edit: EditText): LinearLayout = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(2); rightMargin = dp(2) }
+            addView(TextView(ctx).apply {
+                text = label; textSize = 6.2f; setTextColor(0xFF9A9EA6.toInt())
+                typeface = Fonts.tf(ctx, true); gravity = Gravity.CENTER
+            })
+            addView(edit)
+        }
+        var tuningToggleRef: TextView? = null
+        val tuningPanel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat(); setColor(0x55262C36); setStroke(dp(1), 0x554F5B6B)
+            }
+            fun presetRow(names: List<String>) {
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(25)).apply { bottomMargin = dp(3) }
+                    names.forEach { name ->
+                        addView(weighted(chip(name, 0xFF394351.toInt(), 6.2f) {
+                            if (name == "CUSTOM") tuningProfile = "CUSTOM"
+                            else setTuningFields(MacroTuningStore.preset(name))
+                            tuningToggleRef?.text = "PELICIN ▾ • $tuningProfile"
+                            toast("Template $name dimuat • tekan SIMPAN SETELAN")
+                        }, dp(24), 1, 1))
+                    }
+                })
+            }
+            presetRow(listOf("FLICKER", "ULTRAMEN", "LOYO"))
+            presetRow(listOf("FLASHER", "LAMBAT", "CUSTOM"))
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(tuningField("FLICKER ms", flickerField))
+                addView(tuningField("SPEED x", speedField))
+                addView(tuningField("GAP ms", gapField))
+                addView(tuningField("SWIPE ARC %", curveField))
+            })
+            addView(chip("SIMPAN SETELAN PELICIN", 0xFF12664F.toInt(), 7f) {
+                val value = MacroTuning(
+                    profile = tuningProfile,
+                    flickerMs = (flickerField.text?.toString()?.toIntOrNull() ?: 80).coerceIn(0, 3000),
+                    speed = (speedField.text?.toString()?.toFloatOrNull() ?: 1f).coerceIn(0.25f, 4f),
+                    gapMs = (gapField.text?.toString()?.toIntOrNull() ?: 80).coerceIn(0, 5000),
+                    swipeCurvePercent = (curveField.text?.toString()?.toIntOrNull() ?: 0).coerceIn(-35, 35)
+                )
+                MacroTuningStore.save(ctx, slot, value)
+                tuningProfile = value.profile
+                tuningToggleRef?.text = "PELICIN ▾ • ${value.profile}"
+                toast("Pelicin M$slot tersimpan • ${value.profile}")
+            }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(25)).apply { topMargin = dp(3) } })
+            addView(TextView(ctx).apply {
+                text = "FLICKER = jeda antar-ketuk • SPEED = pengali durasi • GAP = jeda blok • SWIPE ARC = lengkung jalur (-35 s/d +35). 0 = swipe lurus; lengkung perlu TOUCH ENGINE."
+                textSize = 6.2f; setTextColor(0xFF9A9EA6.toInt()); typeface = Fonts.tf(ctx, false)
+                setPadding(dp(2), dp(3), dp(2), 0); maxLines = 3
+            })
+        }
+        val tuningToggle = chip("PELICIN ▾ • ${savedTuning.profile}", 0xFF303744.toInt(), 7f) {
+            tuningPanel.visibility = if (tuningPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            it.text = if (tuningPanel.visibility == View.VISIBLE) "PELICIN ▴ • ${tuningProfile}" else "PELICIN ▾ • ${tuningProfile}"
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(25)).apply { topMargin = dp(3) } }
+        tuningToggleRef = tuningToggle
 
         var armed = false
         val footer = LinearLayout(ctx).apply {
@@ -472,8 +570,10 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             val touchScroll = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(paletteRow(listOf("TAP", "DOUBLE", "MULTI", "TAHAN")))
-                addView(paletteRow(listOf("GESER", "SPAM", "TUNGGU")))
+                addView(paletteRow(listOf("GESER", "SPAM", "FLICKER", "TUNGGU")))
                 addView(help)
+                addView(tuningToggle)
+                addView(tuningPanel)
                 addView(scroll)
             }
 
@@ -698,10 +798,25 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
                 layoutParams = LinearLayout.LayoutParams(dp(48), dp(20))
             })
             addView(TextView(ctx).apply {
-                text = MacroBlocks.detail(s); textSize = 7.6f; setTextColor(0xFFE6E8EC.toInt())
+                text = MacroBlocks.detail(s) + if (s.t == "TUNGGU") "" else "  ✎"
+                textSize = 7.6f; setTextColor(0xFFE6E8EC.toInt())
                 typeface = Fonts.tf(ctx, false); maxLines = 2
                 setPadding(dp(5), 0, dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                setOnClickListener {
+                    if (i !in Macro.steps.indices || s.t == "TUNGGU") return@setOnClickListener
+                    if (s.t == "GESER") {
+                        pick(true) { x, y, x2, y2 ->
+                            Macro.steps[i] = Step(s.t, x, y, x2, y2, s.p)
+                            Macro.save(ctx); renderSteps(); refresh()
+                        }
+                    } else {
+                        pick(false) { x, y, _, _ ->
+                            Macro.steps[i] = Step(s.t, x, y, 0, 0, s.p)
+                            Macro.save(ctx); renderSteps(); refresh()
+                        }
+                    }
+                }
             })
             addView(small("−", adjustable) { nudge(i, -1) })
             addView(small("+", adjustable) { nudge(i, 1) })
@@ -717,6 +832,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             "DOUBLE" -> Triple(20, 40, 1000)
             "MULTI" -> Triple(1, 2, 10)
             "SPAM" -> Triple(if (s.p >= 10) 5 else 1, 1, 50)
+            "FLICKER" -> Triple(1, 1, 250)
             "TAHAN" -> Triple(100, 100, 8000)
             "GESER" -> Triple(50, 80, 3000)
             "TUNGGU" -> Triple(100, 50, 60000)

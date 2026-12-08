@@ -55,25 +55,26 @@ object Macro {
     /** All Macro Pad and external M-slot triggers pass through this method. PC CODE runs first when present. */
     fun runSlot(c: Context, n: Int) {
         val no = n.coerceIn(1, MAX_SLOT)
+        val tuning = MacroTuningStore.loadConfigured(c, no)
         val hasPcCode = PcMacroStore.hasSteps(c, no)
         val pcModeEnabled = Engine.prefs(c).getBoolean("mpad_mobilador_mode", false)
         if (hasPcCode && pcModeEnabled) {
             setSlot(c, no)
             PcMacroRunner.runSlot(c, no) { completed ->
-                if (completed && stepCount(c, no) > 0) runTouchSlot(c, no)
+                if (completed && stepCount(c, no) > 0) runTouchSlot(c, no, tuning)
             }
         } else {
             if (hasPcCode && !pcModeEnabled && stepCount(c, no) == 0) {
                 Engine.say("Aktifkan MODE MOBILADOR pada tab PC CODE untuk menjalankan tombol ini")
             }
-            runTouchSlot(c, no)
+            runTouchSlot(c, no, tuning)
         }
     }
 
     /** Runs the original coordinate/touch macro after optional PC CODE has completed. */
-    fun runTouchSlot(c: Context, n: Int) {
+    fun runTouchSlot(c: Context, n: Int, tuning: MacroTuning? = null) {
         setSlot(c, n.coerceIn(1, MAX_SLOT))
-        if (steps.isNotEmpty()) start(c)
+        if (steps.isNotEmpty()) start(c, tuning)
     }
 
     fun clearSlot(c: Context, n: Int) {
@@ -97,21 +98,21 @@ object Macro {
     private fun sec(ms: Double) = java.lang.String.format(java.util.Locale.US, "%.3f", ms / 1000.0)
 
     // satu langkah -> baris perintah shell (jitter = goyang titik biar kayak jari asli)
-    private fun line(s: Step, ic: String, j: Int, sp: Float): String {
+    private fun line(s: Step, ic: String, j: Int, sp: Float, tapIntervalMs: Int): String {
         val x = jit(s.x, j); val y = jit(s.y, j)
         val d = (s.p / sp).toInt().coerceAtLeast(30)
         return when (s.t) {
             "TAP" -> "$ic tap $x $y"
             "DOUBLE" -> "$ic tap $x $y\nsleep ${sec(s.p / sp.toDouble())}\n$ic tap $x $y"
             "MULTI" -> List(s.p.coerceIn(2, 10)) { "$ic tap $x $y" }
-                .joinToString("\nsleep ${sec(70.0 / sp.toDouble())}\n")
+                .joinToString("\nsleep ${sec(tapIntervalMs / sp.toDouble())}\n")
             "TAHAN" -> "$ic swipe $x $y $x $y $d"
             "GESER" -> "$ic swipe $x $y ${jit(s.x2, j)} ${jit(s.y2, j)} $d"
-            "SPAM" -> {
-                // Stable sequential taps: avoid racing several input shell processes at once.
-                val n = s.p.coerceIn(1, 50)
+            "SPAM", "FLICKER" -> {
+                // Stable sequential taps: use the slot's configurable FLICKER interval.
+                val n = if (s.t == "FLICKER") s.p.coerceIn(1, 250) else s.p.coerceIn(1, 50)
                 List(n) { "$ic tap ${jit(s.x, j)} ${jit(s.y, j)}" }
-                    .joinToString("\nsleep ${sec(65.0 / sp.toDouble())}\n")
+                    .joinToString("\nsleep ${sec(tapIntervalMs / sp.toDouble())}\n")
             }
             "TUNGGU" -> "sleep ${sec(s.p / sp.toDouble())}"
             else -> "sleep ${sec(s.p / sp.toDouble())}"
@@ -119,9 +120,9 @@ object Macro {
     }
 
     // satu putaran penuh = SATU proses shell (bukan satu proses per langkah)
-    private fun script(list: List<Step>, ic: String, j: Int, sp: Float, gap: Int): String {
+    private fun script(list: List<Step>, ic: String, j: Int, sp: Float, gap: Int, tapIntervalMs: Int): String {
         val g = if (gap > 0) "\nsleep ${sec(gap / sp.toDouble())}" else ""
-        return "{\n" + list.joinToString("\n") { line(it, ic, j, sp) + g } + "\n} >/dev/null 2>&1"
+        return "{\n" + list.joinToString("\n") { line(it, ic, j, sp, tapIntervalMs) + g } + "\n} >/dev/null 2>&1"
     }
 
     private fun pauseMacro(ms: Long, my: Int): Boolean {
@@ -145,7 +146,9 @@ object Macro {
         index: Int,
         my: Int,
         jitter: Int,
-        speed: Float
+        speed: Float,
+        tapIntervalMs: Int,
+        swipeCurvePercent: Int
     ): Boolean {
         val x = jit(step.x, jitter)
         val y = jit(step.y, jitter)
@@ -159,7 +162,7 @@ object Macro {
                 repeat(count) { n ->
                     if (ok && running && gen == my) {
                         ok = service.tapBlocking(x, y)
-                        if (ok && n < count - 1) ok = pauseMacro(delay(70), my)
+                        if (ok && n < count - 1) ok = pauseMacro(delay(tapIntervalMs), my)
                     }
                 }
                 ok
@@ -167,15 +170,16 @@ object Macro {
             "TAHAN" -> service.holdBlocking("macro_${my}_$index", x, y, x, y, delay(step.p).toInt().coerceIn(80, 8_000))
             "GESER" -> service.swipeBlocking(
                 x, y, jit(step.x2, jitter), jit(step.y2, jitter),
-                delay(step.p).toInt().coerceIn(80, 8_000)
+                delay(step.p).toInt().coerceIn(80, 8_000),
+                swipeCurvePercent
             )
-            "SPAM" -> {
-                val count = step.p.coerceIn(1, 50)
+            "SPAM", "FLICKER" -> {
+                val count = if (step.t == "FLICKER") step.p.coerceIn(1, 250) else step.p.coerceIn(1, 50)
                 var ok = true
                 repeat(count) { n ->
                     if (ok && running && gen == my) {
                         ok = service.tapBlocking(jit(step.x, jitter), jit(step.y, jitter))
-                        if (ok && n < count - 1) ok = pauseMacro(delay(65), my)
+                        if (ok && n < count - 1) ok = pauseMacro(delay(tapIntervalMs), my)
                     }
                 }
                 ok
@@ -186,7 +190,7 @@ object Macro {
     }
 
     // Macro uses Accessibility gestures for touch-first games; Shizuku shell remains a fallback.
-    fun start(c: Context) {
+    fun start(c: Context, tuning: MacroTuning? = null) {
         if (running) return
         val accountStore = AccountStore(c)
         val activeAccount = accountStore.currentUser()
@@ -207,7 +211,7 @@ object Macro {
             val invalid = steps.indexOfFirst { step ->
                 when (step.t) {
                     "TUNGGU" -> false
-                    "TAP", "DOUBLE", "MULTI", "SPAM", "TAHAN" -> step.x !in 0 until screen.width() || step.y !in 0 until screen.height()
+                    "TAP", "DOUBLE", "MULTI", "SPAM", "FLICKER", "TAHAN" -> step.x !in 0 until screen.width() || step.y !in 0 until screen.height()
                     "GESER" -> step.x !in 0 until screen.width() || step.y !in 0 until screen.height() ||
                         step.x2 !in 0 until screen.width() || step.y2 !in 0 until screen.height()
                     else -> true
@@ -220,10 +224,12 @@ object Macro {
         }
         val pr = Engine.prefs(c)
         val loops = pr.getInt("mk_loop", 1).coerceIn(0, 1000)
-        val gap = pr.getInt("mk_gap", 100).coerceIn(0, 10000)
-        val speed = pr.getFloat("mk_speed", 1f).coerceIn(0.25f, 4f)
+        val gap = (tuning?.gapMs ?: pr.getInt("mk_gap", 100)).coerceIn(0, 10000)
+        val speed = (tuning?.speed ?: pr.getFloat("mk_speed", 1f)).coerceIn(0.25f, 4f)
         val jitter = pr.getInt("mk_jit", 0)
         val delay = pr.getInt("mk_delay", 0)
+        val tapIntervalMs = (tuning?.flickerMs ?: pr.getInt("mk_tap_interval", 80)).coerceIn(0, 3000)
+        val swipeCurvePercent = (tuning?.swipeCurvePercent ?: pr.getInt("mk_swipe_curve", 0)).coerceIn(-35, 35)
         val list = steps.toList()
         val my = ++gen
         running = true
@@ -245,7 +251,7 @@ object Macro {
                 if (touchService != null) {
                     for ((index, step) in list.withIndex()) {
                         if (!running || gen != my) break
-                        val ok = runTouchStep(touchService, step, index, my, jitter, speed)
+                        val ok = runTouchStep(touchService, step, index, my, jitter, speed, tapIntervalMs, swipeCurvePercent)
                         if (!ok) {
                             failed = true
                             failureStep = index + 1
@@ -256,7 +262,7 @@ object Macro {
                 } else {
                     val sup = Engine.sh("cmd input 2>&1 | grep -ci swipe").trim().toIntOrNull() ?: 0
                     val ic = if (sup > 0) "cmd input" else "input"
-                    val process = Engine.proc(script(list, ic, jitter, speed, gap))
+                    val process = Engine.proc(script(list, ic, jitter, speed, gap, tapIntervalMs))
                     proc = process
                     if (process == null) {
                         failed = true
@@ -452,9 +458,9 @@ object Macro {
         val def = MacroBlocks.definition(type)
         Text("${def.title} • ${def.help}", color = TX, fontSize = 11.sp)
         if (type != "TAP") {
-            val lab = when (type) { "DOUBLE" -> "Jeda ketuk kedua"; "MULTI" -> "Jumlah ketukan"; "TAHAN" -> "Lama tahan"; "GESER" -> "Durasi geser"; "SPAM" -> "Jumlah tap"; else -> "Lama tunggu" }
-            Text("$lab: ${par.toInt()}" + if (type == "MULTI" || type == "SPAM") " kali" else " ms", color = SILVER, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            Slider(par, { par = it }, valueRange = when (type) { "DOUBLE" -> 40f..2000f; "MULTI" -> 2f..10f; "TAHAN" -> 100f..8000f; "GESER" -> 100f..8000f; "SPAM" -> 1f..50f; else -> 50f..10000f })
+            val lab = when (type) { "DOUBLE" -> "Jeda ketuk kedua"; "MULTI" -> "Jumlah ketukan"; "TAHAN" -> "Lama tahan"; "GESER" -> "Durasi geser"; "SPAM" -> "Jumlah tap"; "FLICKER" -> "Jumlah flicker"; else -> "Lama tunggu" }
+            Text("$lab: ${par.toInt()}" + if (type in setOf("MULTI", "SPAM", "FLICKER")) " kali" else " ms", color = SILVER, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Slider(par, { par = it }, valueRange = when (type) { "DOUBLE" -> 40f..2000f; "MULTI" -> 2f..10f; "TAHAN" -> 100f..8000f; "GESER" -> 100f..8000f; "SPAM" -> 1f..50f; "FLICKER" -> 1f..250f; else -> 50f..10000f })
         }
         if (type == "TUNGGU") Tombol("＋ TAMBAH BLOCK JEDA", true) { add(0, 0) }
         else Text(if (type == "GESER") "Di screenshot: tap titik awal, lalu tap titik akhir untuk membuat garis geser." else "Di screenshot: tap titik tujuan. Setelah block masuk ke urutan, kamu bisa pindah, duplikat, atau hapus.", color = DIM, fontSize = 10.sp)
