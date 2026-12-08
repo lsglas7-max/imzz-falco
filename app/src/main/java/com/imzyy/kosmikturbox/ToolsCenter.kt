@@ -31,6 +31,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -168,7 +170,7 @@ object FileCenterStore {
                 connectTimeout = 15000
                 readTimeout = 45000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "KosmikTurboX/1.5.30 (com.imzyy.kosmikturbox)")
+                setRequestProperty("User-Agent", "KosmikTurboX/1.5.44 (com.imzyy.kosmikturbox)")
                 setRequestProperty("Accept", "*/*")
             }
             val code = try { connection.responseCode } catch (t: Throwable) { connection.disconnect(); throw t }
@@ -367,12 +369,37 @@ data class ModrinthProject(
     val summary: String,
     val author: String,
     val downloads: Long,
-    val iconUrl: String
+    val iconUrl: String,
+    val projectType: String = "mod"
+)
+
+data class ModrinthGalleryImage(val url: String, val title: String, val description: String)
+data class ModrinthFileInfo(val filename: String, val url: String, val primary: Boolean, val size: Long)
+data class ModrinthRelease(
+    val id: String,
+    val name: String,
+    val versionNumber: String,
+    val gameVersions: List<String>,
+    val loaders: List<String>,
+    val published: String,
+    val changelog: String,
+    val files: List<ModrinthFileInfo>
+)
+data class ModrinthProjectDetails(
+    val body: String,
+    val categories: List<String>,
+    val gallery: List<ModrinthGalleryImage>,
+    val projectUrl: String,
+    val sourceUrl: String,
+    val wikiUrl: String,
+    val issuesUrl: String,
+    val discordUrl: String,
+    val versions: List<ModrinthRelease>
 )
 
 object ModrinthClient {
     private const val BASE = "https://api.modrinth.com/v2"
-    private const val USER_AGENT = "KosmikTurboX/1.5.30 (com.imzyy.kosmikturbox)"
+    private const val USER_AGENT = "KosmikTurboX/1.5.44 (com.imzyy.kosmikturbox)"
 
     private fun get(url: String): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -393,7 +420,11 @@ object ModrinthClient {
     }
 
     fun search(query: String, projectType: String, callback: (List<ModrinthProject>?, String?) -> Unit) {
-        val blockedTerms = listOf("gun", "firearm", "weapon", "knife", "explosive", "bomb", "taser")
+        val blockedTerms = listOf(
+            "gun", "firearm", "weapon", "knife", "explosive", "bomb", "taser", "pistol", "rifle", "shotgun",
+            "ammunition", "ammo", "grenade", "mine", "silencer", "suppressor", "bayonet", "switchblade",
+            "senjata", "pistol", "senapan", "amunisi", "peledak", "pisau", "granat"
+        )
         if (blockedTerms.any { query.lowercase(Locale.ROOT).contains(it) }) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 callback(null, "Pencarian untuk konten senjata atau alat berbahaya tidak tersedia.")
@@ -415,7 +446,8 @@ object ModrinthClient {
                         summary = item.optString("description", ""),
                         author = item.optString("author", "Unknown"),
                         downloads = item.optLong("downloads", 0),
-                        iconUrl = item.optString("icon_url", "")
+                        iconUrl = item.optString("icon_url", ""),
+                        projectType = projectType
                     )
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).post { callback(results, null) }
@@ -462,6 +494,104 @@ object ModrinthClient {
                 android.os.Handler(android.os.Looper.getMainLooper()).post { callback(null, t.message ?: "Download gagal") }
             }
         }
+    }
+
+    fun details(project: ModrinthProject, callback: (ModrinthProjectDetails?, String?) -> Unit) {
+        thread(name = "Kosmik-Modrinth-Details") {
+            try {
+                val item = JSONObject(get("$BASE/project/${project.id}"))
+                val galleryJson = item.optJSONArray("gallery") ?: JSONArray()
+                val gallery = (0 until galleryJson.length()).mapNotNull { index ->
+                    val image = galleryJson.optJSONObject(index) ?: return@mapNotNull null
+                    val raw = image.optString("url")
+                    val uri = Uri.parse(raw)
+                    if (uri.scheme != "https" || !isModrinthHost(uri.host)) return@mapNotNull null
+                    ModrinthGalleryImage(raw, image.optString("title", "Preview"), image.optString("description", ""))
+                }.take(8)
+
+                val versionsJson = JSONArray(get("$BASE/project/${project.id}/version"))
+                val versions = (0 until minOf(versionsJson.length(), 16)).mapNotNull { index ->
+                    val version = versionsJson.optJSONObject(index) ?: return@mapNotNull null
+                    val filesJson = version.optJSONArray("files") ?: JSONArray()
+                    val files = (0 until filesJson.length()).mapNotNull { fileIndex ->
+                        val file = filesJson.optJSONObject(fileIndex) ?: return@mapNotNull null
+                        val raw = file.optString("url")
+                        val uri = Uri.parse(raw)
+                        if (uri.scheme != "https" || !isModrinthHost(uri.host)) return@mapNotNull null
+                        ModrinthFileInfo(
+                            filename = FileCenterStore.cleanName(file.optString("filename", "resource-${fileIndex + 1}.jar")),
+                            url = raw,
+                            primary = file.optBoolean("primary", false),
+                            size = file.optLong("size", 0L)
+                        )
+                    }.take(8)
+                    ModrinthRelease(
+                        id = version.optString("id"),
+                        name = version.optString("name", version.optString("version_number", "Version")),
+                        versionNumber = version.optString("version_number", ""),
+                        gameVersions = jsonStrings(version.optJSONArray("game_versions")),
+                        loaders = jsonStrings(version.optJSONArray("loaders")),
+                        published = version.optString("date_published", ""),
+                        changelog = version.optString("changelog", ""),
+                        files = files
+                    )
+                }
+                val type = item.optString("project_type", project.projectType).ifBlank { project.projectType }
+                val slug = item.optString("slug", project.slug)
+                val page = "https://modrinth.com/$type/$slug"
+                val result = ModrinthProjectDetails(
+                    body = item.optString("body", project.summary),
+                    categories = jsonStrings(item.optJSONArray("categories")),
+                    gallery = gallery,
+                    projectUrl = page,
+                    sourceUrl = safeHttpsSource(item.optString("source_url", "")),
+                    wikiUrl = safeHttpsSource(item.optString("wiki_url", "")),
+                    issuesUrl = safeHttpsSource(item.optString("issues_url", "")),
+                    discordUrl = safeHttpsSource(item.optString("discord_url", "")),
+                    versions = versions
+                )
+                android.os.Handler(android.os.Looper.getMainLooper()).post { callback(result, null) }
+            } catch (t: Throwable) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { callback(null, t.message ?: "Detail resource gagal dimuat") }
+            }
+        }
+    }
+
+    fun downloadFile(file: ModrinthFileInfo, callback: (File?, String?) -> Unit, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
+        thread(name = "Kosmik-Modrinth-File") {
+            try {
+                val uri = Uri.parse(file.url)
+                if (uri.scheme != "https" || !isModrinthHost(uri.host)) {
+                    throw IllegalStateException("Sumber file tidak valid atau bukan CDN Modrinth HTTPS")
+                }
+                val context = KosmikAppContext.app
+                val downloaded = FileCenterStore.downloadDirect(
+                    context,
+                    file.url,
+                    suggestedName = file.filename,
+                    onProgress = { copied, total ->
+                        android.os.Handler(android.os.Looper.getMainLooper()).post { onProgress(copied, total) }
+                    }
+                )
+                android.os.Handler(android.os.Looper.getMainLooper()).post { callback(downloaded, null) }
+            } catch (t: Throwable) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { callback(null, t.message ?: "Download file gagal") }
+            }
+        }
+    }
+
+    private fun jsonStrings(array: JSONArray?): List<String> = if (array == null) emptyList() else
+        (0 until array.length()).mapNotNull { array.optString(it).takeIf { value -> value.isNotBlank() } }.take(40)
+
+    private fun safeHttpsSource(raw: String): String {
+        val value = raw.trim()
+        val uri = Uri.parse(value)
+        return if (uri.scheme.equals("https", true) && !uri.host.isNullOrBlank()) value else ""
+    }
+
+    private fun isModrinthHost(raw: String?): Boolean {
+        val host = raw.orEmpty().lowercase(Locale.ROOT)
+        return host == "modrinth.com" || host.endsWith(".modrinth.com")
     }
 
 }
@@ -1093,17 +1223,23 @@ private fun MinecraftHouseIllustration() {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ResourceSearchPanel() {
-    val c = LocalContext.current
     var query by remember { mutableStateOf("performance") }
     var type by remember { mutableStateOf("mod") }
     var searching by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Cari mod, shader, resource pack, atau modpack dari katalog Modrinth.") }
     val results = remember { mutableStateListOf<ModrinthProject>() }
+    var selectedProject by remember { mutableStateOf<ModrinthProject?>(null) }
 
-    Kartu("MINECRAFT JAVA • RESOURCE SEARCH") {
-        Text("Download masuk ke File Center. Cocokkan versi Minecraft dan loader (Fabric / Forge / NeoForge) sebelum memasang.", color = DIM, fontSize = 10.sp)
+    if (selectedProject != null) {
+        ModrinthProjectDetailScreen(selectedProject!!) { selectedProject = null }
+        return
+    }
+
+    Kartu("GAME RESOURCE • SEARCH & DOWNLOAD") {
+        Text("Cari resource game, lihat gambar dan detail sumber, lalu pilih versi/file yang sesuai. Unduhan disimpan di File Center Kosmik; pemasangan tetap dilakukan terpisah.", color = DIM, fontSize = 10.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             listOf("mod", "shader", "resourcepack", "modpack").forEach { value ->
                 Box(Modifier.weight(1f)) { Tombol(when (value) { "resourcepack" -> "PACK"; else -> value.uppercase() }, type == value) { type = value } }
@@ -1116,54 +1252,232 @@ private fun ResourceSearchPanel() {
         Tombol(if (searching) "MENCARI..." else "CARI RESOURCE", true) {
             if (query.isBlank()) message = "Masukkan kata pencarian dulu."
             else {
-                searching = true; message = "Menghubungi katalog Modrinth..."; results.clear()
+                searching = true; message = "Menghubungi katalog resource..."; results.clear()
                 ModrinthClient.search(query, type) { found, error ->
                     searching = false
                     if (error != null) message = "Pencarian gagal: $error"
-                    else { results.clear(); results.addAll(found.orEmpty()); message = "Ditemukan ${results.size} project." }
+                    else { results.clear(); results.addAll(found.orEmpty()); message = "Ditemukan ${results.size} project • pilih DETAIL untuk melihat gambar, sumber, versi, dan file." }
                 }
             }
         }
         Text(message, color = DIM, fontSize = 10.sp)
         results.forEach { item ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF25272B)).padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(11.dp))
+                    .background(Color(0xFF25272B)).clickable { selectedProject = item }.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 ProjectIcon(item, type)
-                Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                    Text(item.title, color = TX, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                    Text("${item.author} • ${item.downloads} downloads", color = DIM, fontSize = 9.sp)
-                    Text(item.summary, color = DIM, fontSize = 9.sp, maxLines = 2)
+                Column(Modifier.weight(1f).padding(start = 8.dp, end = 5.dp)) {
+                    Text(item.title, color = TX, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                    Text("${item.author} • ${item.downloads} downloads", color = DIM, fontSize = 8.5.sp)
+                    Text(item.summary, color = DIM, fontSize = 8.5.sp, maxLines = 2)
                 }
-                TextButton(onClick = {
-                    message = "Mengunduh ${item.title}..."
-                    ModrinthClient.download(item, onProgress = { copied, total ->
-                        message = if (total > 0L) "Mengunduh ${(copied * 100L / total).coerceIn(0, 100)}% • ${formatBytes(copied)}" else "Mengunduh ${formatBytes(copied)}"
-                    }, callback = { file, error ->
-                        message = if (file != null) "Tersimpan di File Center: ${file.name}" else "Download gagal: $error"
-                    })
-                }) { Text("UNDUH", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { selectedProject = item }) {
+                    Text("DETAIL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ModrinthProjectDetailScreen(project: ModrinthProject, onBack: () -> Unit) {
+    val c = LocalContext.current
+    var detail by remember(project.id) { mutableStateOf<ModrinthProjectDetails?>(null) }
+    var loading by remember(project.id) { mutableStateOf(true) }
+    var detailError by remember(project.id) { mutableStateOf("") }
+    var downloadStatus by remember(project.id) { mutableStateOf("Pilih file untuk menyimpan langsung ke File Center.") }
+    var downloadingFile by remember(project.id) { mutableStateOf("") }
+    var showAllVersions by remember(project.id) { mutableStateOf(false) }
+    var targetGameVersion by remember(project.id) { mutableStateOf("") }
+    var targetLoader by remember(project.id) { mutableStateOf("ALL") }
+
+    LaunchedEffect(project.id) {
+        loading = true
+        detailError = ""
+        ModrinthClient.details(project) { found, error ->
+            detail = found
+            detailError = error.orEmpty()
+            loading = false
+        }
+    }
+
+    Kartu("RESOURCE DETAIL • ${project.title.uppercase(Locale.ROOT)}") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Tombol("← KEMBALI") { onBack() }
+            Spacer(Modifier.width(8.dp))
+            Text("DETAIL SUMBER", color = SILVER, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ProjectIcon(project, project.projectType)
+            Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                Text(project.title, color = TX, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                Text("${project.author} • ${project.downloads} downloads", color = DIM, fontSize = 9.sp)
+                Text("Modrinth • ${project.projectType.uppercase(Locale.ROOT)}", color = SILVER, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Text(project.summary, color = TX, fontSize = 10.sp)
+        when {
+            loading -> {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text("Mengambil galeri, informasi proyek, tautan sumber, dan daftar versi...", color = DIM, fontSize = 9.sp)
+            }
+            detailError.isNotBlank() -> Text("Detail belum dapat dimuat: $detailError", color = Color(0xFFFFB36B), fontSize = 9.sp)
+        }
+        detail?.let { info ->
+            if (info.gallery.isNotEmpty()) {
+                Text("GAMBAR / PREVIEW SUMBER", color = SILVER, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    info.gallery.forEach { image ->
+                        Column(Modifier.width(174.dp)) {
+                            RemoteSourceImage(image.url, Modifier.fillMaxWidth().height(96.dp), image.title.ifBlank { project.title })
+                            if (image.title.isNotBlank()) Text(image.title, color = DIM, fontSize = 8.sp, maxLines = 2)
+                            if (image.description.isNotBlank()) Text(image.description, color = DIM, fontSize = 7.sp, maxLines = 2)
+                        }
+                    }
+                }
+            } else {
+                Text("Belum ada gambar galeri yang disediakan oleh project ini. Ikon project tetap ditampilkan sebagai preview.", color = DIM, fontSize = 9.sp)
+            }
+
+            if (info.categories.isNotEmpty()) Text("KATEGORI • ${info.categories.joinToString(" · ")}", color = DIM, fontSize = 8.5.sp)
+            if (info.body.isNotBlank()) {
+                Text("INFORMASI LENGKAP", color = SILVER, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                Text(info.body.take(6000), color = TX, fontSize = 9.sp)
+            }
+
+            val sourceLinks = listOf(
+                "HALAMAN PROJECT" to info.projectUrl,
+                "SOURCE CODE" to info.sourceUrl,
+                "WIKI / DOKUMENTASI" to info.wikiUrl,
+                "ISSUES / SUPPORT" to info.issuesUrl,
+                "COMMUNITY" to info.discordUrl
+            ).filter { it.second.isNotBlank() }.distinctBy { it.second }
+            if (sourceLinks.isNotEmpty()) {
+                Text("TAUTAN SUMBER", color = SILVER, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    sourceLinks.forEach { (label, url) ->
+                        Tombol(label) {
+                            try {
+                                val uri = Uri.parse(url)
+                                if (uri.scheme == "https" && !uri.host.isNullOrBlank()) {
+                                    c.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
+                            } catch (_: Throwable) { downloadStatus = "Tautan sumber tidak dapat dibuka." }
+                        }
+                    }
+                }
+            }
+
+            Text("VERSI & FILE DOWNLOAD", color = SILVER, fontSize = 9.sp, fontWeight = FontWeight.Black)
+            Text("Pilih versi game dan loader supaya file yang ditampilkan lebih sesuai. Setiap tombol memakai URL file aslinya dan menyimpan unduhan ke File Center.", color = DIM, fontSize = 8.5.sp)
+            val gameVersions = info.versions.flatMap { it.gameVersions }.distinct().take(18)
+            val loaderOptions = info.versions.flatMap { it.loaders }.distinct().take(10)
+            if (gameVersions.isNotEmpty()) {
+                Text("VERSI GAME", color = DIM, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Tombol("SEMUA", targetGameVersion.isBlank()) { targetGameVersion = "" }
+                    gameVersions.forEach { value -> Tombol(value, targetGameVersion == value) { targetGameVersion = value } }
+                }
+            }
+            if (loaderOptions.isNotEmpty()) {
+                Text("LOADER", color = DIM, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Tombol("SEMUA", targetLoader == "ALL") { targetLoader = "ALL" }
+                    loaderOptions.forEach { value -> Tombol(value.uppercase(Locale.ROOT), targetLoader == value) { targetLoader = value } }
+                }
+            }
+            val matchedVersions = info.versions.filter { release ->
+                (targetGameVersion.isBlank() || targetGameVersion in release.gameVersions) &&
+                    (targetLoader == "ALL" || targetLoader in release.loaders)
+            }
+            val visibleVersions = if (showAllVersions) matchedVersions else matchedVersions.take(5)
+            if (matchedVersions.isEmpty()) Text("Tidak ada versi yang cocok dengan filter. Pilih SEMUA atau cek kompatibilitas game/loader.", color = Color(0xFFFFB36B), fontSize = 8.5.sp)
+            visibleVersions.forEach { release ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF25272B)).padding(8.dp)) {
+                    Text(release.name.ifBlank { release.versionNumber }, color = TX, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        listOf(
+                            release.versionNumber.takeIf { it.isNotBlank() }?.let { "ID $it" },
+                            release.gameVersions.take(8).joinToString(", ").takeIf { it.isNotBlank() }?.let { "Game $it" },
+                            release.loaders.joinToString(", ").takeIf { it.isNotBlank() }?.let { "Loader $it" },
+                            release.published.take(10).takeIf { it.isNotBlank() }
+                        ).filterNotNull().joinToString(" • "),
+                        color = DIM, fontSize = 8.sp
+                    )
+                    if (release.changelog.isNotBlank()) Text(release.changelog.take(900), color = DIM, fontSize = 8.sp, maxLines = 5)
+                    release.files.forEach { file ->
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(file.filename, color = TX, fontSize = 8.5.sp, maxLines = 2)
+                                Text("${if (file.primary) "FILE UTAMA" else "FILE TAMBAHAN"} • ${formatBytes(file.size)}", color = DIM, fontSize = 7.5.sp)
+                            }
+                            TextButton(
+                                enabled = downloadingFile.isBlank(),
+                                onClick = {
+                                    downloadingFile = file.filename
+                                    downloadStatus = "Mengunduh ${file.filename}..."
+                                    ModrinthClient.downloadFile(file, callback = { saved, error ->
+                                        downloadingFile = ""
+                                        downloadStatus = if (saved != null) "Tersimpan di File Center: ${saved.name}" else "Download gagal: ${error ?: "unknown error"}"
+                                    }, onProgress = { copied, total ->
+                                        downloadStatus = if (total > 0L) "${file.filename}: ${(copied * 100L / total).coerceIn(0, 100)}% • ${formatBytes(copied)}" else "${file.filename}: ${formatBytes(copied)}"
+                                    })
+                                }
+                            ) { Text(if (downloadingFile == file.filename) "..." else "UNDUH", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                    if (release.files.isEmpty()) Text("Versi ini belum menyediakan file unduhan yang dapat digunakan.", color = DIM, fontSize = 8.sp)
+                }
+            }
+            if (matchedVersions.size > 5) {
+                Tombol(if (showAllVersions) "TAMPILKAN 5 VERSI" else "LIHAT ${matchedVersions.size} VERSI") { showAllVersions = !showAllVersions }
+            }
+        }
+        Text(downloadStatus, color = SILVER, fontSize = 9.sp)
+    }
+}
+
 @Composable
 private fun ProjectIcon(project: ModrinthProject, fallback: String) {
-    var bitmap by remember(project.iconUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(project.iconUrl) {
+    RemoteSourceImage(project.iconUrl, Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)), fallback)
+}
+
+@Composable
+private fun RemoteSourceImage(url: String, modifier: Modifier = Modifier, fallbackText: String = "RESOURCE") {
+    var bitmap by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(url) {
         bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                val uri = Uri.parse(project.iconUrl)
+                val uri = Uri.parse(url)
                 val host = uri.host.orEmpty().lowercase(Locale.ROOT)
-                if (uri.scheme == "https" && (host == "modrinth.com" || host.endsWith(".modrinth.com"))) {
-                    val connection = (URL(project.iconUrl).openConnection() as HttpURLConnection).apply {
+                val allowed = uri.scheme == "https" && (host == "modrinth.com" || host.endsWith(".modrinth.com"))
+                if (allowed && url.isNotBlank()) {
+                    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 7000
                         readTimeout = 9000
                         instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "KosmikTurboX/1.5.44")
                     }
                     try {
                         val code = connection.responseCode
-                        if (code in 200..299 && connection.contentLengthLong <= 5L * 1024L * 1024L) {
-                            connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                        if (code in 200..299 && (connection.contentLengthLong < 0L || connection.contentLengthLong <= 5L * 1024L * 1024L)) {
+                            connection.inputStream.use { input ->
+                                val output = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(8 * 1024)
+                                var total = 0
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    total += read
+                                    if (total > 5 * 1024 * 1024) throw IllegalStateException("Image terlalu besar")
+                                    output.write(buffer, 0, read)
+                                }
+                                val bytes = output.toByteArray()
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            }
                         } else null
                     } finally { connection.disconnect() }
                 } else null
@@ -1171,10 +1485,11 @@ private fun ProjectIcon(project: ModrinthProject, fallback: String) {
         }
     }
     if (bitmap != null) {
-        Image(bitmap!!.asImageBitmap(), null, Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
+        Image(bitmap!!.asImageBitmap(), contentDescription = fallbackText, modifier = modifier,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
     } else {
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF44474D)), contentAlignment = Alignment.Center) {
-            Text(fallback.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Black)
+        Box(modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF353A43)), contentAlignment = Alignment.Center) {
+            Text(fallbackText.take(2).uppercase(), color = Color.White, fontWeight = FontWeight.Black, fontSize = 9.sp)
         }
     }
 }
@@ -1251,6 +1566,7 @@ private fun GenericGameTools(profile: GameProfile) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun UniversalGameGuidePanel(gameTitle: String, packageName: String, defaultTopic: String = "panduan pemula dan tips") {
+    val c = LocalContext.current
     var query by remember(gameTitle, defaultTopic) { mutableStateOf(defaultTopic) }
     val quickTopics = remember(gameTitle, packageName) { UniversalGameAssistant.topicSuggestions(gameTitle, packageName) }
     var busy by remember { mutableStateOf(false) }
@@ -1294,11 +1610,71 @@ private fun UniversalGameGuidePanel(gameTitle: String, packageName: String, defa
         }
         Text(status, color = DIM, fontSize = 9.sp)
         entries.forEach { entry ->
-            Column(Modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF25272B)).padding(9.dp)) {
-                Text(entry.title, color = TX, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                Text(entry.extract, color = DIM, fontSize = 9.sp)
-                Text("SUMBER: ${entry.source}", color = SILVER, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF25272B)).padding(8.dp),
+                verticalAlignment = Alignment.Top) {
+                if (entry.imageUrl.isNotBlank()) {
+                    RemoteGuideImage(entry.imageUrl, Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)), entry.title)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(entry.title, color = TX, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    Text(entry.extract, color = DIM, fontSize = 9.sp)
+                    Text("SUMBER: ${entry.source}", color = SILVER, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    if (entry.pageUrl.isNotBlank()) {
+                        TextButton(onClick = {
+                            try { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(entry.pageUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            catch (_: Throwable) { status = "Sumber tidak dapat dibuka." }
+                        }) { Text("TELUSURI DETAIL SUMBER ↗", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun RemoteGuideImage(url: String, modifier: Modifier = Modifier, label: String = "GAME GUIDE") {
+    var bitmap by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val uri = Uri.parse(url)
+                val host = uri.host.orEmpty().lowercase(Locale.ROOT)
+                val allowed = uri.scheme == "https" &&
+                    (host == "upload.wikimedia.org" || host == "static.wikia.nocookie.net" || host.endsWith(".fandom.com"))
+                if (!allowed) null else {
+                    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 7000; readTimeout = 9000; instanceFollowRedirects = true
+                    }
+                    try {
+                        val code = connection.responseCode
+                        if (code in 200..299 && (connection.contentLengthLong < 0L || connection.contentLengthLong <= 5L * 1024L * 1024L)) {
+                            connection.inputStream.use { input ->
+                                val output = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(8 * 1024)
+                                var total = 0
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    total += read
+                                    if (total > 5 * 1024 * 1024) throw IllegalStateException("Image terlalu besar")
+                                    output.write(buffer, 0, read)
+                                }
+                                val bytes = output.toByteArray()
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            }
+                        } else null
+                    } finally { connection.disconnect() }
+                }
+            } catch (_: Throwable) { null }
+        }
+    }
+    if (bitmap != null) {
+        Image(bitmap!!.asImageBitmap(), contentDescription = label, modifier = modifier,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    } else {
+        Box(modifier.background(Color(0xFF353A43)), contentAlignment = Alignment.Center) {
+            Text(label.take(2).uppercase(), color = Color.White, fontWeight = FontWeight.Black, fontSize = 9.sp)
         }
     }
 }

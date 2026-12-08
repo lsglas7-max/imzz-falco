@@ -3671,7 +3671,7 @@ class FloatingService : Service() {
                 "Tekan ＋ TOMBOL MAKRO BARU: panel menutup dan tombol bulat langsung muncul di layar.",
                 "Ketuk tombolnya (status ✎) → editor kecil terbuka. Pilih blok KLIK / TAHAN / GESER / JEDA, lalu ketuk titik di game.",
                 "Tekan ✓ SELESAI. Tombol jadi ▶: ketuk = jalan / berhenti, tahan lama = racik lagi. Seret tombol untuk memindah posisinya.",
-                "Tiap tombol punya racikan, loop, dan warna sendiri. Maksimal ${Macro.MAX_SLOT} slot. Perlu TOUCH ENGINE (Aksesibilitas) atau Shizuku."
+                "Tiap tombol punya racikan, loop, dan warna sendiri. TOUCH memakai Touch Engine; PC CODE memakai tab PC CODE + MOBILADOR mode + Shizuku. Maksimal ${Macro.MAX_SLOT} slot."
             )))
             addView(row(
                 cell("mk", "Makro", true) {

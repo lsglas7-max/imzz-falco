@@ -12,7 +12,9 @@ import kotlin.concurrent.thread
 data class GameGuidePage(
     val title: String,
     val extract: String,
-    val source: String
+    val source: String,
+    val pageUrl: String = "",
+    val imageUrl: String = ""
 )
 
 data class GameCoachTip(
@@ -22,7 +24,7 @@ data class GameCoachTip(
 
 /** General-purpose game guidance with clear genre fallbacks and an in-app wiki lookup. */
 object UniversalGameAssistant {
-    private const val USER_AGENT = "KosmikTurboX/1.5.27 (Android; com.imzyy.kosmikturbox)"
+    private const val USER_AGENT = "KosmikTurboX/1.5.44 (Android; com.imzyy.kosmikturbox)"
     private val main = Handler(Looper.getMainLooper())
 
     fun genre(gameName: String, packageName: String = ""): String {
@@ -246,7 +248,7 @@ object UniversalGameAssistant {
 
     private fun searchMediaWiki(host: String, query: String): List<GameGuidePage> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val api = "https://$host/api.php?action=query&generator=search&gsrsearch=$encoded&gsrlimit=3&prop=extracts&exintro=1&explaintext=1&exchars=420&format=json&utf8=1"
+        val api = "https://$host/api.php?action=query&generator=search&gsrsearch=$encoded&gsrlimit=3&prop=extracts%7Cinfo%7Cpageimages&inprop=url&piprop=thumbnail&pithumbsize=420&exintro=1&explaintext=1&exchars=420&format=json&utf8=1"
         val connection = (URL(api).openConnection() as HttpURLConnection).apply {
             connectTimeout = 5000
             readTimeout = 7000
@@ -267,7 +269,17 @@ object UniversalGameAssistant {
                 if (title.isBlank()) continue
                 val text = item.optString("extract").replace(Regex("\\s+"), " ").trim()
                 val excerpt = text.ifBlank { "Artikel ditemukan. Ringkasan belum tersedia dari sumber ini." }.take(380)
-                ordered += item.optInt("index", 999) to GameGuidePage(title, excerpt, host)
+                val candidateUrl = item.optString("fullurl").ifBlank {
+                    "https://$host/wiki/${URLEncoder.encode(title.replace(' ', '_'), "UTF-8")}"
+                }
+                val pageUri = try { java.net.URI(candidateUrl) } catch (_: Throwable) { null }
+                val pageUrl = if (pageUri?.scheme == "https" && pageUri.host?.let { it == host || it.endsWith(".$host") } == true) candidateUrl else ""
+                val image = item.optJSONObject("thumbnail")?.optString("source").orEmpty()
+                val imageUri = try { java.net.URI(image) } catch (_: Throwable) { null }
+                val imageHost = imageUri?.host.orEmpty().lowercase(Locale.ROOT)
+                val imageUrl = if (imageUri?.scheme == "https" &&
+                    (imageHost == "upload.wikimedia.org" || imageHost == "static.wikia.nocookie.net" || imageHost.endsWith(".fandom.com"))) image else ""
+                ordered += item.optInt("index", 999) to GameGuidePage(title, excerpt, host, pageUrl, imageUrl)
             }
             return ordered.sortedBy { it.first }.map { it.second }
         } finally { connection.disconnect() }

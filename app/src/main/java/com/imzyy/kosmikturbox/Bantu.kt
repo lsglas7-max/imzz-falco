@@ -49,12 +49,37 @@ object Macro {
     private fun key(n: Int) = if (n == 1) "macro" else "macro$n"
     fun stepCount(c: Context, n: Int): Int = (Engine.prefs(c).getString(key(n.coerceIn(1, MAX_SLOT)), "") ?: "")
         .split(";").count { it.isNotBlank() }
-    fun hasSteps(c: Context, n: Int): Boolean = stepCount(c, n) > 0
+    fun hasSteps(c: Context, n: Int): Boolean = stepCount(c, n) > 0 || PcMacroStore.hasSteps(c, n)
     fun setSlot(c: Context, n: Int) { stop(); Engine.prefs(c).edit().putInt("mk_slot", n.coerceIn(1, MAX_SLOT)).apply(); load(c) }
-    fun runSlot(c: Context, n: Int) { setSlot(c, n.coerceIn(1, MAX_SLOT)); start(c) }
+
+    /** All Macro Pad and external M-slot triggers pass through this method. PC CODE runs first when present. */
+    fun runSlot(c: Context, n: Int) {
+        val no = n.coerceIn(1, MAX_SLOT)
+        val hasPcCode = PcMacroStore.hasSteps(c, no)
+        val pcModeEnabled = Engine.prefs(c).getBoolean("mpad_mobilador_mode", false)
+        if (hasPcCode && pcModeEnabled) {
+            setSlot(c, no)
+            PcMacroRunner.runSlot(c, no) { completed ->
+                if (completed && stepCount(c, no) > 0) runTouchSlot(c, no)
+            }
+        } else {
+            if (hasPcCode && !pcModeEnabled && stepCount(c, no) == 0) {
+                Engine.say("Aktifkan MODE MOBILADOR pada tab PC CODE untuk menjalankan tombol ini")
+            }
+            runTouchSlot(c, no)
+        }
+    }
+
+    /** Runs the original coordinate/touch macro after optional PC CODE has completed. */
+    fun runTouchSlot(c: Context, n: Int) {
+        setSlot(c, n.coerceIn(1, MAX_SLOT))
+        if (steps.isNotEmpty()) start(c)
+    }
+
     fun clearSlot(c: Context, n: Int) {
         val no = n.coerceIn(1, MAX_SLOT)
         Engine.prefs(c).edit().remove(key(no)).apply()
+        PcMacroStore.clear(c, no)
         if (slot(c) == no) steps.clear()
     }
 
@@ -262,6 +287,7 @@ object Macro {
 
     fun stop() {
         running = false; gen++
+        PcMacroRunner.stop()
         TouchControlAccessibilityService.current?.releaseAll()
         try { proc?.destroyForcibly() } catch (_: Throwable) { try { proc?.destroy() } catch (_: Throwable) {} }
         proc = null

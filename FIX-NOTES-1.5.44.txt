@@ -1,0 +1,28 @@
+KOSMIK TURBOX 1.5.44 — COMPACT MACRO + PC CODE + RESOURCE DETAIL
+
+MACRO PAD
+- Editor width reduced from 440 dp to a compact 340 dp maximum, with shorter rows and smaller action controls.
+- Added HIDE/SHOW from the editor header. HIDE closes the editor and hides the floating macro pads; they can be shown again from the existing quick control.
+- Added TOUCH and PC CODE tabs inside each macro pad editor.
+- PC CODE supports key tap, key hold, and wait steps.
+- PC key chords accept the existing KeyMap names (for example W, SPACE, SHIFT, or CTRL+W).
+- One M button can run its PC CODE steps and then its original touch macro steps.
+- PC CODE is opt-in through MOBILADOR mode and uses the existing Shizuku InputManager bridge. A game or external keymapper may interpret injected input differently; no third-party app API integration is claimed.
+- Stop/release paths release injected keyboard states.
+- Original touch macro slots, external M buttons, and saved pad positions are retained.
+
+TOOLS PEMBANTU
+- Resource search results now open a dedicated detail view instead of only offering a one-click latest-file download.
+- Added source-provided gallery previews, full project information, category labels, and unique project/source/wiki/issues/community links.
+- Added release details with game versions, loaders, publish date, changelog, and each file's own CDN URL.
+- Added game-version and loader filters.
+- Individual files can be downloaded directly inside Kosmik into File Center. The app does not auto-install downloaded resources.
+- Download URLs and image URLs are checked for HTTPS and expected Modrinth/CDN hosts before use.
+
+VERSION
+- versionCode 49
+- versionName 1.5.44
+
+VALIDATION NOTE
+- Source/archive integrity and static source checks are performed in this environment.
+- A complete Android Gradle build and physical-device test require the Android Gradle toolchain and a device; they are not available in this runtime.
