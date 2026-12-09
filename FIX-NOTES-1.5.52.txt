@@ -1,0 +1,15 @@
+Kosmik TurboX v1.5.52 - Ranzzajaah Music Search
+
+- Removed the previous Gencipta SoundCloud/Apple Music client from runtime code.
+- Removed the previous LRCLIB lyrics client from runtime code.
+- Added the user's selected SoundCloud search service.
+- Added the user's selected lyrics search service.
+- Both endpoints are called with an explicit `q` query parameter; the query is URL-encoded (UTF-8).
+- SoundCloud responses are parsed flexibly across common JSON array/envelope shapes.
+- Lyrics responses accept common JSON object/array envelopes, nested lyric fields, line arrays, and plain-text bodies.
+- Synced LRC timestamps are preserved when returned by the lyrics service; otherwise the UI labels results as plain lyrics.
+- Music UI shows only friendly search states; endpoint URLs, raw provider payloads, HTTP codes, and exception details are not rendered.
+- SoundCloud results are playable in-app only when a preview/sample URL is explicitly returned. Otherwise the result opens its official SoundCloud page.
+- App version code 57, version name 1.5.52.
+
+Validation note: source/static checks only. The user-provided API host could not be reached from this build environment, so its live response schema and playback links are not confirmed. No Gradle/Android SDK build or device test was performed.

@@ -60,12 +60,20 @@ object Macro {
         val pcModeEnabled = Engine.prefs(c).getBoolean("mpad_mobilador_mode", false)
         if (hasPcCode && pcModeEnabled) {
             setSlot(c, no)
+            if (!KeyInjector.available()) {
+                Engine.say("PC KEY tidak siap • Shizuku belum terhubung/diizinkan. Makro TOUCH tetap dicoba jika slot ini punya langkah sentuh.")
+                if (stepCount(c, no) > 0) runTouchSlot(c, no, tuning)
+                return
+            }
             PcMacroRunner.runSlot(c, no) { completed ->
-                if (completed && stepCount(c, no) > 0) runTouchSlot(c, no, tuning)
+                if (stepCount(c, no) > 0) {
+                    if (!completed) Engine.say("PC KEY gagal • beralih ke rangkaian TOUCH pada slot yang sama")
+                    runTouchSlot(c, no, tuning)
+                }
             }
         } else {
             if (hasPcCode && !pcModeEnabled && stepCount(c, no) == 0) {
-                Engine.say("Aktifkan MODE MOBILADOR pada tab PC CODE untuk menjalankan tombol ini")
+                Engine.say("Aktifkan MODE PC KEY pada tab PC CODE untuk menjalankan tombol keyboard ini")
             }
             runTouchSlot(c, no, tuning)
         }
@@ -107,7 +115,7 @@ object Macro {
             "MULTI" -> List(s.p.coerceIn(2, 10)) { "$ic tap $x $y" }
                 .joinToString("\nsleep ${sec(tapIntervalMs / sp.toDouble())}\n")
             "TAHAN" -> "$ic swipe $x $y $x $y $d"
-            "GESER" -> "$ic swipe $x $y ${jit(s.x2, j)} ${jit(s.y2, j)} $d"
+            "GESER", "DRAG" -> "$ic swipe $x $y ${jit(s.x2, j)} ${jit(s.y2, j)} $d"
             "SPAM", "FLICKER" -> {
                 // Stable sequential taps: use the slot's configurable FLICKER interval.
                 val n = if (s.t == "FLICKER") s.p.coerceIn(1, 250) else s.p.coerceIn(1, 50)
@@ -173,6 +181,11 @@ object Macro {
                 delay(step.p).toInt().coerceIn(80, 8_000),
                 swipeCurvePercent
             )
+            "DRAG" -> service.dragBlocking(
+                x, y, jit(step.x2, jitter), jit(step.y2, jitter),
+                delay(step.p).toInt().coerceIn(80, 8_000),
+                swipeCurvePercent
+            )
             "SPAM", "FLICKER" -> {
                 val count = if (step.t == "FLICKER") step.p.coerceIn(1, 250) else step.p.coerceIn(1, 50)
                 var ok = true
@@ -192,19 +205,22 @@ object Macro {
     // Macro uses Accessibility gestures for touch-first games; Shizuku shell remains a fallback.
     fun start(c: Context, tuning: MacroTuning? = null) {
         if (running) return
-        val accountStore = AccountStore(c)
-        val activeAccount = accountStore.currentUser()
-        if (activeAccount == null || (!activeAccount.isOwner && !accountStore.hasFeature(activeAccount.username, FeatureIds.MACRO_BANTU))) {
-            Engine.say("Macro Bantu terkunci untuk Member Free • buka akses Macro Bantu di menu Bantu")
+        if (steps.isEmpty()) {
+            Engine.say("Makro slot ${slot(c)} masih kosong. Tambah blok TAP/SWIPE/DRAG lalu simpan dulu.")
             return
         }
         val touchService = TouchControlAccessibilityService.current
         val useTouch = touchService != null
-        if (!Engine.ready() && !useTouch) {
-            Engine.say("Aktifkan TOUCH ENGINE di Aksesibilitas atau izinkan Shizuku dulu, bro.")
+        if (!useTouch && !Engine.ready()) {
+            val enabled = TouchControlAccessibilityService.isEnabled(c)
+            Engine.say(if (enabled) {
+                "TOUCH ENGINE sudah diaktifkan tetapi belum tersambung. Buka Setelan Aksesibilitas, matikan lalu aktifkan kembali layanan Kosmik TurboX."
+            } else {
+                "TOUCH ENGINE belum aktif. Aktifkan Kosmik TurboX • Game Touch Controls di Setelan Aksesibilitas Android."
+            })
+            TouchControlAccessibilityService.openSettings(c)
             return
         }
-        if (steps.isEmpty()) { Engine.say("Makro slot ${slot(c)} masih kosong. Racik dulu di sidebar atau tab Bantu."); return }
         if (steps.size > 120) { Engine.say("Racikan terlalu panjang • batas 120 langkah per slot"); return }
         val screen = try { c.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds } catch (_: Throwable) { null }
         if (screen != null) {
@@ -212,7 +228,7 @@ object Macro {
                 when (step.t) {
                     "TUNGGU" -> false
                     "TAP", "DOUBLE", "MULTI", "SPAM", "FLICKER", "TAHAN" -> step.x !in 0 until screen.width() || step.y !in 0 until screen.height()
-                    "GESER" -> step.x !in 0 until screen.width() || step.y !in 0 until screen.height() ||
+                    "GESER", "DRAG" -> step.x !in 0 until screen.width() || step.y !in 0 until screen.height() ||
                         step.x2 !in 0 until screen.width() || step.y2 !in 0 until screen.height()
                     else -> true
                 }
@@ -338,10 +354,10 @@ object Macro {
             Toast.makeText(c, "Maksimal 120 langkah per slot", Toast.LENGTH_SHORT).show()
             return
         }
-        if (type == "GESER") {
+        if (type == "GESER" || type == "DRAG") {
             val p0 = pend
             if (p0 == null) pend = sx to sy
-            else { Macro.steps.add(Step("GESER", p0.first, p0.second, sx, sy, par.toInt())); pend = null; Macro.save(c) }
+            else { Macro.steps.add(Step(type, p0.first, p0.second, sx, sy, par.toInt())); pend = null; Macro.save(c) }
         } else { Macro.steps.add(Step(type, sx, sy, 0, 0, par.toInt())); Macro.save(c) }
     }
 
@@ -396,11 +412,26 @@ object Macro {
         val touchReady = TouchControlAccessibilityService.current != null
         val shellReady = Engine.ready()
         Text(
-            "ENGINE • TOUCH ${if (touchReady) "SIAP" else "OFF"} • SHIZUKU ${if (shellReady) "SIAP" else "OFF"}",
+            "ENGINE • TOUCH ${if (touchReady) "SIAP ✓" else "OFF"} • SHIZUKU ${if (shellReady) "SIAP ✓" else "OFF"}",
             color = if (touchReady || shellReady) SILVER else Color(0xFFFFA0A0),
             fontSize = 9.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
         )
+        Button(
+            onClick = {
+                if (TouchControlAccessibilityService.current == null) {
+                    TouchControlAccessibilityService.openSettings(c)
+                    Toast.makeText(c, "Aktifkan Kosmik TurboX Touch Controls di Aksesibilitas, lalu kembali ke game.", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(c, "Touch Engine aktif. Kamu bisa tes TAP dan DRAG dari editor tombol M.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B2D1B)),
+            contentPadding = PaddingValues(vertical = 7.dp)
+        ) {
+            Text(if (touchReady) "TOUCH ENGINE SIAP • TES INPUT" else "AKTIFKAN TOUCH ENGINE", fontSize = 10.sp)
+        }
     }
 
     Kartu("Makro Membantu • Gambar") {
@@ -428,8 +459,8 @@ object Macro {
                 Macro.steps.forEach { s ->
                     if (s.t != "TUNGGU") {
                         val o = Offset(px(s.x), py(s.y))
-                        if (s.t == "GESER") drawLine(Color.White, o, Offset(px(s.x2), py(s.y2)), 4f)
-                        drawCircle(Color(0xFF1C1D21), 22f, o); drawCircle(Color.White, 22f, o, style = Stroke(3f))
+                        if (s.t == "GESER" || s.t == "DRAG") drawLine(Color.White, o, Offset(px(s.x2), py(s.y2)), 4f)
+                        drawCircle(Color(0xFF21180B), 22f, o); drawCircle(Color.White, 22f, o, style = Stroke(3f))
                     }
                 }
                 pend?.let { drawCircle(Color.White, 16f, Offset(px(it.first), py(it.second))) }
@@ -458,12 +489,12 @@ object Macro {
         val def = MacroBlocks.definition(type)
         Text("${def.title} • ${def.help}", color = TX, fontSize = 11.sp)
         if (type != "TAP") {
-            val lab = when (type) { "DOUBLE" -> "Jeda ketuk kedua"; "MULTI" -> "Jumlah ketukan"; "TAHAN" -> "Lama tahan"; "GESER" -> "Durasi geser"; "SPAM" -> "Jumlah tap"; "FLICKER" -> "Jumlah flicker"; else -> "Lama tunggu" }
+            val lab = when (type) { "DOUBLE" -> "Jeda ketuk kedua"; "MULTI" -> "Jumlah ketukan"; "TAHAN" -> "Lama tahan"; "GESER" -> "Durasi swipe"; "DRAG" -> "Durasi drag"; "SPAM" -> "Jumlah tap"; "FLICKER" -> "Jumlah flicker"; else -> "Lama tunggu" }
             Text("$lab: ${par.toInt()}" + if (type in setOf("MULTI", "SPAM", "FLICKER")) " kali" else " ms", color = SILVER, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            Slider(par, { par = it }, valueRange = when (type) { "DOUBLE" -> 40f..2000f; "MULTI" -> 2f..10f; "TAHAN" -> 100f..8000f; "GESER" -> 100f..8000f; "SPAM" -> 1f..50f; "FLICKER" -> 1f..250f; else -> 50f..10000f })
+            Slider(par, { par = it }, valueRange = when (type) { "DOUBLE" -> 40f..2000f; "MULTI" -> 2f..10f; "TAHAN" -> 100f..8000f; "GESER", "DRAG" -> 100f..8000f; "SPAM" -> 1f..50f; "FLICKER" -> 1f..250f; else -> 50f..10000f })
         }
         if (type == "TUNGGU") Tombol("＋ TAMBAH BLOCK JEDA", true) { add(0, 0) }
-        else Text(if (type == "GESER") "Di screenshot: tap titik awal, lalu tap titik akhir untuk membuat garis geser." else "Di screenshot: tap titik tujuan. Setelah block masuk ke urutan, kamu bisa pindah, duplikat, atau hapus.", color = DIM, fontSize = 10.sp)
+        else Text(if (type == "GESER" || type == "DRAG") "Di screenshot: tap titik awal, lalu titik akhir. DRAG mengirim satu sentuhan turun → bergerak → terangkat." else "Di screenshot: tap titik tujuan. Setelah block masuk ke urutan, kamu bisa pindah, duplikat, atau hapus.", color = DIM, fontSize = 10.sp)
     }
 
     Kartu("Slot Makro • simpan sampai 3 racikan") {

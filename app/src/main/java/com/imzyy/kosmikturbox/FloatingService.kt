@@ -221,9 +221,9 @@ class FloatingService : Service() {
     private val segs = ArrayList<TextView>()
 
     // palet Game Turbo: grafit, abu baja, putih perak (tanpa ungu)
-    private val LIGHT = 0xFFF5F6F8.toInt(); private val SILV = 0xFFFF7180.toInt(); private val INK = 0xFF0B0B0D.toInt()
-    private val CY = 0xFFFF344B.toInt(); private val GOLD = 0xFFE6E8EC.toInt(); private val DIM = 0xFF9A9EA6.toInt()
-    private val ROG_RED = 0xFFFF344B.toInt()
+    private val LIGHT = 0xFFFFF4DE.toInt(); private val SILV = 0xFFFFD27A.toInt(); private val INK = 0xFF0B0906.toInt()
+    private val CY = 0xFFE6A846.toInt(); private val GOLD = 0xFFFFE0A1.toInt(); private val DIM = 0xFF9B907E.toInt()
+    private val ROG_RED = 0xFFBD7D2E.toInt()
 
     private val tick = object : Runnable {
         override fun run() {
@@ -435,7 +435,7 @@ class FloatingService : Service() {
     private fun decodeFloatingKey(label: String, payload: String): FloatingKeyControl? {
         val parts = payload.split(",")
         return try {
-            if (parts.size >= 7 && parts[0] in setOf("KEY", "TAP", "HOLD", "JOYSTICK", "SWIPE")) {
+            if (parts.size >= 7 && parts[0] in setOf("KEY", "TAP", "HOLD", "JOYSTICK", "SWIPE", "DRAG")) {
                 FloatingKeyControl(
                     label,
                     parts[1].uppercase(),
@@ -460,7 +460,7 @@ class FloatingService : Service() {
             // Directional W/A/S/D mappings only need the joystick center. A custom vector can
             // still use the two-point calibration for a non-WASD control.
             "JOYSTICK" -> validStart && (joystickVector(control.spec) != null || validEnd)
-            "SWIPE" -> validStart && validEnd
+            "SWIPE", "DRAG" -> validStart && validEnd
             else -> false
         }
     }
@@ -1408,12 +1408,16 @@ class FloatingService : Service() {
                     if (!ok) Engine.say("Touch Engine gagal mengirim TAP • cek izin, titik, dan game target")
                 }
             }
-            "SWIPE" -> {
+            "SWIPE", "DRAG" -> {
                 val service = TouchControlAccessibilityService.current
                 if (service == null) Engine.say("Aktifkan TOUCH ENGINE di menu PC KEYS untuk kontrol sentuh")
                 else thread {
-                    val ok = service.swipeBlocking(control.x, control.y, control.x2, control.y2, control.duration)
-                    if (!ok) Engine.say("Touch Engine gagal mengirim SWIPE • cek izin, titik, dan game target")
+                    val ok = if (control.mode == "DRAG") {
+                        service.dragBlocking(control.x, control.y, control.x2, control.y2, control.duration)
+                    } else {
+                        service.swipeBlocking(control.x, control.y, control.x2, control.y2, control.duration)
+                    }
+                    if (!ok) Engine.say("Touch Engine gagal mengirim ${control.mode} • cek izin, titik, dan game target")
                 }
             }
             "HOLD", "JOYSTICK" -> {
@@ -1700,7 +1704,7 @@ class FloatingService : Service() {
         }
         jenisChipRef = jenisChip
         val autoChip = chip("AUTO LETAK") { autoLetak() }.apply {
-            background = grad(9, 0xFFFF344B.toInt(), 0xFF8D1020.toInt()).apply { setStroke(dp(1), 0xAAFFFFFF.toInt()) }
+            background = grad(9, 0xFFE6A846.toInt(), 0xFF704319.toInt()).apply { setStroke(dp(1), 0xAAFFFFFF.toInt()) }
         }
         val bar2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2100,7 +2104,7 @@ class FloatingService : Service() {
     private fun styleMenyalaPeriods() {
         menyalaPeriodButtons.forEach { (period, button) ->
             val selected = period == menyalaPeriod
-            button.background = if (selected) grad(7, 0xFFE6E8EC.toInt(), 0xFFB4B8BF.toInt())
+            button.background = if (selected) grad(7, 0xFFFFD98B.toInt(), 0xFF8B5A21.toInt())
                 else grad(7, 0x222D333B, 0x11191D23)
             button.setTextColor(if (selected) INK else LIGHT)
         }
@@ -2230,7 +2234,7 @@ class FloatingService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, nt, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, nt)
         val signedIn = AccountStore(this).currentUser()
-        if (signedIn == null || (!signedIn.isOwner && signedIn.diamonds < 80)) {
+        if (signedIn == null) {
             accountAccessDenied = true
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -2378,7 +2382,276 @@ class FloatingService : Service() {
         }
     }
 
+    /** Compact horizontal HUD for portrait screens. The handset stays upright; only this overlay is wide. */
+    private fun buildPortraitCinematicUi() {
+        val bounds = wm.currentWindowMetrics.bounds
+        val screenW = bounds.width()
+        val screenH = bounds.height()
+        val margin = dp(9)
+        val panelW = (screenW - margin * 2).coerceAtLeast(dp(260))
+        val panelH = dp(190)
+        Macro.load(this)
+
+        fun launchTab(target: Int) {
+            try {
+                startActivity(Intent(this, MainActivity::class.java).apply {
+                    putExtra("tab", target)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            } catch (t: Throwable) {
+                Toast.makeText(this, "Tidak bisa membuka Kosmik: ${t.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        fun metric(label: String, key: String, value: String, large: Boolean = false): LinearLayout {
+            val number = txt(value, if (large) 24f else 16f, if (large) GOLD else LIGHT, true)
+            number.maxLines = 1
+            tv[key] = number
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(7), dp(3), dp(7), dp(3))
+                addView(number)
+                addView(txt(label, 7f, DIM, true))
+            }
+        }
+
+        fun action(label: String, detail: String, primary: Boolean = false, click: () -> Unit): TextView = txt("$label\n$detail", 9f, if (primary) INK else LIGHT, true).apply {
+            gravity = Gravity.CENTER
+            maxLines = 2
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                if (primary) intArrayOf(0xFFFFD98B.toInt(), 0xFFB7792E.toInt())
+                else intArrayOf(0x332F281B, 0x22110E09)).apply {
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), if (primary) 0xFFFFE8B6.toInt() else 0x668D672F)
+            }
+            isClickable = true
+            setOnClickListener { pop(); click() }
+        }
+
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xF31B160E.toInt(), 0xF008090A.toInt(), 0xF31A1309.toInt())).apply {
+                cornerRadius = dp(19).toFloat()
+                setStroke(dp(1), 0xD9D5A04E.toInt())
+            }
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(5))
+        }
+        val mark = txt("K", 13f, INK, true).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFFFE5A7.toInt(), 0xFFB77A2C.toInt())).apply { shape = GradientDrawable.OVAL }
+            layoutParams = LinearLayout.LayoutParams(dp(27), dp(27))
+        }
+        header.addView(mark)
+        val title = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            addView(txt("KOSMIK TURBOX", 9f, LIGHT, true))
+            addView(txt("OBSIDIAN HUD  •  PORTRAIT MODE", 6.5f, DIM, true))
+        }
+        header.addView(title)
+        header.addView(txt("● LIVE", 7f, GOLD, true))
+        val close = txt("×", 17f, GOLD, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(3), 0)
+            setOnClickListener { closePanelAction?.invoke() }
+        }
+        header.addView(close)
+        shell.addView(header)
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+        val metrics = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -1, 1.05f)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0x552C2112, 0x22110E09)).apply {
+                cornerRadius = dp(13).toFloat()
+                setStroke(dp(1), 0x447D5B2C)
+            }
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+        }
+        val topMetrics = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        topMetrics.addView(metric("GAME FPS", "fps", "--", true), LinearLayout.LayoutParams(0, -2, 1f))
+        topMetrics.addView(metric("CPU LOAD", "cpu", "--", true), LinearLayout.LayoutParams(0, -2, 1f))
+        metrics.addView(topMetrics)
+        val lowerMetrics = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        lowerMetrics.addView(metric("GPU", "gpu", "--"), LinearLayout.LayoutParams(0, -2, 1f))
+        lowerMetrics.addView(metric("BATTERY", "bat", "--"), LinearLayout.LayoutParams(0, -2, 1f))
+        metrics.addView(lowerMetrics)
+        metrics.addView(txt("KOSMIK PERFORMANCE CORE", 6.2f, GOLD, true).apply {
+            setPadding(dp(7), dp(4), 0, 0)
+            letterSpacing = 0.08f
+        })
+        content.addView(metrics)
+        val divider = View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x00E6B45B, 0xD9E6B45B, 0x00E6B45B))
+            layoutParams = LinearLayout.LayoutParams(dp(2), dp(118)).apply { leftMargin = dp(7); rightMargin = dp(7) }
+        }
+        content.addView(divider)
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -1, 0.95f)
+            gravity = Gravity.CENTER
+        }
+        val actionRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actionRow1.addView(action("BOOST", "CORE", true) {
+            Engine.semua(this@FloatingService) { Engine.say("Kosmik boost selesai") }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4); bottomMargin = dp(4) })
+        actionRow1.addView(action("MACRO", "EDITOR") { launchTab(3) },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4); bottomMargin = dp(4) })
+        val actionRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actionRow2.addView(action("MUSICX", "PLAYLIST") { launchTab(7) },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4); topMargin = dp(4) })
+        actionRow2.addView(action("TOOLS", "CENTER") { launchTab(6) },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4); topMargin = dp(4) })
+        actions.addView(actionRow1); actions.addView(actionRow2)
+        content.addView(actions)
+        shell.addView(content)
+        shell.addView(txt("NO DPI CHANGE  •  NO RESOLUTION CHANGE  •  TOUCH-THROUGH OUTSIDE HUD", 6f, DIM).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
+        })
+
+        val pp = lp(((screenW - panelW) / 2).coerceAtLeast(0), ((screenH - panelH) / 2).coerceAtLeast(dp(24))).apply {
+            width = panelW
+            height = panelH
+            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        }
+        shell.visibility = View.GONE
+        shell.alpha = 0f
+        shell.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_OUTSIDE && open) {
+                closePanelAction?.invoke()
+            }
+            false
+        }
+
+        var dragStartX = 0f
+        var dragStartY = 0f
+        var panelStartX = pp.x
+        var panelStartY = pp.y
+        title.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = event.rawX; dragStartY = event.rawY
+                    panelStartX = pp.x; panelStartY = pp.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val maxX = (screenW - panelW).coerceAtLeast(0)
+                    val maxY = (screenH - panelH).coerceAtLeast(0)
+                    pp.x = (panelStartX + event.rawX - dragStartX).toInt().coerceIn(0, maxX)
+                    pp.y = (panelStartY + event.rawY - dragStartY).toInt().coerceIn(0, maxY)
+                    try { wm.updateViewLayout(shell, pp) } catch (_: Throwable) {}
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
+
+        val handle = FrameLayout(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFFFD98B.toInt(), 0xFF8F5B22.toInt())).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1), 0xFFFFE8B6.toInt())
+            }
+            addView(txt("K", 14f, INK, true).apply {
+                gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            })
+            elevation = dp(10).toFloat()
+        }
+        val handleSize = dp(45)
+        val hp = lp((screenW - handleSize - dp(5)).coerceAtLeast(0), (screenH * 0.46f).toInt()).apply {
+            width = handleSize; height = handleSize
+        }
+        var handleDownX = 0f
+        var handleDownY = 0f
+        var handleStartX = hp.x
+        var handleStartY = hp.y
+        var handleMoved = false
+        handle.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    handleDownX = event.rawX; handleDownY = event.rawY
+                    handleStartX = hp.x; handleStartY = hp.y; handleMoved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - handleDownX; val dy = event.rawY - handleDownY
+                    if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(7)) handleMoved = true
+                    if (handleMoved) {
+                        hp.x = (handleStartX + dx).toInt().coerceIn(0, (screenW - handleSize).coerceAtLeast(0))
+                        hp.y = (handleStartY + dy).toInt().coerceIn(0, (screenH - handleSize).coerceAtLeast(0))
+                        try { wm.updateViewLayout(handle, hp) } catch (_: Throwable) {}
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!handleMoved) openPanelAction?.invoke()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
+
+        fun setOpen(show: Boolean) {
+            open = show
+            if (show) {
+                handle.visibility = View.GONE
+                shell.visibility = View.VISIBLE
+                shell.animate().cancel(); shell.alpha = 0f; shell.scaleX = 0.97f; shell.scaleY = 0.97f
+                shell.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190).start()
+                macroPads?.setHidden(true)
+                poll()
+            } else {
+                shell.animate().alpha(0f).scaleX(0.97f).scaleY(0.97f).setDuration(140).withEndAction {
+                    if (!open) shell.visibility = View.GONE
+                }.start()
+                handle.visibility = View.VISIBLE
+                macroPads?.setHidden(false)
+            }
+        }
+        openPanelAction = { if (!open) setOpen(true) }
+        closePanelAction = { if (open) setOpen(false) }
+
+        try {
+            wm.addView(shell, pp)
+            wm.addView(handle, hp)
+            panel = shell
+            bubble = handle
+        } catch (t: Throwable) {
+            try { wm.removeView(shell) } catch (_: Throwable) {}
+            try { wm.removeView(handle) } catch (_: Throwable) {}
+            panel = null; bubble = null
+            Toast.makeText(this, "HUD overlay gagal dibuat: ${t.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun buildUi() {
+        if (!isWideNow() && Engine.prefs(this).getBoolean("floating_cinematic_portrait", true)) {
+            builtWide = false
+            buildPortraitCinematicUi()
+            return
+        }
         val me = this
         fun screen() = wm.currentWindowMetrics.bounds
         val density = resources.displayMetrics.density
@@ -2422,7 +2695,7 @@ class FloatingService : Service() {
         fun refreshPixelLevelButtons() {
             pixelLevelButtons.forEach { (level, view) ->
                 val selected = level == selectedPixelLevel
-                view.background = if (selected) grad(8, ROG_RED, 0xFF9B1022.toInt()) else grad(8, 0x33262A31, 0x2213161B)
+                view.background = if (selected) grad(8, ROG_RED, 0xFF8B5C25.toInt()) else grad(8, 0x33262A31, 0x2213161B)
                 view.setTextColor(if (selected) Color.WHITE else DIM)
             }
         }
@@ -2570,7 +2843,7 @@ class FloatingService : Service() {
                 downloadPanel.visibility = if (key == "download") View.VISIBLE else View.GONE
                 assistantTabButtons.forEach { (tab, button) ->
                     val selected = tab == key
-                    button.background = if (selected) grad(7, ROG_RED, 0xFF8D1020.toInt()) else grad(7, 0x22383D46, 0x11191D24)
+                    button.background = if (selected) grad(7, ROG_RED, 0xFF704319.toInt()) else grad(7, 0x22383D46, 0x11191D24)
                     button.setTextColor(if (selected) Color.WHITE else DIM)
                 }
             }
@@ -2934,12 +3207,12 @@ class FloatingService : Service() {
                 "Papan tombol BEBAS membuat setiap tombol dapat dipindah sendiri; BAR menyatukan tombol dalam satu strip."
             )))
             addView(anchoredSection("keys", "PC KEYS • CUSTOM GAME CONTROL"))
-            addView(txt("METODE INPUT: KEYBOARD EVENT • TOUCH TAP • TOUCH HOLD • JOYSTICK HOLD • TOUCH SWIPE", 7f, LIGHT, true).apply {
+            addView(txt("METODE INPUT: KEYBOARD EVENT • TOUCH TAP • TOUCH HOLD • JOYSTICK • SWIPE • DRAG", 7f, LIGHT, true).apply {
                 maxLines = 3; setPadding(dp(2), dp(3), dp(2), dp(3))
             })
             addView(howTo("PC KEYS", listOf(
                 "Isi NAMA tombol dan KODE key. Contoh: SPACE, C+V, W.",
-                "Pilih metode: KEYBOARD EVENT (game yang menerima keyboard), TOUCH TAP, TOUCH HOLD, JOYSTICK HOLD (WASD), atau TOUCH SWIPE.",
+                "Pilih metode: KEYBOARD EVENT (game yang menerima keyboard), TOUCH TAP, TOUCH HOLD, JOYSTICK HOLD (WASD), TOUCH SWIPE, atau TOUCH DRAG.",
                 "Mode TOUCH / JOYSTICK: nyalakan TOUCH ENGINE (izin Aksesibilitas), tekan ◎ PILIH TITIK DI LAYAR GAME, lalu ketuk posisi tombol di game.",
                 "SIMPAN, lalu tekan ＋ LUAR supaya tombolnya muncul di layar game. Pilih GAME INI SAJA kalau mau per game.",
                 "Punya keyboard fisik? Colok, set chip Keyboard fisik = GAME. Tombol yang sudah kamu mapping langsung jalan, W/A/S/D jadi joystick.",
@@ -2960,8 +3233,8 @@ class FloatingService : Service() {
                 setPadding(dp(7), dp(2), dp(7), dp(2)); layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
                 setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
             }
-            val keyModeNames = arrayOf("KEYBOARD EVENT", "TOUCH TAP", "TOUCH HOLD", "JOYSTICK HOLD", "TOUCH SWIPE")
-            val keyModeValues = listOf("KEY", "TAP", "HOLD", "JOYSTICK", "SWIPE")
+            val keyModeNames = arrayOf("KEYBOARD EVENT", "TOUCH TAP", "TOUCH HOLD", "JOYSTICK HOLD", "TOUCH SWIPE", "TOUCH DRAG")
+            val keyModeValues = listOf("KEY", "TAP", "HOLD", "JOYSTICK", "SWIPE", "DRAG")
             val keyModeSpinner = Spinner(me).apply {
                 adapter = ArrayAdapter(me, android.R.layout.simple_spinner_dropdown_item, keyModeNames)
                 layoutParams = LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(3) }
@@ -2985,7 +3258,7 @@ class FloatingService : Service() {
             val touchEndPointRow = row(touchX2Field, touchY2Field)
             val touchDurationRow = row(touchDurationField, View(me).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
             val touchModeHelp = txt(
-                "Dari Imzyy: untuk JOYSTICK, isi kode W=MAJU, A=KIRI, S=MUNDUR, D=KANAN (W+A untuk diagonal). Cukup kalibrasi SATU TITIK di tengah joystick; arah dihitung otomatis. Angka JARAK mengatur seberapa jauh joystick digeser. TOUCH TAP untuk ketuk, TOUCH HOLD untuk tahan tombol HUD, TOUCH SWIPE untuk geser. KEYBOARD EVENT hanya untuk game yang menerima keyboard. Colok keyboard fisik (USB/Bluetooth): tombol yang dimapping TAP/HOLD/JOYSTICK/SWIPE otomatis jalan, W/A/S/D fisik jadi joystick, tahan tombol = tahan layar. Atur lewat chip Keyboard fisik.",
+                "Dari Imzyy: untuk JOYSTICK, isi kode W=MAJU, A=KIRI, S=MUNDUR, D=KANAN (W+A untuk diagonal). Cukup kalibrasi SATU TITIK di tengah joystick; arah dihitung otomatis. Angka JARAK mengatur seberapa jauh joystick digeser. TOUCH TAP untuk ketuk, TOUCH HOLD untuk tahan tombol HUD, TOUCH SWIPE untuk sapuan dan TOUCH DRAG untuk sentuh-tahan-gerak-lepas. KEYBOARD EVENT hanya untuk game yang menerima keyboard. Colok keyboard fisik (USB/Bluetooth): tombol yang dimapping TAP/HOLD/JOYSTICK/SWIPE/DRAG otomatis jalan, W/A/S/D fisik jadi joystick, tahan tombol = tahan layar. Atur lewat chip Keyboard fisik.",
                 6.9f, DIM
             ).apply { maxLines = 8; setPadding(dp(2), dp(3), dp(2), dp(2)) }
             val joystickDirectionHint = txt("W ↑ MAJU  •  A ← KIRI  •  S ↓ MUNDUR  •  D → KANAN", 7f, 0xFF9BE5AE.toInt(), true).apply {
@@ -3031,8 +3304,8 @@ class FloatingService : Service() {
                 }
                 touchPointRow.visibility = if (touch) View.VISIBLE else View.GONE
                 // Directional joystick mappings need only the center; W/A/S/D supplies the vector.
-                touchEndPointRow.visibility = if (mode == "SWIPE" || (mode == "JOYSTICK" && !vectorJoystick)) View.VISIBLE else View.GONE
-                touchDurationRow.visibility = if (mode == "SWIPE" || mode == "HOLD" || mode == "JOYSTICK") View.VISIBLE else View.GONE
+                touchEndPointRow.visibility = if (mode == "SWIPE" || mode == "DRAG" || (mode == "JOYSTICK" && !vectorJoystick)) View.VISIBLE else View.GONE
+                touchDurationRow.visibility = if (mode == "SWIPE" || mode == "DRAG" || mode == "HOLD" || mode == "JOYSTICK") View.VISIBLE else View.GONE
                 touchDurationField.hint = if (vectorJoystick) "Jarak joystick px (80-180)" else "Durasi ms"
                 if (vectorJoystick && (touchDurationField.text.toString().toIntOrNull() ?: 0) !in 80..180) {
                     touchDurationField.setText("88")
@@ -3068,7 +3341,7 @@ class FloatingService : Service() {
             calibrateTouchButton.setOnClickListener {
                 if (currentKeyMode() == "KEY") Engine.say("Pilih mode TOUCH dulu") else {
                     val mode = currentKeyMode()
-                    val twoPoints = mode == "SWIPE" || (mode == "JOYSTICK" && joystickVector(keySpecField.text.toString()) == null)
+                    val twoPoints = mode == "SWIPE" || mode == "DRAG" || (mode == "JOYSTICK" && joystickVector(keySpecField.text.toString()) == null)
                     startTouchCalibration(twoPoints) { x, y, x2, y2 ->
                         touchXField.setText(x.toString()); touchYField.setText(y.toString())
                         touchX2Field.setText(x2.toString()); touchY2Field.setText(y2.toString())
@@ -3311,7 +3584,7 @@ class FloatingService : Service() {
             addView(keyModeSpinner)
             addView(bedrockPresetButton)
             addView(howTo("PAS-KAN", listOf(
-                "CEPAT: tekan PAS-KAN lalu AUTO LETAK. Semua tombol PC langsung ditaruh di posisi umum game itu (JENIS bisa diganti: Shooter, MOBA, Racing, Minecraft, Universal). Geser yang kurang pas, SIMPAN. Tanpa PC dan tanpa Mobilador, berlaku untuk game apa saja.",
+                "CEPAT: tekan PAS-KAN lalu AUTO LETAK. Semua tombol PC langsung ditaruh di posisi umum game itu (JENIS bisa diganti: Shooter, MOBA, Racing, Minecraft, Universal). Geser yang kurang pas, SIMPAN. Tanpa keyboard fisik, preset sentuh tetap dapat dipakai di game apa saja.",
                 "Buka game dulu, tekan tombol PAS-KAN di bawah. Kosmik langsung menutup panel dan menampilkan rak tombol PC.",
                 "MODE SENTUH: seret tombol PC ke atas tombol / analog di game (untuk game HP biasa). MODE KEYBOARD: seret ke mana saja, tombol layar muncul di situ dan mengirim key PC asli (Minecraft Java, emulator, game yang dukung keyboard).",
                 "WASD = satu kotak, taruh di tengah analog (sentuh) atau di mana kamu mau (keyboard). ＋ KEY menambah tombol lain (G, V, 1-5, ESC, dst).",
@@ -3671,7 +3944,7 @@ class FloatingService : Service() {
                 "Tekan ＋ TOMBOL MAKRO BARU: panel menutup dan tombol bulat langsung muncul di layar.",
                 "Ketuk tombolnya (status ✎) → editor kecil terbuka. Pilih blok KLIK / TAHAN / GESER / JEDA, lalu ketuk titik di game.",
                 "Tekan ✓ SELESAI. Tombol jadi ▶: ketuk = jalan / berhenti, tahan lama = racik lagi. Seret tombol untuk memindah posisinya.",
-                "Tiap tombol punya racikan, loop, dan warna sendiri. TOUCH memakai Touch Engine; PC CODE memakai tab PC CODE + MOBILADOR mode + Shizuku. Maksimal ${Macro.MAX_SLOT} slot."
+                "Tiap tombol punya racikan, loop, dan warna sendiri. TOUCH memakai Touch Engine; PC CODE memakai tab PC CODE + PC KEY MODE + Shizuku. Maksimal ${Macro.MAX_SLOT} slot."
             )))
             addView(row(
                 cell("mk", "Makro", true) {
@@ -4279,7 +4552,7 @@ class FloatingService : Service() {
         fun styleCosmicNav() {
             cosmicNavViews.forEach { (key, view) ->
                 val selected = key == selectedNav
-                view.background = if (selected) grad(9, ROG_RED, 0xFF8D1020.toInt()) else grad(9, 0x22383D46, 0x11191D24)
+                view.background = if (selected) grad(9, ROG_RED, 0xFF704319.toInt()) else grad(9, 0x22383D46, 0x11191D24)
                 view.setTextColor(if (selected) Color.WHITE else LIGHT)
             }
         }
@@ -4314,7 +4587,7 @@ class FloatingService : Service() {
         styleCosmicNav()
 
         fun panelSurface(): GradientDrawable = grad(17, 0xF00A0B10.toInt(), 0xE915171D.toInt()).apply {
-            setStroke(dp(1), if (wide) 0xDDFF344B.toInt() else 0x55FFFFFF)
+            setStroke(dp(1), if (wide) 0xDDE6B45B.toInt() else 0x66A77A3D.toInt())
         }
 
         // Landscape dibuat sebagai DUA window samping. Area tengah tidak memiliki window overlay,
@@ -4350,7 +4623,7 @@ class FloatingService : Service() {
             background = panelSurface()
             addView(row(
                 txt("SYSTEM MONITOR", 8.5f, Color.WHITE, true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f); letterSpacing = 0.08f },
-                txt("● LIVE", 7f, 0xFFFF6676.toInt(), true)
+                txt("● LIVE", 7f, 0xFFFFD27A.toInt(), true)
             ).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(1), dp(2), dp(4)) })
             addView(txt("▍ REAL-TIME DEVICE METRICS", 7.3f, SILV, true).apply {
                 setPadding(dp(2), dp(4), 0, dp(1)); letterSpacing = 0.10f

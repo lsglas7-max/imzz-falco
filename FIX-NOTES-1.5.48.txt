@@ -1,0 +1,29 @@
+KOSMIK TURBOX v1.5.48 — OBSIDIAN GOLD + PORTRAIT HUD + MUSIC
+
+VISUAL SYSTEM
+- Shared app palette: obsidian black, champagne gold, amber/bronze and warm ivory.
+- Home dashboard rebuilt with symmetrical gold rails and restrained premium glass treatment.
+- Account cards, login surfaces, Macro Pads, Bantu, Tools and landscape dashboard aligned to the same palette.
+
+FLOATING HUD
+- Default portrait mode renders a compact horizontal overlay while the handset remains upright.
+- Draggable K handle opens the panel; the title rail moves the HUD window.
+- HUD actions: BOOST, MACRO, MUSIC and TOOLS.
+- Live metrics use existing view bindings; no fabricated benchmark is displayed.
+- Game area outside the overlay remains touch-through.
+- No screen-orientation lock, DPI change or resolution change is introduced.
+
+KOSMIK MUSIC
+- Dedicated Music tab with local audio import through Android Storage Access Framework.
+- Read grants are persisted; local metadata is read with MediaMetadataRetriever.
+- Playback uses Android MediaPlayer; a media-playback foreground service supports playback while returning to a game.
+- Playlist and per-track lyric data are saved locally in app SharedPreferences.
+- LRC timestamps are parsed and the current lyric line follows playback position.
+- Liquid-glass player panel can be dragged within its player viewport, with animated bubbles and a spinning vinyl visual.
+- Playback service is stopped on pause, track removal, playback error, and single-track completion.
+
+LIMITATIONS / VALIDATION
+- Music library is local-file based; no streaming catalog or automatic third-party lyrics lookup is included.
+- LRC files or lyric text must be supplied by the user.
+- Actual playback, foreground-service behavior, and overlay behavior require device testing.
+- Source structure and manifest declarations were inspected. A full Gradle build was not run in this environment because Android SDK/Gradle are unavailable.

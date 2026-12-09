@@ -42,9 +42,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import kotlin.math.abs
 
-// Palet Game Turbo: hitam grafit, abu baja, putih perak. Tanpa ungu.
-val DIM = Color(0xFF9A9EA6)
-val STEEL = Color(0xFFB4B8BF)
+// Palet Kosmik Luxury: obsidian, champagne gold, amber dan warm ivory.
+val GOLD = Color(0xFFE6B45B)
+val GOLD_LIGHT = Color(0xFFFFD98B)
+val GOLD_DARK = Color(0xFF83551F)
+val DIM = Color(0xFF9B907E)
+val STEEL = Color(0xFFD8C6A3)
 
 object Fonts {
     val names = listOf("Poppins", "Rajdhani", "Bungee", "Minecraft")
@@ -64,11 +67,11 @@ object Fonts {
     fun style(i: Int) = TextStyle(fontFamily = family(i), fontWeight = FontWeight.Medium)
 }
 
-fun Modifier.glass(r: Int = 22, base: Color = Color(0x99111113)): Modifier {
+fun Modifier.glass(r: Int = 22, base: Color = Color(0xCC100E0A)): Modifier {
     val s = RoundedCornerShape(r.dp)
     return this.clip(s).background(base)
-        .background(Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x08FFFFFF), Color(0x0DFFFFFF))))
-        .border(1.dp, Brush.linearGradient(listOf(Color(0x66FFFFFF), Color(0x0FFFFFFF), Color(0x33FFFFFF))), s)
+        .background(Brush.verticalGradient(listOf(Color(0x24FFE7B5), Color(0x06FFFFFF), Color(0x18C18B3D))))
+        .border(1.dp, Brush.linearGradient(listOf(Color(0x99F0C66F), Color(0x12FFFFFF), Color(0x668D622D))), s)
 }
 
 @Composable fun Aurora() {
@@ -78,9 +81,9 @@ fun Modifier.glass(r: Int = 22, base: Color = Color(0x99111113)): Modifier {
         drawRect(BG)
         fun orb(c: Color, cx: Float, cy: Float, r: Float) =
             drawRect(Brush.radialGradient(listOf(c, Color.Transparent), Offset(cx, cy), r))
-        orb(Color(0x2EFFFFFF), size.width * (0.1f + 0.6f * t), size.height * 0.08f, size.width * 0.95f)
-        orb(Color(0x1FB4B8BF), size.width * (0.95f - 0.5f * t), size.height * 0.55f, size.width * 0.85f)
-        orb(Color(0x18FFFFFF), size.width * 0.2f, size.height * (0.98f - 0.3f * t), size.width * 0.8f)
+        orb(Color(0x35D99B42), size.width * (0.1f + 0.6f * t), size.height * 0.08f, size.width * 0.95f)
+        orb(Color(0x1F9B6B2C), size.width * (0.95f - 0.5f * t), size.height * 0.55f, size.width * 0.85f)
+        orb(Color(0x18FFE0A2), size.width * 0.2f, size.height * (0.98f - 0.3f * t), size.width * 0.8f)
     }
 }
 
@@ -98,9 +101,9 @@ fun Modifier.glass(r: Int = 22, base: Color = Color(0x99111113)): Modifier {
     val sc by animateFloatAsState(if (pr) 0.93f else 1f, spring(dampingRatio = 0.6f), label = "s")
     val s = RoundedCornerShape(14.dp)
     Box(Modifier.padding(end = 6.dp, bottom = 6.dp).graphicsLayer { scaleX = sc; scaleY = sc }.clip(s)
-        .background(Color(0x1AFFFFFF))
-        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = a), Color(0xFFB4B8BF).copy(alpha = a))))
-        .border(1.dp, Color.White.copy(alpha = 0.14f + 0.4f * a), s)
+        .background(Color(0x1AF0C36B))
+        .background(Brush.verticalGradient(listOf(GOLD_LIGHT.copy(alpha = a), GOLD.copy(alpha = a))))
+        .border(1.dp, GOLD_LIGHT.copy(alpha = 0.18f + 0.5f * a), s)
         .clickable(interactionSource = ip, indication = null) { f() }
         .padding(horizontal = 14.dp, vertical = 9.dp)) {
         Text(t, color = lerp(TX, INK, a), fontSize = 13.sp, fontWeight = FontWeight.Bold, style = LocalTextStyle.current.merge(st))
@@ -119,13 +122,13 @@ fun Modifier.glass(r: Int = 22, base: Color = Color(0x99111113)): Modifier {
             Text(sub, color = DIM, fontSize = 11.sp)
         }
         if (ic != null) Box(Modifier.align(Alignment.TopStart)) { IkonC(ic, 40.dp) }
-        Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(SILVER, CircleShape))
+        Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(GOLD, CircleShape))
     }
 }
 
 // ---------- NAVBAR LIQUID GLASS ----------
 
-internal val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu", "Menyala", "Tools")
+internal val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu", "Menyala", "Tools", "Musicx")
 
 @Composable internal fun TabIcon(i: Int, col: Color, mod: Modifier = Modifier) {
     Canvas(mod) {
@@ -161,6 +164,19 @@ internal val TABS = listOf("Beranda", "Game", "Grafik", "Makro", "Bantu", "Menya
                     lineTo(w * 0.8f, h * 0.56f); close()
                 }
                 drawPath(p, col, style = st)
+            }
+            7 -> {
+                // Music note for the dedicated local music and lyrics workspace.
+                val p = Path().apply {
+                    moveTo(w * 0.62f, h * 0.18f); lineTo(w * 0.62f, h * 0.68f)
+                    cubicTo(w * 0.62f, h * 0.82f, w * 0.42f, h * 0.91f, w * 0.31f, h * 0.82f)
+                    cubicTo(w * 0.20f, h * 0.72f, w * 0.29f, h * 0.57f, w * 0.46f, h * 0.55f)
+                    lineTo(w * 0.62f, h * 0.52f); lineTo(w * 0.62f, h * 0.30f); lineTo(w * 0.86f, h * 0.24f)
+                }
+                drawPath(p, col, style = st)
+                drawLine(col, Offset(w * 0.62f, h * 0.18f), Offset(w * 0.86f, h * 0.12f), st.width, StrokeCap.Round)
+                drawLine(col, Offset(w * 0.86f, h * 0.12f), Offset(w * 0.86f, h * 0.49f), st.width, StrokeCap.Round)
+                drawCircle(col, w * 0.10f, Offset(w * 0.34f, h * 0.74f), style = st)
             }
             6 -> {
                 // Tool/wrench mark for the Tools tab.
@@ -201,14 +217,14 @@ private fun DrawScope.glassDock(pos: Float, target: Int, n: Int, sweep: Float) {
     val rr = CornerRadius(r, r)
     val outline = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, r, r)) }
 
-    drawRoundRect(Brush.verticalGradient(listOf(Color(0xE0303136), Color(0xF00E0E10))), size = size, cornerRadius = rr)
+    drawRoundRect(Brush.verticalGradient(listOf(Color(0xE0271D11), Color(0xF008090A))), size = size, cornerRadius = rr)
 
     clipPath(outline) {
         // kilau diagonal yang terus berjalan
         val bw = w * 0.16f
         val cx = -w * 0.25f + w * 1.5f * sweep
         drawRect(Brush.linearGradient(
-            listOf(Color.Transparent, Color(0x1EFFFFFF), Color(0x38FFFFFF), Color(0x1EFFFFFF), Color.Transparent),
+            listOf(Color.Transparent, Color(0x18F5D18A), Color(0x42F5D18A), Color(0x18F5D18A), Color.Transparent),
             start = Offset(cx - bw, 0f), end = Offset(cx + bw, h * 0.5f)))
         // pantulan atas dan bayangan bawah
         drawRect(Brush.verticalGradient(listOf(Color(0x30FFFFFF), Color(0x08FFFFFF), Color.Transparent), startY = 0f, endY = h * 0.6f))
@@ -222,19 +238,19 @@ private fun DrawScope.glassDock(pos: Float, target: Int, n: Int, sweep: Float) {
         val left = padX + (pos + 0.5f) * iw - pw / 2f
         val ph = h - 2 * padY
         val prr = CornerRadius(ph / 2f, ph / 2f)
-        drawRoundRect(Brush.verticalGradient(listOf(Color(0x5CFFFFFF), Color(0x1AFFFFFF)), startY = padY, endY = padY + ph),
+        drawRoundRect(Brush.verticalGradient(listOf(Color(0x66F4C66F), Color(0x22A87832)), startY = padY, endY = padY + ph),
             Offset(left, padY), Size(pw, ph), prr)
-        drawRoundRect(Brush.verticalGradient(listOf(Color(0x70FFFFFF), Color.Transparent), startY = padY, endY = padY + ph * 0.55f),
+        drawRoundRect(Brush.verticalGradient(listOf(Color(0x88FFE0A1), Color.Transparent), startY = padY, endY = padY + ph * 0.55f),
             Offset(left + ph * 0.14f, padY + 2.dp.toPx()), Size(pw - ph * 0.28f, ph * 0.5f), CornerRadius(ph / 4f, ph / 4f))
-        drawRoundRect(Brush.linearGradient(listOf(Color(0xD9FFFFFF), Color(0x14FFFFFF), Color(0x70FFFFFF)),
+        drawRoundRect(Brush.linearGradient(listOf(Color(0xE6FFE3AC), Color(0x14FFFFFF), Color(0x70C58B3E)),
             start = Offset(left, padY), end = Offset(left + pw, padY + ph)),
             Offset(left, padY), Size(pw, ph), prr, style = Stroke(1.2.dp.toPx()))
     }
 
     // rim kaca + garis specular di tepi atas
-    drawRoundRect(Brush.linearGradient(listOf(Color(0x99FFFFFF), Color(0x10FFFFFF), Color(0x40FFFFFF)),
+    drawRoundRect(Brush.linearGradient(listOf(Color(0xA6F8D58B), Color(0x10FFFFFF), Color(0x40A16B2A)),
         start = Offset(0f, 0f), end = Offset(w, h)), size = size, cornerRadius = rr, style = Stroke(1.dp.toPx()))
-    drawLine(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xAAFFFFFF), Color.Transparent), startX = w * 0.12f, endX = w * 0.88f),
+    drawLine(Brush.horizontalGradient(listOf(Color.Transparent, Color(0xAAF6D08A), Color.Transparent), startX = w * 0.12f, endX = w * 0.88f),
         Offset(r, 1.5.dp.toPx()), Offset(w - r, 1.5.dp.toPx()), strokeWidth = 1.dp.toPx(), cap = StrokeCap.Round)
 }
 
@@ -252,7 +268,7 @@ private fun DrawScope.glassDock(pos: Float, target: Int, n: Int, sweep: Float) {
             Row(Modifier.fillMaxSize()) {
                 TABS.forEachIndexed { i, t ->
                     val a by animateFloatAsState(if (tab == i) 1f else 0f, tween(240), label = "d")
-                    val col = lerp(DIM, Color.White, a)
+                    val col = lerp(DIM, GOLD_LIGHT, a)
                     Column(Modifier.weight(1f).fillMaxHeight()
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { set(i) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

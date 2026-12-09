@@ -45,20 +45,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 
-val BG = Color(0xFF050506); val CARD = Color(0xFF141416); val SILVER = Color(0xFFE6E8EC)
-val INK = Color(0xFF0B0B0D); val TX = Color(0xFFF2F3F5)
+val BG = Color(0xFF050505); val CARD = Color(0xFF11100D); val SILVER = Color(0xFFE6B45B)
+val INK = Color(0xFF0B0906); val TX = Color(0xFFF4EFE4)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.statusBarColor = 0xFF050506.toInt(); window.navigationBarColor = 0xFF050506.toInt()
+        window.statusBarColor = 0xFF050505.toInt(); window.navigationBarColor = 0xFF050505.toInt()
         setContent { App() }
     }
 }
 
 @Composable fun App() {
-    MaterialTheme(colorScheme = darkColorScheme(primary = SILVER, onPrimary = INK, secondary = STEEL,
-        background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF3A3C41))) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = SILVER, onPrimary = INK, secondary = GOLD, tertiary = GOLD_LIGHT,
+        background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF302416))) {
         val c = androidx.compose.ui.platform.LocalContext.current
         val accountStore = remember { AccountStore(c) }
         var activeAccount by remember { mutableStateOf<KosmikAccount?>(null) }
@@ -83,18 +83,10 @@ class MainActivity : ComponentActivity() {
             AuthGate(accountStore, authNotice) { activeAccount = it; authNotice = null }
         } else {
             val user = activeAccount!!
-            if (!user.isOwner && user.diamonds < 80) {
-                DiamondAccessGate(user, accountStore, { activeAccount = it }, {
-                    accountStore.logout()
-                    c.stopService(Intent(c, FloatingService::class.java))
-                    activeAccount = null
-                })
-            } else {
-                AppMain(user, accountStore) {
-                    accountStore.logout()
-                    c.stopService(Intent(c, FloatingService::class.java))
-                    activeAccount = null
-                }
+            AppMain(user, accountStore) {
+                accountStore.logout()
+                c.stopService(Intent(c, FloatingService::class.java))
+                activeAccount = null
             }
         }
     }
@@ -197,6 +189,7 @@ class MainActivity : ComponentActivity() {
                                         onOpenAssistant = { tab = 6; toolsSection = "helper" },
                                         onOpenMenyala = { tab = 5 },
                                         onOpenAudio = { tab = 6; toolsSection = "audio" },
+                                        onOpenMusic = { tab = 7 },
                                         onOpenFps = { tab = 6; toolsSection = "fps" },
                                         onOpenFiles = { tab = 6; toolsSection = "files" },
                                         onFloat = floatClick,
@@ -335,21 +328,12 @@ class MainActivity : ComponentActivity() {
                             FlowRow { listOf("Standar", "Bagus", "Bagus Banget").forEach { g -> Tombol(g, grafSel == g) { grafSel = g; Engine.grafik(c, g) } } }
                         }
                     }
-                    3 -> if (!currentUser.isOwner && !accountStore.hasFeature(currentUser.username, FeatureIds.MACRO_ADVANCED)) {
-                        Kartu("MACRO ADVANCED • 120 DIAMOND") {
-                            Text("Buka pengaturan lanjutan mouse virtual: FLIKER, LICINNYA, FLASHER, VIRTUAL MOUSE SUPER FAST, dan KELICINAN. Pembelian satu kali untuk akun ini.", color = TX, fontSize = 12.sp)
-                            Text("Saldo: ${currentUser.diamonds} 💎  •  Harga: ${accountStore.featurePrice(FeatureIds.MACRO_ADVANCED)} 💎", color = SILVER, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Tombol("BUKA MACRO ADVANCED • ${accountStore.featurePrice(FeatureIds.MACRO_ADVANCED)} 💎", false) {
-                                val result = accountStore.unlockFeature(currentUser.username, FeatureIds.MACRO_ADVANCED)
-                                if (result.account != null) currentUser = result.account
-                                else Toast.makeText(c, result.error ?: "Pembelian gagal", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    } else {
+                    3 -> {
                         val names = listOf("FLIKER", "LICINNYA", "FLASHER", "VIRTUAL MOUSE SUPER FAST", "KELICINAN")
                         val def = mapOf("FLIKER" to 0.85f, "LICINNYA" to 1f, "FLASHER" to 0.9f, "VIRTUAL MOUSE SUPER FAST" to 1f, "KELICINAN" to 1f)
                         val v = remember { mutableStateMapOf<String, Float>().apply { names.forEach { n -> put(n, Engine.prefs(c).getFloat("mk_$n", def[n]!!)) } } }
                         Kartu("Makro Mouse Virtual") {
+                            Text("Pengaturan ini mengubah tempo makro; tidak mengubah DPI atau resolusi layar.", color = DIM, fontSize = 10.sp)
                             names.forEach { n ->
                                 Text("$n : ${"%.2f".format(v[n])}", color = TX, fontSize = 13.sp)
                                 Slider(v[n]!!, { v[n] = it }, valueRange = 0f..2f)
@@ -359,24 +343,15 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    4 -> if (!currentUser.isOwner && !accountStore.hasFeature(currentUser.username, FeatureIds.MACRO_BANTU)) {
-                        Kartu("MACRO BANTU • 90 DIAMOND") {
-                            Text("Buka Builder Macro Bantu, trigger cepat, slot racikan, pengaturan jeda, kecepatan, dan pengelolaan langkah. Pembelian satu kali untuk akun ini.", color = TX, fontSize = 12.sp)
-                            Text("Saldo: ${currentUser.diamonds} 💎  •  Harga: ${accountStore.featurePrice(FeatureIds.MACRO_BANTU)} 💎", color = SILVER, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Tombol("BUKA MACRO BANTU • ${accountStore.featurePrice(FeatureIds.MACRO_BANTU)} 💎", false) {
-                                val result = accountStore.unlockFeature(currentUser.username, FeatureIds.MACRO_BANTU)
-                                if (result.account != null) currentUser = result.account
-                                else Toast.makeText(c, result.error ?: "Pembelian gagal", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    } else Bantu()
+                    4 -> Bantu()
                     5 -> MenyalaPage()
                     6 -> ToolsHub(toolsSection, { toolsSection = it }, currentUser, accountStore) { currentUser = it }
+                    7 -> MusicCenter()
             }
         }
     }
-    MaterialTheme(colorScheme = darkColorScheme(primary = SILVER, onPrimary = INK, secondary = STEEL,
-        background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF3A3C41))) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = SILVER, onPrimary = INK, secondary = GOLD, tertiary = GOLD_LIGHT,
+        background = BG, surface = CARD, onSurface = TX, surfaceVariant = Color(0xFF302416))) {
         CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.merge(Fonts.style(fontIdx))) {
             if (landscape) RogLandscape(
                 tab = tab, setTab = { tab = it },
@@ -392,7 +367,7 @@ class MainActivity : ComponentActivity() {
                 Column(Modifier.fillMaxSize().padding(horizontal = 9.dp).verticalScroll(scroll)) {
                     Column(Modifier.padding(start = 6.dp, top = 12.dp, bottom = 8.dp)) {
                         Text("KOSMIK TURBOX", style = LocalTextStyle.current.copy(
-                            brush = Brush.horizontalGradient(listOf(Color.White, Color(0xFFC9CDD3), Color(0xFF7F858E))), fontSize = 28.sp, fontWeight = FontWeight.Black))
+                            brush = Brush.horizontalGradient(listOf(Color(0xFFFFE4A6), Color(0xFFE6B45B), Color(0xFF8D622C))), fontSize = 28.sp, fontWeight = FontWeight.Black))
                         Text("GAME TURBO • BY IMZYY LITE", color = DIM, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     }
                     Crossfade(tab, animationSpec = tween(260), label = "tab") { t -> page(t) }

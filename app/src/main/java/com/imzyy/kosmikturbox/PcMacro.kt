@@ -74,13 +74,7 @@ object PcMacroRunner {
         val no = slot.coerceIn(1, Macro.MAX_SLOT)
         if (running || Macro.running) Macro.stop()
         if (!Engine.prefs(c).getBoolean("mpad_mobilador_mode", false)) {
-            Engine.say("Aktifkan MODE MOBILADOR pada tab PC CODE terlebih dahulu")
-            return
-        }
-        val accountStore = AccountStore(c)
-        val account = accountStore.currentUser()
-        if (account == null || (!account.isOwner && !accountStore.hasFeature(account.username, FeatureIds.MACRO_BANTU))) {
-            Engine.say("Macro PC memerlukan akses Macro Bantu")
+            Engine.say("Aktifkan MODE PC KEY pada tab PC CODE terlebih dahulu")
             return
         }
         val steps = PcMacroStore.load(c, no)
@@ -89,7 +83,7 @@ object PcMacroRunner {
             return
         }
         if (!KeyInjector.available()) {
-            Engine.say("PC CODE perlu Shizuku aktif dan diizinkan untuk Kosmik TurboX")
+            Engine.say("PC KEY TIDAK SIAP • aktifkan Shizuku, izinkan Kosmik TurboX, lalu cek apakah game menerima input keyboard.")
             return
         }
 

@@ -1,0 +1,13 @@
+KOSMIK TURBOX v1.5.53 — IMZZ MUSICX
+
+- Renamed the Music UI and playback notification to Imzz Musicx.
+- Replaced the rotating vinyl disc artwork with an animated dual-reel cassette illustration.
+- Cassette reels rotate in opposite directions while audio is playing and remain still while paused.
+- Added an explicit + PLAYLIST action for every SoundCloud search result.
+- Online results with preview URLs can be queued and played inside the app.
+- Results without previews can still be saved as source-only playlist entries and opened at their source page.
+- Playlist entries persist source URL and playability while remaining backward-compatible with older saved playlist data.
+- Next/previous and autoplay skip source-only entries that do not contain playable preview audio.
+- No DPI or display-resolution settings are changed.
+
+Validation: source archive and whitespace checks; full Android Gradle build/device playback still require an Android SDK build environment and device test.

@@ -1,0 +1,4 @@
+Kosmik TurboX v1.5.49 - SUPERSEDED
+
+This version's Musixmatch API-key lyric integration is superseded and removed in v1.5.50.
+Use the public LRCLIB lyrics search in v1.5.50 instead. It requires no API key or account.

@@ -1,0 +1,15 @@
+Kosmik TurboX v1.5.50 - LRCLIB Public Lyrics Search
+
+- Replaced the Musixmatch API integration with the public LRCLIB API.
+- Removed the API-key entry screen, key registration flow, and encrypted credential storage.
+- Searches lyrics by track title and optional artist; artist-only search uses LRCLIB's cross-field query.
+- Shows up to 20 matching records returned by LRCLIB; the API currently does not support pagination.
+- Loads the selected record by LRCLIB ID and prefers timestamped syncedLyrics, falling back to plainLyrics.
+- Persists the selected lyrics into the current local playlist track.
+- Uses an identifying User-Agent and handles HTTP 404, 429 Retry-After, and 503 responses.
+- Clears legacy encrypted Musixmatch credentials from device preferences and Android Keystore during upgrade.
+- No API key, developer registration, or paid lyric API plan is required for anonymous LRCLIB access.
+- Lyrics availability is limited to LRCLIB's catalog; this cannot guarantee every song or every synced lyric exists.
+- Version code 55, version name 1.5.50.
+
+Validation note: source/static validation only; no Gradle/Android SDK build or on-device API test was run in this environment.

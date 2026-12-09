@@ -41,18 +41,18 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-/** Warna aksen tema landscape. Merah mengikuti tampilan panel game booster referensi. */
+/** Warna aksen Kosmik Obsidian: amber, champagne dan bronze. */
 class RogAccent(val nama: String, val a: Color, val b: Color)
 
 val ROG_ACCENTS = listOf(
-    RogAccent("MERAH", Color(0xFFFF2D3F), Color(0xFF8E0A18)),
-    RogAccent("PERAK", Color(0xFFE6E8EC), Color(0xFF7F858E)),
-    RogAccent("BIRU ES", Color(0xFF38C8FF), Color(0xFF0A5A86))
+    RogAccent("CHAMPAGNE", Color(0xFFFFD98B), Color(0xFF8B5A21)),
+    RogAccent("AMBER", Color(0xFFE6A846), Color(0xFF6D3F16)),
+    RogAccent("IVORY", Color(0xFFF4E6C7), Color(0xFF8C7654))
 )
 
 @Composable private fun RogBackdrop(ac: RogAccent) {
     Canvas(Modifier.fillMaxSize()) {
-        drawRect(Brush.verticalGradient(listOf(Color(0xFF0A0A0C), Color(0xFF131318), Color(0xFF060607))))
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF050505), Color(0xFF15100A), Color(0xFF060504))))
         drawRect(Brush.radialGradient(listOf(ac.b.copy(alpha = 0.38f), Color.Transparent),
             center = Offset(size.width * 0.5f, size.height * 1.05f), radius = size.width * 0.55f))
         drawRect(Brush.radialGradient(listOf(ac.a.copy(alpha = 0.10f), Color.Transparent),

@@ -517,31 +517,31 @@ object GamePlaytimeRewards {
 }
 
 @Composable private fun CosmicBackdrop() {
-    // Restrained graphite field: precise grid, soft silver light, no noisy galaxy effects.
+    // Obsidian field with restrained champagne light and a precise, low-contrast grid.
     Canvas(Modifier.fillMaxSize()) {
-        drawRect(Color(0xFF08090B))
+        drawRect(Color(0xFF050505))
         drawRect(Brush.radialGradient(
-            listOf(Color(0x263E434B), Color.Transparent),
+            listOf(Color(0x35A87532), Color.Transparent),
             center = androidx.compose.ui.geometry.Offset(size.width * 0.84f, size.height * 0.12f),
             radius = size.width * 0.72f
         ))
         val step = 44.dp.toPx()
         var x = 0f
         while (x <= size.width) {
-            drawLine(Color.White.copy(alpha = 0.022f), androidx.compose.ui.geometry.Offset(x, 0f),
+            drawLine(Color(0xFFE6B45B).copy(alpha = 0.025f), androidx.compose.ui.geometry.Offset(x, 0f),
                 androidx.compose.ui.geometry.Offset(x, size.height), 1f)
             x += step
         }
         var y = 0f
         while (y <= size.height) {
-            drawLine(Color.White.copy(alpha = 0.018f), androidx.compose.ui.geometry.Offset(0f, y),
+            drawLine(Color(0xFFFFD98B).copy(alpha = 0.018f), androidx.compose.ui.geometry.Offset(0f, y),
                 androidx.compose.ui.geometry.Offset(size.width, y), 1f)
             y += step
         }
-        drawLine(Color(0xFF555B64).copy(alpha = 0.40f), androidx.compose.ui.geometry.Offset(0f, 0f),
+        drawLine(Color(0xFF705632).copy(alpha = 0.40f), androidx.compose.ui.geometry.Offset(0f, 0f),
             androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx())
         listOf(0.11f, 0.48f, 0.86f).forEachIndexed { i, px ->
-            drawCircle(Color.White.copy(alpha = 0.20f - i * 0.035f), 1.4.dp.toPx(),
+            drawCircle(Color(0xFFFFD98B).copy(alpha = 0.16f - i * 0.025f), 1.4.dp.toPx(),
                 androidx.compose.ui.geometry.Offset(size.width * px, size.height * (0.16f + i * 0.22f)))
         }
     }
@@ -549,16 +549,16 @@ object GamePlaytimeRewards {
 
 @Composable private fun CosmicCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-        .background(Brush.linearGradient(listOf(Color(0xF01D1F22), Color(0xF0101113), Color(0xF01A1C20))))
-        .border(1.dp, Color(0x667A7F87), RoundedCornerShape(24.dp)).padding(18.dp), content = content)
+        .background(Brush.linearGradient(listOf(Color(0xF01B160E), Color(0xF008090A), Color(0xF018130B))))
+        .border(1.dp, Color(0x668F682F), RoundedCornerShape(24.dp)).padding(18.dp), content = content)
 }
 
 @Composable private fun CosmicAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Box(modifier.clip(RoundedCornerShape(15.dp))
-        .background(if (enabled) Brush.horizontalGradient(listOf(Color(0xFFF4F5F6), Color(0xFFBFC3C9), Color(0xFFE7E9EC))) else Brush.horizontalGradient(listOf(Color(0xFF34363A), Color(0xFF222428))))
-        .border(1.dp, Color(0x667F858D), RoundedCornerShape(15.dp))
+        .background(if (enabled) Brush.horizontalGradient(listOf(Color(0xFFFFD98B), Color(0xFFC9B995), Color(0xFFB7792E))) else Brush.horizontalGradient(listOf(Color(0xFF51412A), Color(0xFF282016))))
+        .border(1.dp, Color(0x88D6A657), RoundedCornerShape(15.dp))
         .clickable(enabled = enabled) { onClick() }.padding(horizontal = 16.dp, vertical = 13.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = if (enabled) Color(0xFF101114) else Color(0xFF92969D), fontSize = 12.sp, fontWeight = FontWeight.Black)
+        Text(label, color = if (enabled) Color(0xFF101114) else Color(0xFFB6A68B), fontSize = 12.sp, fontWeight = FontWeight.Black)
     }
 }
 
@@ -591,11 +591,11 @@ object GamePlaytimeRewards {
     val form: @Composable ColumnScope.() -> Unit = {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                .background(Color(0xF015171A))
-                .border(1.dp, Color(0xFF3A3E45), RoundedCornerShape(18.dp))
+                .background(Color(0xF0120F09))
+                .border(1.dp, Color(0xFF8C642B), RoundedCornerShape(18.dp))
                 .padding(22.dp)
         ) {
-            Text("ACCOUNT ACCESS   /   01", color = Color(0xFF9DA3AC), fontSize = 9.sp,
+            Text("ACCOUNT ACCESS   /   01", color = Color(0xFFC3B092), fontSize = 9.sp,
                 fontWeight = FontWeight.Black, letterSpacing = 1.8.sp, fontFamily = Fonts.family(1))
             Spacer(Modifier.height(10.dp))
             Text(
@@ -610,7 +610,7 @@ object GamePlaytimeRewards {
                     "owner" -> "Akses Owner menggunakan kredensial utama yang sudah ditetapkan."
                     else -> "Masuk untuk membuka kontrol game dan pengaturan perangkat."
                 },
-                color = Color(0xFF9EA4AD), fontSize = 11.sp, lineHeight = 17.sp, fontFamily = Fonts.family(1)
+                color = Color(0xFFC9B995), fontSize = 11.sp, lineHeight = 17.sp, fontFamily = Fonts.family(1)
             )
             Spacer(Modifier.height(20.dp))
             if (screen == "owner") {
@@ -645,7 +645,7 @@ object GamePlaytimeRewards {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Text(
                     if (showPassword) "SEMBUNYIKAN PASSWORD" else "TAMPILKAN PASSWORD",
-                    color = Color(0xFFB9BEC6), fontSize = 9.sp, fontWeight = FontWeight.Black,
+                    color = Color(0xFFE3D3B5), fontSize = 9.sp, fontWeight = FontWeight.Black,
                     letterSpacing = 0.4.sp,
                     modifier = Modifier.clickable { showPassword = !showPassword }.padding(vertical = 9.dp, horizontal = 3.dp)
                 )
@@ -664,21 +664,21 @@ object GamePlaytimeRewards {
             if (busy) {
                 Spacer(Modifier.height(9.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFFE1E4E8), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFFE7D7B6), strokeWidth = 2.dp)
                 }
             }
             Spacer(Modifier.height(12.dp))
             when (screen) {
-                "register" -> Text("Sudah punya akun?  Masuk", color = Color(0xFFE0E3E7), fontSize = 11.sp,
+                "register" -> Text("Sudah punya akun?  Masuk", color = Color(0xFFFFE5B2), fontSize = 11.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally).clickable { screen = "login"; error = "" }.padding(8.dp))
-                "owner" -> Text("Kembali ke login", color = Color(0xFFE0E3E7), fontSize = 11.sp,
+                "owner" -> Text("Kembali ke login", color = Color(0xFFFFE5B2), fontSize = 11.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally).clickable { screen = "login"; error = "" }.padding(8.dp))
-                else -> Text("Belum punya akun?  Register", color = Color(0xFFE0E3E7), fontSize = 11.sp,
+                else -> Text("Belum punya akun?  Register", color = Color(0xFFFFE5B2), fontSize = 11.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally).clickable { screen = "register"; error = "" }.padding(8.dp))
             }
             if (screen == "login") {
                 Spacer(Modifier.height(7.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF30343A)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF302415)))
                 Spacer(Modifier.height(10.dp))
                 Text(
                     if (store.hasOwner()) "OWNER ACCOUNT" else "OWNER ACCESS",
@@ -689,17 +689,17 @@ object GamePlaytimeRewards {
                     modifier = Modifier.padding(top = 3.dp, bottom = 9.dp)
                 )
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF202327)).border(1.dp, Color(0xFF555B64), RoundedCornerShape(10.dp))
+                    .background(Color(0xFF20180F)).border(1.dp, Color(0xFF705632), RoundedCornerShape(10.dp))
                     .clickable { screen = "owner"; username = OWNER_BOOTSTRAP_USERNAME; password = ""; confirm = ""; error = "" }
                     .padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     Text(if (store.hasOwner()) "VERIFIKASI AKSES OWNER" else "AMBIL AKSES OWNER",
-                        color = Color(0xFFE6E8EB), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp)
+                        color = Color(0xFFFFD98B), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp)
                 }
             }
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF08090B))) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF050505))) {
         CosmicBackdrop()
         if (maxWidth >= 760.dp) {
             Row(
@@ -710,7 +710,7 @@ object GamePlaytimeRewards {
                 Column(Modifier.weight(1f).padding(end = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFFDFE2E6)), contentAlignment = Alignment.Center) {
+                            .background(Color(0xFFE6B45B)), contentAlignment = Alignment.Center) {
                             Text("K", color = Color(0xFF111316), fontSize = 25.sp, fontWeight = FontWeight.Black)
                         }
                         Spacer(Modifier.width(12.dp))
@@ -724,7 +724,7 @@ object GamePlaytimeRewards {
                         lineHeight = 36.sp, fontWeight = FontWeight.Black, fontFamily = Fonts.family(0))
                     Spacer(Modifier.height(12.dp))
                     Text("Satu ruang untuk pengaturan performa, kontrol, tools, dan profil game.",
-                        color = Color(0xFFA2A8B0), fontSize = 13.sp, lineHeight = 20.sp, fontFamily = Fonts.family(1))
+                        color = Color(0xFFC8B48D), fontSize = 13.sp, lineHeight = 20.sp, fontFamily = Fonts.family(1))
                     Spacer(Modifier.height(26.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.width(34.dp).height(2.dp).background(Color(0xFFE2E5E9)))
@@ -743,7 +743,7 @@ object GamePlaytimeRewards {
                 Column(Modifier.widthIn(max = 470.dp).fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))
-                            .background(Color(0xFFDFE2E6)), contentAlignment = Alignment.Center) {
+                            .background(Color(0xFFE6B45B)), contentAlignment = Alignment.Center) {
                             Text("K", color = Color(0xFF111316), fontSize = 24.sp, fontWeight = FontWeight.Black)
                         }
                         Spacer(Modifier.width(11.dp))
@@ -757,7 +757,7 @@ object GamePlaytimeRewards {
                         fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
                     Text("Selamat datang kembali.", color = Color.White, fontSize = 25.sp,
                         lineHeight = 31.sp, fontWeight = FontWeight.Black, fontFamily = Fonts.family(0))
-                    Text("Masuk untuk melanjutkan ke kontrol Kosmik TurboX.", color = Color(0xFF9EA4AD), fontSize = 11.sp)
+                    Text("Masuk untuk melanjutkan ke kontrol Kosmik TurboX.", color = Color(0xFFC9B995), fontSize = 11.sp)
                     Spacer(Modifier.height(17.dp))
                     form()
                     Spacer(Modifier.height(13.dp))
@@ -773,7 +773,7 @@ object GamePlaytimeRewards {
     val context = androidx.compose.ui.platform.LocalContext.current
     val message = "Assalamualaikum Bang, saya ingin membeli akses Owner Kosmik TurboX. Mohon informasi harga dan cara aktivasi akses Owner."
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Text("Maaf ya bang/kak, fitur ini khusus Owner. Silakan login atau register sendiri sebagai Free User. Jika ingin membeli akses Owner, hubungi Admin melalui WhatsApp:", color = Color(0xFFBFC3C9), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        Text("Maaf ya bang/kak, fitur ini khusus Owner. Silakan login atau register sendiri sebagai Free User. Jika ingin membeli akses Owner, hubungi Admin melalui WhatsApp:", color = Color(0xFFD8C29B), fontSize = 10.sp, fontWeight = FontWeight.Medium)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CosmicAction("WHATSAPP IMZZ", {
                 val uri = Uri.parse("https://wa.me/6281373070063?text=" + java.net.URLEncoder.encode(message, "UTF-8"))
@@ -793,11 +793,11 @@ object GamePlaytimeRewards {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(36.dp))
             Text("KOSMIK ACCESS", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
-            Text("Aktivasi Game Turbo membutuhkan minimal 80 Diamond", color = Color(0xFFBFC3C9), fontSize = 11.sp)
+            Text("Aktivasi Game Turbo membutuhkan minimal 80 Diamond", color = Color(0xFFD8C29B), fontSize = 11.sp)
             Spacer(Modifier.height(20.dp))
             CosmicCard {
                 Text("${account.username}  •  ${account.role}", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("💎 ${account.diamonds} DIAMOND", color = Color(0xFFE0E2E5), fontSize = 25.sp, fontWeight = FontWeight.Black)
+                Text("💎 ${account.diamonds} DIAMOND", color = Color(0xFFF0E6D1), fontSize = 25.sp, fontWeight = FontWeight.Black)
                 Text("Akun baru memperoleh 40 Diamond. Klaim harian menambah 40 Diamond.", color = Color(0xFFB0B4BB), fontSize = 11.sp)
                 Spacer(Modifier.height(12.dp))
                 CosmicAction("KLAIM HARIAN +40", {
@@ -806,7 +806,7 @@ object GamePlaytimeRewards {
                 }, Modifier.fillMaxWidth(), account.lastDailyClaim != LocalDate.now().toString())
                 Spacer(Modifier.height(8.dp))
                 Text("${if (account.diamonds >= 80) "Saldo cukup." else "Kurang ${80 - account.diamonds} Diamond untuk membuka Turbo."}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                if (account.lastDailyClaim == LocalDate.now().toString()) Text("Klaim harian sudah digunakan hari ini.", color = Color(0xFFBFC3C9), fontSize = 10.sp)
+                if (account.lastDailyClaim == LocalDate.now().toString()) Text("Klaim harian sudah digunakan hari ini.", color = Color(0xFFD8C29B), fontSize = 10.sp)
             }
             PlaytimeRewardPanel(account, store, onUpdate)
             WhatsAppSupportCard()
@@ -826,16 +826,16 @@ object GamePlaytimeRewards {
     }
     CosmicCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF777D86), Color(0xFFB4B8BF)))).border(1.dp, Color(0xFFD8DBDF), CircleShape).clickable { photoPicker.launch("image/*") }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(54.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF7C562B), Color(0xFF8B5A21)))).border(1.dp, Color(0xFFD6A657), CircleShape).clickable { photoPicker.launch("image/*") }, contentAlignment = Alignment.Center) {
                 if (bitmap != null) Image(bitmap, contentDescription = "Foto profil", modifier = Modifier.fillMaxSize().clip(CircleShape))
                 else Text(account.username.take(1).uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(account.username, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
-                Text(if (account.isOwner) "OWNER • PERMANEN" else "FREE USER • ${if (account.expiresAt > 0) java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(account.expiresAt)) else "AKTIF"}", color = Color(0xFFBFC3C9), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text("💎 ${if (account.isOwner) "∞" else account.diamonds} DIAMOND", color = Color(0xFFE0E2E5), fontSize = 14.sp, fontWeight = FontWeight.Black)
+                Text(if (account.isOwner) "OWNER • PERMANEN" else "FREE USER • ${if (account.expiresAt > 0) java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(account.expiresAt)) else "AKTIF"}", color = Color(0xFFD8C29B), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("💎 ${if (account.isOwner) "∞" else account.diamonds} DIAMOND", color = Color(0xFFF0E6D1), fontSize = 14.sp, fontWeight = FontWeight.Black)
             }
-            Text("FOTO", color = Color(0xFFD7DADF), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { photoPicker.launch("image/*") }.padding(6.dp))
+            Text("FOTO", color = Color(0xFFE3C98F), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { photoPicker.launch("image/*") }.padding(6.dp))
         }
         if (!account.isOwner) {
             Spacer(Modifier.height(10.dp))
@@ -843,7 +843,7 @@ object GamePlaytimeRewards {
                 val result = store.claimDaily(account.username)
                 result.account?.let(onUpdate)
             }, Modifier.fillMaxWidth(), account.lastDailyClaim != LocalDate.now().toString())
-            if (account.lastDailyClaim == LocalDate.now().toString()) Text("Diamond harian sudah diklaim hari ini.", color = Color(0xFFA4A8AF), fontSize = 9.sp)
+            if (account.lastDailyClaim == LocalDate.now().toString()) Text("Diamond harian sudah diklaim hari ini.", color = Color(0xFFB0A38F), fontSize = 9.sp)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (account.isOwner) CosmicAction("OWNER MENU", onOwnerMenu, Modifier.weight(1f))
@@ -874,7 +874,7 @@ object GamePlaytimeRewards {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("PLAYTIME REWARDS", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                Text("Reward dihitung dari waktu game yang tercatat Android.", color = Color(0xFFA4A8AF), fontSize = 9.sp)
+                Text("Reward dihitung dari waktu game yang tercatat Android.", color = Color(0xFFB0A38F), fontSize = 9.sp)
             }
             Text(if (showRewards) "TUTUP" else "BUKA", color = Color(0xFFD8DBDF), fontSize = 9.sp, modifier = Modifier.clickable { showRewards = !showRewards }.padding(6.dp))
         }
@@ -884,14 +884,14 @@ object GamePlaytimeRewards {
                 Spacer(Modifier.height(8.dp))
                 CosmicAction("AKTIFKAN USAGE ACCESS", { GamePlaytimeRewards.openUsageSettings(c) }, Modifier.fillMaxWidth())
             }
-            if (latest.isEmpty()) Text("Menghitung waktu bermain…", color = Color(0xFFA4A8AF), fontSize = 9.sp)
+            if (latest.isEmpty()) Text("Menghitung waktu bermain…", color = Color(0xFFB0A38F), fontSize = 9.sp)
             latest.forEach { reward ->
                 val claimed = store.hasClaimedReward(account.username, reward.id, reward.periodKey)
                 Spacer(Modifier.height(9.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(reward.title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text("${(reward.playedMillis / 60000L)} / ${(reward.requiredMillis / 60000L)} menit • +${reward.rewardDiamonds} 💎", color = Color(0xFFBFC3C9), fontSize = 9.sp)
+                        Text("${(reward.playedMillis / 60000L)} / ${(reward.requiredMillis / 60000L)} menit • +${reward.rewardDiamonds} 💎", color = Color(0xFFD8C29B), fontSize = 9.sp)
                     }
                     CosmicAction(if (claimed) "SUDAH" else if (reward.ready) "KLAIM" else "${(reward.progress * 100).roundToInt()}%", {
                         val result = store.claimPlayReward(account.username, reward.id, reward.periodKey, reward.rewardDiamonds)
@@ -899,9 +899,9 @@ object GamePlaytimeRewards {
                         refresh++
                     }, enabled = reward.ready && !claimed)
                 }
-                LinearProgressIndicator(progress = reward.progress, modifier = Modifier.fillMaxWidth().height(4.dp), color = Color(0xFFD1D4D9), trackColor = Color(0xFF34363A))
+                LinearProgressIndicator(progress = reward.progress, modifier = Modifier.fillMaxWidth().height(4.dp), color = Color(0xFFD1D4D9), trackColor = Color(0xFF4A3921))
             }
-            Text("Reward waktu hanya bisa diklaim sekali per periode. Perhitungan memerlukan Usage Access.", color = Color(0xFF858A92), fontSize = 8.sp)
+            Text("Reward waktu hanya bisa diklaim sekali per periode. Perhitungan memerlukan Usage Access.", color = Color(0xFF92816A), fontSize = 8.sp)
         }
     }
 }
@@ -915,7 +915,7 @@ object GamePlaytimeRewards {
     }
     CosmicCard {
         Text("BUTUH DIAMOND / BANTUAN?", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
-        Text("Pesan sudah diisi otomatis. WhatsApp hanya terbuka untuk menyiapkan pesan; kamu tetap menekan Kirim sendiri.", color = Color(0xFFBFC3C9), fontSize = 9.sp)
+        Text("Pesan sudah diisi otomatis. WhatsApp hanya terbuka untuk menyiapkan pesan; kamu tetap menekan Kirim sendiri.", color = Color(0xFFD8C29B), fontSize = 9.sp)
         Spacer(Modifier.height(9.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CosmicAction("ADMIN IMZZ", { open("6281373070063") }, Modifier.weight(1f))
@@ -937,22 +937,22 @@ object GamePlaytimeRewards {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("OWNER CONTROL CENTER", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black, fontFamily = Fonts.family(0))
-                    Text("Kelola akun, Diamond, dan masa aktif pada perangkat ini", color = Color(0xFFBFC3C9), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    Text("Kelola akun, Diamond, dan masa aktif pada perangkat ini", color = Color(0xFFD8C29B), fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
-                Text("KEMBALI", color = Color(0xFFE0E2E5), fontSize = 10.sp, modifier = Modifier.clickable { onBack() }.padding(8.dp))
+                Text("KEMBALI", color = Color(0xFFF0E6D1), fontSize = 10.sp, modifier = Modifier.clickable { onBack() }.padding(8.dp))
             }
             Spacer(Modifier.height(12.dp))
             Text("BUAT AKUN MEMBER", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(username, { username = it; status = "" }, Modifier.fillMaxWidth(), label = { Text("Username baru") }, singleLine = true)
             OutlinedTextField(password, { password = it; status = "" }, Modifier.fillMaxWidth(), label = { Text("Password baru • min. 8 karakter") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            Text("Masa aktif: ${duration.toInt()} hari (maksimal 60 hari)", color = Color(0xFFBFC3C9), fontSize = 10.sp)
+            Text("Masa aktif: ${duration.toInt()} hari (maksimal 60 hari)", color = Color(0xFFD8C29B), fontSize = 10.sp)
             Slider(duration, { duration = it }, valueRange = 1f..60f, steps = 58)
             CosmicAction("BUAT MEMBER • +40 DIAMOND", {
                 val result = store.createMember(owner, username, password, duration.toInt())
                 status = result.error ?: "Akun ${result.account?.username} berhasil dibuat."
                 if (result.account != null) { username = ""; password = ""; accounts = store.allAccounts(); onRefresh() }
             }, Modifier.fillMaxWidth())
-            if (status.isNotBlank()) Text(status, color = Color(0xFFE0E2E5), fontSize = 10.sp)
+            if (status.isNotBlank()) Text(status, color = Color(0xFFF0E6D1), fontSize = 10.sp)
             HorizontalDivider(color = Color(0x337A7F87), modifier = Modifier.padding(vertical = 10.dp))
             Text("ATUR DIAMOND MEMBER", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
             OutlinedTextField(diamondTarget, { diamondTarget = it; status = "" }, Modifier.fillMaxWidth(), label = { Text("Username target") }, singleLine = true)
@@ -979,7 +979,7 @@ object GamePlaytimeRewards {
             }
             HorizontalDivider(color = Color(0x337A7F87), modifier = Modifier.padding(vertical = 10.dp))
             Text("KREDENSIAL OWNER UTAMA", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
-            Text("Username Owner tetap: $OWNER_BOOTSTRAP_USERNAME. Kredensial dikunci oleh build aplikasi ini dan tidak dapat diganti dari menu.", color = Color(0xFFBFC3C9), fontSize = 10.sp)
+            Text("Username Owner tetap: $OWNER_BOOTSTRAP_USERNAME. Kredensial dikunci oleh build aplikasi ini dan tidak dapat diganti dari menu.", color = Color(0xFFD8C29B), fontSize = 10.sp)
         }
         CosmicCard {
             Text("DAFTAR AKUN • ${accounts.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
@@ -988,7 +988,7 @@ object GamePlaytimeRewards {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("${user.username} • ${if (user.isOwner) "OWNER" else "FREE USER"}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text(if (user.isOwner) "Owner permanen" else "${user.diamonds} diamond • ${if (user.isExpired) "KEDALUWARSA" else "hingga " + java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(user.expiresAt))}", color = Color(0xFFA4A8AF), fontSize = 9.sp)
+                        Text(if (user.isOwner) "Owner permanen" else "${user.diamonds} diamond • ${if (user.isExpired) "KEDALUWARSA" else "hingga " + java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(user.expiresAt))}", color = Color(0xFFB0A38F), fontSize = 9.sp)
                     }
                     if (!user.isOwner) {
                         CosmicAction("+40", {
@@ -1006,7 +1006,7 @@ object GamePlaytimeRewards {
                 }
                 HorizontalDivider(color = Color(0x335B6684))
             }
-            Text("Akun, diamond, dan role pada versi ini disimpan lokal di perangkat. Perubahan Owner belum tersinkron ke HP pengguna lain.", color = Color(0xFFBFC3C9), fontSize = 9.sp)
+            Text("Akun, diamond, dan role pada versi ini disimpan lokal di perangkat. Perubahan Owner belum tersinkron ke HP pengguna lain.", color = Color(0xFFD8C29B), fontSize = 9.sp)
         }
     }
 }

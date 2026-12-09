@@ -848,7 +848,7 @@ private fun FileCenterScreen() {
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(value = downloadUrl, onValueChange = { downloadUrl = it }, modifier = Modifier.fillMaxWidth(),
             singleLine = true, label = { Text("Tautan unduhan HTTPS langsung") }, colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = TX, unfocusedTextColor = TX, focusedBorderColor = SILVER, unfocusedBorderColor = Color(0xFF55585E),
+                focusedTextColor = TX, unfocusedTextColor = TX, focusedBorderColor = SILVER, unfocusedBorderColor = Color(0xFF705632),
                 focusedLabelColor = SILVER, unfocusedLabelColor = DIM, cursorColor = SILVER))
         Tombol(if (downloading) "MENGUNDUH..." else "DOWNLOAD KE FILE CENTER") {
             if (!downloading && downloadUrl.isNotBlank()) {
@@ -888,7 +888,7 @@ private fun FileCenterScreen() {
         Kartu("Koleksi File (${visibleFiles.size}/${files.size})") {
             OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("Cari nama file / source...") }, colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = TX, unfocusedTextColor = TX, focusedBorderColor = SILVER, unfocusedBorderColor = Color(0xFF55585E),
+                    focusedTextColor = TX, unfocusedTextColor = TX, focusedBorderColor = SILVER, unfocusedBorderColor = Color(0xFF705632),
                     focusedLabelColor = SILVER, unfocusedLabelColor = DIM, cursorColor = SILVER))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("ALL" to "SEMUA", "ARCHIVE" to "ARSIP", "SOURCE" to "SOURCE", "MEDIA" to "MEDIA").forEach { (key, label) ->
@@ -899,8 +899,8 @@ private fun FileCenterScreen() {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(visibleFiles, key = { it.file.absolutePath }) { entry ->
                     val ext = entry.extension.ifBlank { "FILE" }.uppercase(Locale.ROOT)
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF222327)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF34363B)), contentAlignment = Alignment.Center) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF19140D)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF302415)), contentAlignment = Alignment.Center) {
                             Text(fileGlyph(entry.extension), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
                         }
                         Column(Modifier.weight(1f).padding(start = 9.dp)) {
@@ -916,7 +916,7 @@ private fun FileCenterScreen() {
                                         val message = try { "Diekstrak ke ${FileCenterStore.extract(c, entry.file).name}" } catch (t: Throwable) { "Ekstrak gagal: ${t.message}" }
                                         android.os.Handler(android.os.Looper.getMainLooper()).post { files = FileCenterStore.list(c); status = message }
                                     }
-                                }) { Text("EKSTRAK", color = Color(0xFFE3E5E8), fontSize = 9.sp) }
+                                }) { Text("EKSTRAK", color = Color(0xFFF0E6D1), fontSize = 9.sp) }
                             }
                             if (selectedTree.isNotBlank()) TextButton(onClick = {
                                 status = "Menyalin ${entry.name}..."
@@ -926,7 +926,7 @@ private fun FileCenterScreen() {
                                         status = if (copied) "Disalin ke folder tujuan" else "Gagal menyalin file"
                                     }
                                 }
-                            }) { Text("SALIN", color = Color(0xFFE3E5E8), fontSize = 9.sp) }
+                            }) { Text("SALIN", color = Color(0xFFF0E6D1), fontSize = 9.sp) }
                             TextButton(onClick = { if (FileCenterStore.delete(c, entry.file)) { files = FileCenterStore.list(c); status = "File dihapus" } else status = "Tidak dapat menghapus file" }) {
                                 Text("HAPUS", color = Color(0xFFFF8998), fontSize = 9.sp)
                             }
@@ -1108,11 +1108,11 @@ private fun ToolsAssistantScreen(onOpenFiles: () -> Unit) {
                         Column(Modifier.weight(1f).padding(start = 11.dp)) {
                             Text(profile.title, color = TX, fontSize = 16.sp, fontWeight = FontWeight.Black)
                             Text(profile.packageName, color = DIM, fontSize = 9.sp)
-                            Text(profile.installSource, color = Color(0xFFC7CBD1), fontSize = 9.sp)
+                            Text(profile.installSource, color = Color(0xFFC9B995), fontSize = 9.sp)
                         }
                     }
                     Spacer(Modifier.height(7.dp))
-                    Text(if (rebuilt) "Profil bantuan sudah disesuaikan dengan game ini." else "REBUILD • menyiapkan menu bantuan...", color = Color(0xFFE6E8EC), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Text(if (rebuilt) "Profil bantuan sudah disesuaikan dengan game ini." else "REBUILD • menyiapkan menu bantuan...", color = Color(0xFFE6B45B), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     if (profile.family.startsWith("minecraft")) MinecraftTools(profile, onOpenFiles)
                     else if (profile.family == "freefire") FreeFireTools(profile)
                     else if (profile.family == "mlbb") MlbbTools(profile)
@@ -1161,7 +1161,7 @@ private fun MinecraftTools(profile: GameProfile, onOpenFiles: () -> Unit) {
                 materials.chunked(2).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         row.forEach { (name, amount) ->
-                            Row(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(Color(0xFF25272B)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(Color(0xFF241D13)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(name, color = TX, fontSize = 10.sp, modifier = Modifier.weight(1f))
                                 Text(amount, color = Color(0xFFE5E7EB), fontWeight = FontWeight.Black, fontSize = 10.sp)
                             }
@@ -1247,7 +1247,7 @@ private fun ResourceSearchPanel() {
         }
         OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Nama mod / shader / pack") }, colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = TX, unfocusedTextColor = TX, focusedBorderColor = SILVER, unfocusedBorderColor = Color(0xFF55585E),
+                focusedTextColor = TX, unfocusedTextColor = TX, focusedBorderColor = SILVER, unfocusedBorderColor = Color(0xFF705632),
                 focusedLabelColor = SILVER, unfocusedLabelColor = DIM, cursorColor = SILVER))
         Tombol(if (searching) "MENCARI..." else "CARI RESOURCE", true) {
             if (query.isBlank()) message = "Masukkan kata pencarian dulu."
@@ -1264,7 +1264,7 @@ private fun ResourceSearchPanel() {
         results.forEach { item ->
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(11.dp))
-                    .background(Color(0xFF25272B)).clickable { selectedProject = item }.padding(8.dp),
+                    .background(Color(0xFF241D13)).clickable { selectedProject = item }.padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ProjectIcon(item, type)
@@ -1324,7 +1324,7 @@ private fun ModrinthProjectDetailScreen(project: ModrinthProject, onBack: () -> 
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text("Mengambil galeri, informasi proyek, tautan sumber, dan daftar versi...", color = DIM, fontSize = 9.sp)
             }
-            detailError.isNotBlank() -> Text("Detail belum dapat dimuat: $detailError", color = Color(0xFFFFB36B), fontSize = 9.sp)
+            detailError.isNotBlank() -> Text("Detail belum dapat dimuat: $detailError", color = Color(0xFFFFD08A), fontSize = 9.sp)
         }
         detail?.let { info ->
             if (info.gallery.isNotEmpty()) {
@@ -1394,9 +1394,9 @@ private fun ModrinthProjectDetailScreen(project: ModrinthProject, onBack: () -> 
                     (targetLoader == "ALL" || targetLoader in release.loaders)
             }
             val visibleVersions = if (showAllVersions) matchedVersions else matchedVersions.take(5)
-            if (matchedVersions.isEmpty()) Text("Tidak ada versi yang cocok dengan filter. Pilih SEMUA atau cek kompatibilitas game/loader.", color = Color(0xFFFFB36B), fontSize = 8.5.sp)
+            if (matchedVersions.isEmpty()) Text("Tidak ada versi yang cocok dengan filter. Pilih SEMUA atau cek kompatibilitas game/loader.", color = Color(0xFFFFD08A), fontSize = 8.5.sp)
             visibleVersions.forEach { release ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF25272B)).padding(8.dp)) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF241D13)).padding(8.dp)) {
                     Text(release.name.ifBlank { release.versionNumber }, color = TX, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text(
                         listOf(
@@ -1488,7 +1488,7 @@ private fun RemoteSourceImage(url: String, modifier: Modifier = Modifier, fallba
         Image(bitmap!!.asImageBitmap(), contentDescription = fallbackText, modifier = modifier,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
     } else {
-        Box(modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF353A43)), contentAlignment = Alignment.Center) {
+        Box(modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF302719)), contentAlignment = Alignment.Center) {
             Text(fallbackText.take(2).uppercase(), color = Color.White, fontWeight = FontWeight.Black, fontSize = 9.sp)
         }
     }
@@ -1529,7 +1529,7 @@ private fun MlbbTools(profile: GameProfile) {
         Text("Masukkan nama hero. Pencarian panduan dibuka dengan kata kunci patch terbaru supaya item build dan emblem tidak memakai data patch lama.", color = DIM, fontSize = 10.sp)
         OutlinedTextField(value = hero, onValueChange = { hero = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Nama hero MLBB") }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TX, unfocusedTextColor = TX,
-                focusedBorderColor = SILVER, unfocusedBorderColor = Color(0xFF55585E), focusedLabelColor = SILVER, unfocusedLabelColor = DIM))
+                focusedBorderColor = SILVER, unfocusedBorderColor = Color(0xFF705632), focusedLabelColor = SILVER, unfocusedLabelColor = DIM))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             listOf("Semua role", "Tank", "Fighter", "Assassin", "Mage", "Marksman", "Support").forEach { value ->
                 Box(Modifier.weight(1f)) { Tombol(value, role == value) { role = value } }
@@ -1548,7 +1548,7 @@ private fun GenericGameTools(profile: GameProfile) {
     Kartu("BANTUAN UNIVERSAL • ${profile.title.uppercase(Locale.ROOT)}") {
         Text("Game terdeteksi otomatis • $genre. Bantuan mengikuti jenis permainan, bukan hanya menu performa.", color = DIM, fontSize = 11.sp)
         UniversalGameAssistant.tips(profile.title, profile.packageName).forEachIndexed { index, tip ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF25272B)).padding(9.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF241D13)).padding(9.dp)) {
                 Text("${index + 1}", color = SILVER, fontWeight = FontWeight.Black, fontSize = 12.sp)
                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
                     Text(tip.title, color = TX, fontWeight = FontWeight.Bold, fontSize = 11.sp)
@@ -1587,7 +1587,7 @@ private fun UniversalGameGuidePanel(gameTitle: String, packageName: String, defa
             label = { Text("Panduan, karakter, map, misi, item...") },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = TX, unfocusedTextColor = TX, focusedBorderColor = SILVER,
-                unfocusedBorderColor = Color(0xFF55585E), focusedLabelColor = SILVER,
+                unfocusedBorderColor = Color(0xFF705632), focusedLabelColor = SILVER,
                 unfocusedLabelColor = DIM, cursorColor = SILVER
             )
         )
@@ -1610,7 +1610,7 @@ private fun UniversalGameGuidePanel(gameTitle: String, packageName: String, defa
         }
         Text(status, color = DIM, fontSize = 9.sp)
         entries.forEach { entry ->
-            Row(Modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF25272B)).padding(8.dp),
+            Row(Modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF241D13)).padding(8.dp),
                 verticalAlignment = Alignment.Top) {
                 if (entry.imageUrl.isNotBlank()) {
                     RemoteGuideImage(entry.imageUrl, Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)), entry.title)
@@ -1673,7 +1673,7 @@ private fun RemoteGuideImage(url: String, modifier: Modifier = Modifier, label: 
         Image(bitmap!!.asImageBitmap(), contentDescription = label, modifier = modifier,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
     } else {
-        Box(modifier.background(Color(0xFF353A43)), contentAlignment = Alignment.Center) {
+        Box(modifier.background(Color(0xFF302719)), contentAlignment = Alignment.Center) {
             Text(label.take(2).uppercase(), color = Color.White, fontWeight = FontWeight.Black, fontSize = 9.sp)
         }
     }

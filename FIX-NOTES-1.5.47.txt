@@ -1,0 +1,38 @@
+KOSMIK TURBOX 1.5.47 — REAL TOUCH INPUT / MACRO ACCESS REPAIR
+
+USER-REPORTED FAILURES ADDRESSED
+- Macro, Macro Bantu, floating M pads, and PC KEY did not reliably execute from the previous build.
+
+ACCESS / LAUNCH FIXES
+- Removed the app-wide diamond-balance gate that prevented signed-in accounts below the threshold from entering the main UI.
+- Removed the floating overlay service's diamond-balance gate; authentication is still required.
+- Removed the Macro Advanced diamond feature gate. Macro and Macro Bantu remain available after sign-in.
+- Touch macro runner now checks for an empty slot before asking for engine permissions and gives distinct status when Accessibility is enabled but the service is disconnected.
+- PC CODE preflight failure falls back to the TOUCH sequence in the same slot when a touch sequence exists.
+
+REAL TOUCH INPUT PATH
+- TAP uses AccessibilityService.dispatchGesture as a one-shot down/up stroke.
+- SWIPE uses one continuous down -> move -> up path.
+- DRAG has a dedicated API and uses a continuous down -> move -> up path.
+- Added TOUCH DRAG mode to PC KEYS floating mappings and USB/Bluetooth physical-key mappings.
+- DRAG mapping stores start/end coordinates and duration per control.
+- Macro Pads show live Touch Engine connection state and can run TAP/DRAG test gestures.
+- Floating M pads retain a package target and are visible only for that game, or GLOBAL when explicitly chosen.
+
+PC KEY SCOPE
+- PC KEY emits keyboard events through Shizuku InputManager injection.
+- The existing mode preference key is retained for backward compatibility, but the UI now labels it PC KEY MODE.
+- This is not an official integration/API connection to a third-party Mobilador/keymapper app. Shizuku permission and game keyboard support are required.
+- When PC KEY is unavailable and a touch sequence exists in the same slot, the touch sequence is attempted as fallback.
+
+DISPLAY SAFETY
+- No DPI, display density, screen resolution, wm size, or wm density commands are used or changed by this macro update.
+- Macro automates input gestures; it does not increase FPS or directly change the game's rendering pipeline.
+
+VERSION
+- versionCode 52
+- versionName 1.5.47
+
+VALIDATION
+- Static source checks and Kotlin parser pass (the standalone compiler reports unresolved Android/Compose symbols because Android SDK and project dependencies are unavailable here).
+- Full Gradle APK build and on-device Accessibility/gesture/keyboard testing still required.

@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
  * ketuk = jalan / berhenti, tahan lama = racik lagi. Memakai runner [Macro] yang sama dengan menu Makro.
  */
 class MacroPads(private val ctx: Context, private val wm: WindowManager) {
-    private class Pad(val slot: Int, var fx: Int, var fy: Int, var edit: Boolean, var color: Int)
+    private class Pad(val slot: Int, var fx: Int, var fy: Int, var edit: Boolean, var color: Int, var targetPackage: String = "")
 
     private val h = Handler(Looper.getMainLooper())
     private val pads = ArrayList<Pad>()
@@ -48,6 +48,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
     private var countLabel: TextView? = null
     private var pcStepList: LinearLayout? = null
     private var pcCountLabel: TextView? = null
+    private var touchStatusLabel: TextView? = null
     private var lastW = 0
     private var lastH = 0
 
@@ -55,10 +56,10 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
         const val KEY = "mpads_v1"
         const val MAX_STEPS = 120
         val COLORS = listOf(
-            0xFFFF344B.toInt() to 0xFF8D1020.toInt(),
-            0xFFE6E8EC.toInt() to 0xFF7F858E.toInt(),
-            0xFF38C8FF.toInt() to 0xFF0A5A86.toInt(),
-            0xFFFFB02E.toInt() to 0xFF9A5A00.toInt(),
+            0xFFFFD98B.toInt() to 0xFF8B5A21.toInt(),
+            0xFFE6B45B.toInt() to 0xFF704319.toInt(),
+            0xFFF3E4C4.toInt() to 0xFF80633A.toInt(),
+            0xFFFFB64A.toInt() to 0xFF8F571B.toInt(),
             0xFF38E08A.toInt() to 0xFF0F6B3C.toInt()
         )
         val LOOPS = listOf(1, 3, 5, 10, 0)
@@ -67,6 +68,23 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
     private fun dp(v: Int) = (v * ctx.resources.displayMetrics.density).roundToInt()
     private fun toast(s: String) { try { Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show() } catch (_: Throwable) {} }
     private fun prefs() = Engine.prefs(ctx)
+
+    /** Foreground game wins; the selected game in the Game tab is the manual fallback. */
+    private fun currentGamePackage(): String {
+        val active = TouchControlAccessibilityService.activePackage.trim()
+        if (active.isNotBlank() && active != ctx.packageName &&
+            active != "com.android.systemui" && active != "com.android.settings") return active
+        val selected = Engine.pkg(ctx).trim()
+        return selected.takeIf { it.isNotBlank() && it != ctx.packageName }.orEmpty()
+    }
+
+    private fun isVisibleForGame(p: Pad): Boolean {
+        if (p.targetPackage.isBlank()) return true
+        return currentGamePackage().equals(p.targetPackage, ignoreCase = true)
+    }
+
+    private fun targetSummary(p: Pad): String =
+        if (p.targetPackage.isBlank()) "GLOBAL • semua aplikasi" else "GAME • ${p.targetPackage}"
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -128,7 +146,8 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             ?: (1..3).firstOrNull { it !in used && !Macro.hasSteps(ctx, it) }
         if (slot == null) { toast("Slot makro penuh (${Macro.MAX_SLOT}) • hapus tombol lama dulu"); return false }
         val n = pads.size
-        val pad = Pad(slot, (840 - (n % 5) * 110).coerceAtLeast(60), (260 + (n / 5) * 170).coerceAtMost(800), true, n % COLORS.size)
+        val target = currentGamePackage()
+        val pad = Pad(slot, (840 - (n % 5) * 110).coerceAtLeast(60), (260 + (n / 5) * 170).coerceAtMost(800), true, n % COLORS.size, target)
         pads.add(pad)
         save()
         if (!userVisible) { userVisible = true; prefs().edit().putBoolean("mpads_visible", true).apply() }
@@ -148,14 +167,15 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
                 val a = it.split(",")
                 val slot = a[0].toInt().coerceIn(1, Macro.MAX_SLOT)
                 if (pads.none { p -> p.slot == slot }) {
-                    pads.add(Pad(slot, a[1].toInt().coerceIn(0, 1000), a[2].toInt().coerceIn(0, 1000), a[3] == "1", a[4].toInt().coerceIn(0, COLORS.lastIndex)))
+                    val target = a.getOrNull(5)?.take(180).orEmpty()
+                    pads.add(Pad(slot, a[1].toInt().coerceIn(0, 1000), a[2].toInt().coerceIn(0, 1000), a[3] == "1", a[4].toInt().coerceIn(0, COLORS.lastIndex), target))
                 }
             } catch (_: Exception) {}
         }
     }
 
     private fun save() {
-        prefs().edit().putString(KEY, pads.joinToString(";") { "${it.slot},${it.fx},${it.fy},${if (it.edit) 1 else 0},${it.color}" }).apply()
+        prefs().edit().putString(KEY, pads.joinToString(";") { "${it.slot},${it.fx},${it.fy},${if (it.edit) 1 else 0},${it.color},${it.targetPackage}" }).apply()
     }
 
     // ---------------------------------------------------------------- pad views
@@ -169,13 +189,26 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
     }
 
     private fun applyVisibility() {
-        val v = if (hidden || !userVisible) View.GONE else View.VISIBLE
-        views.values.forEach { it.visibility = v }
+        pads.forEach { p ->
+            val visible = !hidden && userVisible && isVisibleForGame(p)
+            views[p.slot]?.visibility = if (visible) View.VISIBLE else View.GONE
+        }
         if (pickerView == null) editorView?.visibility = if (hidden) View.GONE else View.VISIBLE
     }
 
     private fun refresh() {
         pads.forEach { p -> views[p.slot]?.let { skin(p, it) } }
+        val connected = TouchControlAccessibilityService.current != null
+        val enabled = TouchControlAccessibilityService.isEnabled(ctx)
+        touchStatusLabel?.apply {
+            text = when {
+                connected -> "TOUCH ENGINE • TERHUBUNG ✓ • TAP/SWIPE/DRAG SIAP"
+                enabled -> "TOUCH ENGINE • AKTIF DI SETELAN, BELUM TERSAMBUNG"
+                else -> "TOUCH ENGINE • NONAKTIF — IZIN AKSESIBILITAS DIPERLUKAN"
+            }
+            setTextColor(if (connected) 0xFF7DE0AD.toInt() else 0xFFFFB36A.toInt())
+        }
+        applyVisibility()
     }
 
     private fun skin(p: Pad, v: TextView) {
@@ -221,7 +254,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             maxLines = 2
             includeFontPadding = false
             elevation = dp(8).toFloat()
-            visibility = if (hidden || !userVisible) View.GONE else View.VISIBLE
+            visibility = if (hidden || !userVisible || !isVisibleForGame(p)) View.GONE else View.VISIBLE
         }
         val lp = padLp(p, size)
         skin(p, v)
@@ -349,7 +382,8 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
         "DOUBLE" -> "2x KLIK"
         "MULTI" -> "MULTI"
         "TAHAN" -> "TAHAN"
-        "GESER" -> "GESER"
+        "GESER" -> "SWIPE"
+        "DRAG" -> "DRAG"
         "SPAM" -> "SPAM"
         "FLICKER" -> "FLICKER"
         else -> "JEDA"
@@ -357,7 +391,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
 
     private fun closeEditor() {
         editorView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
-        editorView = null; stepList = null; countLabel = null; editorSlot = -1
+        editorView = null; stepList = null; countLabel = null; touchStatusLabel = null; editorSlot = -1
     }
 
     private fun closePicker() {
@@ -389,7 +423,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             addView(list)
         }
         val count = TextView(ctx).apply {
-            textSize = 7.4f; setTextColor(0xFF9A9EA6.toInt()); typeface = Fonts.tf(ctx, true)
+            textSize = 7.4f; setTextColor(0xFF9B907E.toInt()); typeface = Fonts.tf(ctx, true)
         }
         countLabel = count
 
@@ -421,8 +455,8 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
         }
 
         val help = TextView(ctx).apply {
-            text = "Tambah blok → pilih titik game. Tekan detail ✎ untuk ubah titik; − / + atur durasi atau jumlah."
-            textSize = 6.7f; setTextColor(0xFF9A9EA6.toInt()); typeface = Fonts.tf(ctx, false)
+            text = "TAP = ketuk layar • SWIPE = sapuan satu jari • DRAG = sentuh-tahan-gerak-lepas. Makro mengirim input sentuh, bukan menaikkan FPS. Titik memakai piksel layar saat ini; tidak mengubah DPI/resolusi."
+            textSize = 6.7f; setTextColor(0xFF9B907E.toInt()); typeface = Fonts.tf(ctx, false)
             setPadding(dp(2), dp(4), dp(2), 0)
         }
 
@@ -433,7 +467,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             setSingleLine(true)
             textSize = 8f
             setTextColor(Color.WHITE)
-            setHintTextColor(0xFF89909B.toInt())
+            setHintTextColor(0xFF91846E.toInt())
             hint = hintText
             setText(value)
             inputType = InputType.TYPE_CLASS_NUMBER or
@@ -442,7 +476,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             gravity = Gravity.CENTER
             setPadding(dp(3), 0, dp(3), 0)
             background = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat(); setColor(0xFF272B33.toInt()); setStroke(dp(1), 0x665B6472)
+                cornerRadius = dp(6).toFloat(); setColor(0xFF21180B.toInt()); setStroke(dp(1), 0x668A642F)
             }
             layoutParams = LinearLayout.LayoutParams(-1, dp(28))
         }
@@ -461,7 +495,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(2); rightMargin = dp(2) }
             addView(TextView(ctx).apply {
-                text = label; textSize = 6.2f; setTextColor(0xFF9A9EA6.toInt())
+                text = label; textSize = 6.2f; setTextColor(0xFF9B907E.toInt())
                 typeface = Fonts.tf(ctx, true); gravity = Gravity.CENTER
             })
             addView(edit)
@@ -480,7 +514,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
                     orientation = LinearLayout.HORIZONTAL
                     layoutParams = LinearLayout.LayoutParams(-1, dp(25)).apply { bottomMargin = dp(3) }
                     names.forEach { name ->
-                        addView(weighted(chip(name, 0xFF394351.toInt(), 6.2f) {
+                        addView(weighted(chip(name, 0xFF5A472A.toInt(), 6.2f) {
                             if (name == "CUSTOM") tuningProfile = "CUSTOM"
                             else setTuningFields(MacroTuningStore.preset(name))
                             tuningToggleRef?.text = "PELICIN ▾ • $tuningProfile"
@@ -498,7 +532,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
                 addView(tuningField("GAP ms", gapField))
                 addView(tuningField("SWIPE ARC %", curveField))
             })
-            addView(chip("SIMPAN SETELAN PELICIN", 0xFF12664F.toInt(), 7f) {
+            addView(chip("SIMPAN SETELAN PELICIN", 0xFF80551F.toInt(), 7f) {
                 val value = MacroTuning(
                     profile = tuningProfile,
                     flickerMs = (flickerField.text?.toString()?.toIntOrNull() ?: 80).coerceIn(0, 3000),
@@ -513,21 +547,84 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(25)).apply { topMargin = dp(3) } })
             addView(TextView(ctx).apply {
                 text = "FLICKER = jeda antar-ketuk • SPEED = pengali durasi • GAP = jeda blok • SWIPE ARC = lengkung jalur (-35 s/d +35). 0 = swipe lurus; lengkung perlu TOUCH ENGINE."
-                textSize = 6.2f; setTextColor(0xFF9A9EA6.toInt()); typeface = Fonts.tf(ctx, false)
+                textSize = 6.2f; setTextColor(0xFF9B907E.toInt()); typeface = Fonts.tf(ctx, false)
                 setPadding(dp(2), dp(3), dp(2), 0); maxLines = 3
             })
         }
-        val tuningToggle = chip("PELICIN ▾ • ${savedTuning.profile}", 0xFF303744.toInt(), 7f) {
+        val tuningToggle = chip("PELICIN ▾ • ${savedTuning.profile}", 0xFF302416.toInt(), 7f) {
             tuningPanel.visibility = if (tuningPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             it.text = if (tuningPanel.visibility == View.VISIBLE) "PELICIN ▴ • ${tuningProfile}" else "PELICIN ▾ • ${tuningProfile}"
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(25)).apply { topMargin = dp(3) } }
         tuningToggleRef = tuningToggle
 
+        val targetLabel = TextView(ctx).apply {
+            text = "TARGET • ${targetSummary(p)}"
+            textSize = 6.8f; setTextColor(0xFFB8C1CC.toInt()); typeface = Fonts.tf(ctx, true)
+            setPadding(dp(2), dp(4), dp(2), dp(2)); maxLines = 2
+        }
+        val targetActions = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(weighted(chip("IKAT GAME AKTIF", 0xFF80551F.toInt(), 6.8f) {
+                val target = currentGamePackage()
+                if (target.isBlank()) {
+                    toast("Game belum terdeteksi • buka game atau pilih game di tab GAME")
+                } else {
+                    p.targetPackage = target
+                    save(); targetLabel.text = "TARGET • ${targetSummary(p)}"
+                    applyVisibility()
+                    toast("M$slot terikat ke $target")
+                }
+            }, dp(25)))
+            addView(weighted(chip("GLOBAL", 0xFF5A472A.toInt(), 6.8f) {
+                p.targetPackage = ""
+                save(); targetLabel.text = "TARGET • ${targetSummary(p)}"
+                applyVisibility()
+                toast("M$slot berlaku global")
+            }, dp(25)))
+        }
+
+        val touchStatus = TextView(ctx).apply {
+            textSize = 6.6f; typeface = Fonts.tf(ctx, true); setPadding(dp(2), dp(4), dp(2), dp(2))
+        }
+        touchStatusLabel = touchStatus
+        refresh()
+        val touchActions = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(weighted(chip("AKTIFKAN", 0xFF5A472A.toInt(), 6.8f) {
+                TouchControlAccessibilityService.openSettings(ctx)
+                toast("Setelan Aksesibilitas: aktifkan Kosmik TurboX Touch Controls")
+            }, dp(25)))
+            addView(weighted(chip("TES TAP", 0xFFB7792E.toInt(), 6.8f) {
+                val service = TouchControlAccessibilityService.current
+                if (service == null) {
+                    TouchControlAccessibilityService.openSettings(ctx)
+                    toast("Aktifkan Touch Engine dahulu, lalu buka editor lagi untuk tes")
+                } else pick(false) { x, y, _, _ ->
+                    kotlin.concurrent.thread(name = "KosmikTouchTapTest") {
+                        val ok = service.tapBlocking(x, y)
+                        h.post { toast(if (ok) "TEST TAP BERHASIL • $x,$y" else "TEST TAP GAGAL • cek Touch Engine") }
+                    }
+                }
+            }, dp(25)))
+            addView(weighted(chip("TES DRAG", 0xFF9B6A2F.toInt(), 6.8f) {
+                val service = TouchControlAccessibilityService.current
+                if (service == null) {
+                    TouchControlAccessibilityService.openSettings(ctx)
+                    toast("Aktifkan Touch Engine dahulu, lalu buka editor lagi untuk tes")
+                } else pick(true) { x, y, x2, y2 ->
+                    kotlin.concurrent.thread(name = "KosmikTouchDragTest") {
+                        val ok = service.dragBlocking(x, y, x2, y2, 550)
+                        h.post { toast(if (ok) "TEST DRAG BERHASIL" else "TEST DRAG GAGAL • cek Touch Engine") }
+                    }
+                }
+            }, dp(25)))
+        }
+
         var armed = false
         val footer = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(-1, -2)
-            addView(weighted(chip("▶ TES", 0xFF168C69.toInt(), 7.4f) {
+            addView(weighted(chip("▶ TES", 0xFFB7792E.toInt(), 7.4f) {
                 closeEditor()
                 h.postDelayed({ pads.firstOrNull { it.slot == slot }?.let { runPad(it) } }, 260)
             }, dp(28)))
@@ -548,7 +645,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
                     h.postDelayed({ armed = false; t.text = "HAPUS" }, 2500)
                 } else removePad(slot)
             }, dp(28)))
-            addView(weighted(chip("✓ OK", 0xFFFF344B.toInt(), 7.4f) {
+            addView(weighted(chip("✓ OK", 0xFFE6B45B.toInt(), 7.4f) {
                 p.edit = false
                 save()
                 closeEditor()
@@ -566,12 +663,17 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             }
             elevation = dp(12).toFloat()
             addView(header)
+            addView(targetLabel)
+            addView(targetActions)
 
             val touchScroll = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(paletteRow(listOf("TAP", "DOUBLE", "MULTI", "TAHAN")))
-                addView(paletteRow(listOf("GESER", "SPAM", "FLICKER", "TUNGGU")))
+                addView(paletteRow(listOf("GESER", "DRAG", "SPAM", "FLICKER")))
+                addView(paletteRow(listOf("TUNGGU")))
                 addView(help)
+                addView(touchStatus)
+                addView(touchActions)
                 addView(tuningToggle)
                 addView(tuningPanel)
                 addView(scroll)
@@ -588,7 +690,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             pcStepList = pcList
             pcScroll.addView(pcList)
             val pcCount = TextView(ctx).apply {
-                textSize = 7f; setTextColor(0xFF9A9EA6.toInt()); typeface = Fonts.tf(ctx, true)
+                textSize = 7f; setTextColor(0xFF9B907E.toInt()); typeface = Fonts.tf(ctx, true)
             }
             pcCountLabel = pcCount
 
@@ -596,44 +698,57 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
                 orientation = LinearLayout.VERTICAL
                 visibility = View.GONE
             }
-            val mobiladorButton = chip(
-                if (prefs().getBoolean("mpad_mobilador_mode", false)) "MOBILADOR • ON" else "MOBILADOR • OFF",
-                if (prefs().getBoolean("mpad_mobilador_mode", false)) 0xFF12664F.toInt() else 0xFF3A414C.toInt(), 7.5f
+            val pcKeyModeButton = chip(
+                if (prefs().getBoolean("mpad_mobilador_mode", false)) "PC KEY MODE • ON" else "PC KEY MODE • OFF",
+                if (prefs().getBoolean("mpad_mobilador_mode", false)) 0xFF80551F.toInt() else 0xFF4A3921.toInt(), 7.5f
             ) { t ->
                 val enabled = !prefs().getBoolean("mpad_mobilador_mode", false)
                 prefs().edit().putBoolean("mpad_mobilador_mode", enabled).apply()
-                t.text = if (enabled) "MOBILADOR • ON" else "MOBILADOR • OFF"
+                t.text = if (enabled) "PC KEY MODE • ON" else "PC KEY MODE • OFF"
                 t.background = GradientDrawable().apply {
                     cornerRadius = dp(7).toFloat()
-                    setColor(if (enabled) 0xFF12664F.toInt() else 0xFF3A414C.toInt())
+                    setColor(if (enabled) 0xFF80551F.toInt() else 0xFF4A3921.toInt())
                     setStroke(dp(1), 0x55FFFFFF)
                 }
             }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(26)).apply { topMargin = dp(4) } }
             val pcHelp = TextView(ctx).apply {
-                text = "PC CODE menjalankan tombol keyboard lewat Shizuku. Contoh: PRESS W, HOLD SHIFT, WAIT 100ms. Cocokkan mapping di aplikasi keymapper; kompatibilitas tiap game dapat berbeda."
-                textSize = 6.6f; setTextColor(0xFF9A9EA6.toInt()); typeface = Fonts.tf(ctx, false)
+                text = "PC KEY mengirim event keyboard melalui Shizuku InputManager. Sakelar ini hanya mengaktifkan runner PC CODE; bukan koneksi API resmi ke aplikasi keymapper pihak ketiga. Shizuku harus diberi izin dan game harus menerima input keyboard. Untuk tap/swipe/drag layar, pilih tab TOUCH dan aktifkan Accessibility Touch Engine."
+                textSize = 6.6f; setTextColor(0xFF9B907E.toInt()); typeface = Fonts.tf(ctx, false)
                 setPadding(dp(2), dp(3), dp(2), dp(2)); maxLines = 4
             }
+            val pcStatus = chip(
+                if (Engine.ready()) "SHIZUKU • SIAP" else "CEK SHIZUKU • OFF",
+                if (Engine.ready()) 0xFF80551F.toInt() else 0xFF5A2730.toInt(), 6.8f
+            ) { t ->
+                val ready = KeyInjector.available()
+                t.text = if (ready) "PC INPUT • SIAP ✓" else "PC INPUT • TIDAK TERSEDIA"
+                t.background = GradientDrawable().apply {
+                    cornerRadius = dp(7).toFloat()
+                    setColor(if (ready) 0xFF80551F.toInt() else 0xFF5A2730.toInt())
+                    setStroke(dp(1), 0x55FFFFFF)
+                }
+                toast(if (ready) "PC KEY siap • Shizuku InputManager terhubung" else "PC KEY tidak siap • jalankan Shizuku dan beri izin Kosmik TurboX")
+            }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(25)).apply { topMargin = dp(3) } }
             val actionSpinner = Spinner(ctx).apply {
                 adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item,
                     listOf("KLIK KEY", "TAHAN KEY", "JEDA"))
                 layoutParams = LinearLayout.LayoutParams(0, dp(34), 1.15f).apply { rightMargin = dp(3) }
             }
             val keyInput = EditText(ctx).apply {
-                setSingleLine(true); textSize = 8f; setTextColor(Color.WHITE); setHintTextColor(0xFF89909B.toInt())
+                setSingleLine(true); textSize = 8f; setTextColor(Color.WHITE); setHintTextColor(0xFF91846E.toInt())
                 hint = "KEY / CTRL+W"; setText("W"); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 setPadding(dp(5), 0, dp(5), 0)
-                background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(0xFF272B33.toInt()); setStroke(dp(1), 0x665B6472) }
+                background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(0xFF21180B.toInt()); setStroke(dp(1), 0x668A642F) }
                 layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(3) }
             }
             val durationInput = EditText(ctx).apply {
-                setSingleLine(true); textSize = 8f; setTextColor(Color.WHITE); setHintTextColor(0xFF89909B.toInt())
+                setSingleLine(true); textSize = 8f; setTextColor(Color.WHITE); setHintTextColor(0xFF91846E.toInt())
                 hint = "ms"; setText("120"); inputType = InputType.TYPE_CLASS_NUMBER
                 gravity = Gravity.CENTER; setPadding(dp(2), 0, dp(2), 0)
-                background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(0xFF272B33.toInt()); setStroke(dp(1), 0x665B6472) }
+                background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(0xFF21180B.toInt()); setStroke(dp(1), 0x668A642F) }
                 layoutParams = LinearLayout.LayoutParams(dp(43), dp(34)).apply { rightMargin = dp(3) }
             }
-            val addPcStep = chip("＋", 0xFF168C69.toInt(), 10f) {
+            val addPcStep = chip("＋", 0xFFB7792E.toInt(), 10f) {
                 val action = when (actionSpinner.selectedItemPosition) {
                     1 -> "HOLD"; 2 -> "WAIT"; else -> "TAP"
                 }
@@ -658,11 +773,12 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             }
             val pcSummary = TextView(ctx).apply {
                 text = "PC CODE tersimpan per tombol M$slot • 120 langkah maksimal • urutan dijalankan dari atas."
-                textSize = 6.5f; setTextColor(0xFF9A9EA6.toInt()); typeface = Fonts.tf(ctx, false)
+                textSize = 6.5f; setTextColor(0xFF9B907E.toInt()); typeface = Fonts.tf(ctx, false)
                 setPadding(dp(2), dp(3), dp(2), 0)
             }
-            pcSection.addView(mobiladorButton)
+            pcSection.addView(pcKeyModeButton)
             pcSection.addView(pcHelp)
+            pcSection.addView(pcStatus)
             pcSection.addView(pcBuilderRow)
             pcSection.addView(pcCount)
             pcSection.addView(pcScroll)
@@ -671,10 +787,10 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             val tabRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
-                addView(weighted(chip("TOUCH", 0xFF168C69.toInt(), 7.5f) {
+                addView(weighted(chip("TOUCH", 0xFFB7792E.toInt(), 7.5f) {
                     touchScroll.visibility = View.VISIBLE; pcSection.visibility = View.GONE
                 }, dp(25)))
-                addView(weighted(chip("PC CODE", 0xFF303744.toInt(), 7.5f) {
+                addView(weighted(chip("PC CODE", 0xFF302416.toInt(), 7.5f) {
                     touchScroll.visibility = View.GONE; pcSection.visibility = View.VISIBLE
                 }, dp(25)))
             }
@@ -718,7 +834,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
         if (Macro.steps.isEmpty()) {
             list.addView(TextView(ctx).apply {
                 text = "Belum ada langkah.\nTekan blok di atas lalu ketuk titik di game."
-                textSize = 9f; setTextColor(0xFF9A9EA6.toInt()); gravity = Gravity.CENTER
+                textSize = 9f; setTextColor(0xFF9B907E.toInt()); gravity = Gravity.CENTER
                 typeface = Fonts.tf(ctx, false)
                 setPadding(dp(8), dp(14), dp(8), dp(14))
             })
@@ -737,7 +853,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
         if (steps.isEmpty()) {
             list.addView(TextView(ctx).apply {
                 text = "// BELUM ADA KODE\n// Tambah KEY / WAIT di atas."
-                textSize = 8f; setTextColor(0xFF9A9EA6.toInt()); typeface = android.graphics.Typeface.MONOSPACE
+                textSize = 8f; setTextColor(0xFF9B907E.toInt()); typeface = android.graphics.Typeface.MONOSPACE
                 setPadding(dp(7), dp(9), dp(7), dp(9))
             })
             return
@@ -749,12 +865,12 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
                 layoutParams = LinearLayout.LayoutParams(-1, dp(27)).apply { bottomMargin = dp(2) }
                 background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(0x332E7D67) }
                 addView(TextView(ctx).apply {
-                    text = "%02d".format(index + 1); textSize = 7f; setTextColor(0xFF8C99A8.toInt())
+                    text = "%02d".format(index + 1); textSize = 7f; setTextColor(0xFFC9B995.toInt())
                     typeface = android.graphics.Typeface.MONOSPACE
                     layoutParams = LinearLayout.LayoutParams(dp(24), -2)
                 })
                 addView(TextView(ctx).apply {
-                    text = PcMacroStore.codeLine(step); textSize = 7f; setTextColor(0xFFE4E8EE.toInt())
+                    text = PcMacroStore.codeLine(step); textSize = 7f; setTextColor(0xFFF0E6D1.toInt())
                     typeface = android.graphics.Typeface.MONOSPACE; maxLines = 1
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 })
@@ -787,7 +903,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             layoutParams = LinearLayout.LayoutParams(-1, dp(29)).apply { bottomMargin = dp(2) }
             background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(0x33FFFFFF) }
             addView(TextView(ctx).apply {
-                text = "${i + 1}"; textSize = 8f; setTextColor(0xFF9A9EA6.toInt()); gravity = Gravity.CENTER
+                text = "${i + 1}"; textSize = 8f; setTextColor(0xFF9B907E.toInt()); gravity = Gravity.CENTER
                 typeface = Fonts.tf(ctx, true)
                 layoutParams = LinearLayout.LayoutParams(dp(18), -2)
             })
@@ -799,13 +915,13 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             })
             addView(TextView(ctx).apply {
                 text = MacroBlocks.detail(s) + if (s.t == "TUNGGU") "" else "  ✎"
-                textSize = 7.6f; setTextColor(0xFFE6E8EC.toInt())
+                textSize = 7.6f; setTextColor(0xFFFFD98B.toInt())
                 typeface = Fonts.tf(ctx, false); maxLines = 2
                 setPadding(dp(5), 0, dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 setOnClickListener {
                     if (i !in Macro.steps.indices || s.t == "TUNGGU") return@setOnClickListener
-                    if (s.t == "GESER") {
+                    if (s.t == "GESER" || s.t == "DRAG") {
                         pick(true) { x, y, x2, y2 ->
                             Macro.steps[i] = Step(s.t, x, y, x2, y2, s.p)
                             Macro.save(ctx); renderSteps(); refresh()
@@ -834,7 +950,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             "SPAM" -> Triple(if (s.p >= 10) 5 else 1, 1, 50)
             "FLICKER" -> Triple(1, 1, 250)
             "TAHAN" -> Triple(100, 100, 8000)
-            "GESER" -> Triple(50, 80, 3000)
+            "GESER", "DRAG" -> Triple(50, 80, 8000)
             "TUNGGU" -> Triple(100, 50, 60000)
             else -> return
         }
@@ -869,8 +985,8 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
                 Macro.steps.add(Step("TUNGGU", 0, 0, 0, 0, def.defaultValue))
                 Macro.save(ctx); renderSteps(); refresh()
             }
-            "GESER" -> pick(true) { x, y, x2, y2 ->
-                Macro.steps.add(Step("GESER", x, y, x2, y2, def.defaultValue))
+            "GESER", "DRAG" -> pick(true) { x, y, x2, y2 ->
+                Macro.steps.add(Step(type, x, y, x2, y2, def.defaultValue))
                 Macro.save(ctx); renderSteps(); refresh()
             }
             else -> pick(false) { x, y, _, _ ->
@@ -891,7 +1007,7 @@ class MacroPads(private val ctx: Context, private val wm: WindowManager) {
             typeface = Fonts.tf(ctx, true)
             setPadding(dp(14), dp(9), dp(14), dp(9))
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat(); setColor(0xEE15191F.toInt()); setStroke(dp(1), 0xFFFF344B.toInt())
+                cornerRadius = dp(12).toFloat(); setColor(0xEE15191F.toInt()); setStroke(dp(1), 0xFFE6B45B.toInt())
             }
         }
         val cancel = chip("BATAL", 0xFF5A1620.toInt(), 9f) {

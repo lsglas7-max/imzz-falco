@@ -4,7 +4,7 @@ import android.view.KeyEvent
 
 /**
  * Jembatan keyboard fisik (USB / Bluetooth / OTG) -> kontrol sentuh PC KEYS.
- * Hanya tombol yang sudah kamu mapping (mode TAP / HOLD / JOYSTICK / SWIPE) yang dicegat.
+ * Hanya tombol yang sudah kamu mapping (mode TAP / HOLD / JOYSTICK / SWIPE / DRAG) yang dicegat.
  * Mode KEYBOARD EVENT tidak dicegat karena keyboard fisik sudah langsung dibaca game.
  * Tombol lain, dan semua app di luar target, tetap lewat normal.
  *
@@ -47,7 +47,7 @@ class PhysicalKeyBridge(private val service: TouchControlAccessibilityService) {
                 p.getOrNull(5)?.toIntOrNull() ?: 0, p.getOrNull(6)?.toIntOrNull() ?: 0,
                 p.getOrNull(7)?.toIntOrNull() ?: 650, p.getOrNull(8).orEmpty()
             )
-        }.filter { it.mode in setOf("TAP", "HOLD", "JOYSTICK", "SWIPE") && (it.x > 0 || it.y > 0) }.toList()
+        }.filter { it.mode in setOf("TAP", "HOLD", "JOYSTICK", "SWIPE", "DRAG") && (it.x > 0 || it.y > 0) }.toList()
         return cache
     }
 
@@ -109,6 +109,7 @@ class PhysicalKeyBridge(private val service: TouchControlAccessibilityService) {
         when (m.mode) {
             "TAP" -> service.tap(m.x, m.y)
             "SWIPE" -> service.swipe(m.x, m.y, m.x2, m.y2, m.duration)
+            "DRAG" -> service.drag(m.x, m.y, m.x2, m.y2, m.duration)
             else -> { // HOLD dan JOYSTICK kustom: ditahan selama tombol fisik ditekan
                 holds.remove(code)?.let { service.endHold(it) }
                 val id = "phys_${code}_${++seq}"

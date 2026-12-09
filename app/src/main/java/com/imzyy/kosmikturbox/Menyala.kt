@@ -254,18 +254,18 @@ fun MenyalaPage() {
                     })
                 }
                 when (stage) {
-                    1 -> Text("﹏", color = Color(0xFF9BE8FF), fontSize = 28.sp,
+                    1 -> Text("﹏", color = Color(0xFFFFE4A6), fontSize = 28.sp,
                         modifier = Modifier.align(Alignment.BottomCenter).offset(y = (-12f * eruption).dp))
-                    2 -> Text("✧  ·  ✧", color = Color(0xFFFFB15A), fontSize = 17.sp,
+                    2 -> Text("✧  ·  ✧", color = Color(0xFFE6B45B), fontSize = 17.sp,
                         modifier = Modifier.align(Alignment.TopCenter).offset(y = (10f * (1f - eruption)).dp))
                     3 -> {
-                        Text("✦", color = Color(0xFFFFC078), fontSize = 20.sp,
+                        Text("✦", color = Color(0xFFFFD98B), fontSize = 20.sp,
                             modifier = Modifier.align(Alignment.TopStart).padding(start = 62.dp, top = 18.dp)
                                 .graphicsLayer { translationY = -22f * eruption; scaleX = 0.7f + eruption * 0.6f; scaleY = 0.7f + eruption * 0.6f })
-                        Text("✹", color = Color(0xFFFF8D4D), fontSize = 24.sp,
+                        Text("✹", color = Color(0xFFB7792E), fontSize = 24.sp,
                             modifier = Modifier.align(Alignment.TopEnd).padding(end = 58.dp, top = 14.dp)
                                 .graphicsLayer { translationY = -28f * eruption; rotationZ = 40f * eruption; scaleX = eruption; scaleY = eruption })
-                        Text("✧", color = Color(0xFFFFD59C), fontSize = 18.sp,
+                        Text("✧", color = Color(0xFFFFE5B2), fontSize = 18.sp,
                             modifier = Modifier.align(Alignment.BottomStart).padding(start = 75.dp, bottom = 16.dp)
                                 .graphicsLayer { translationY = 20f * eruption; alpha = 1f - eruption * 0.35f })
                     }
@@ -280,7 +280,7 @@ fun MenyalaPage() {
             }
             Box(Modifier.fillMaxWidth().height(9.dp).background(Color(0xFF303239), CircleShape)) {
                 Box(Modifier.fillMaxWidth((visualMinutes / 30f).coerceIn(0f, 1f)).fillMaxHeight()
-                    .background(Color(0xFFE6E8EC), CircleShape))
+                    .background(Color(0xFFE6B45B), CircleShape))
             }
             Text("Total main hari ini: ${formatPlayTime(snapshot.todayMillis)}", color = DIM, fontSize = 9.sp)
             Text("Progress evolusi: ${formatPlayTime(snapshot.evolutionMillis)} • naik sedikit demi sedikit, maksimal 30 menit kredit sehari. Total riwayat tetap dicatat; tidak ada streak atau penalti kalau lu istirahat.", color = DIM, fontSize = 9.sp)

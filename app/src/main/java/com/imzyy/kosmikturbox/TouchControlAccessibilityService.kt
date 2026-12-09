@@ -149,6 +149,10 @@ class TouchControlAccessibilityService : AccessibilityService() {
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean =
         enqueue(OneShot(x1, y1, x2, y2, durationMs.coerceIn(80, 8_000).toLong()))
 
+    /** Queues a real DRAG touch (ACTION_DOWN -> MOVE -> ACTION_UP) without blocking the accessibility thread. */
+    fun drag(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean =
+        enqueue(OneShot(x1, y1, x2, y2, durationMs.coerceIn(120, 8_000).toLong()))
+
     private fun addHeldTouchOnMain(id: String, x1: Int, y1: Int, x2: Int, y2: Int): Boolean {
         if (id.isBlank() || (wantedHeld.size >= MAX_HELD && !wantedHeld.containsKey(id))) return false
         wantedHeld[id] = HeldTouch(id, x1, y1, x2, y2)
@@ -260,6 +264,15 @@ class TouchControlAccessibilityService : AccessibilityService() {
         curvePercent: Int = 0, timeoutMs: Long = 10_000
     ): Boolean = enqueueBlocking(
         OneShot(x1, y1, x2, y2, durationMs.coerceIn(80, 8_000).toLong(), curvePercent.coerceIn(-35, 35)),
+        timeoutMs
+    )
+
+    /** Real touchscreen drag: ACTION_DOWN at start, MOVE along the path, ACTION_UP at end. */
+    fun dragBlocking(
+        x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int,
+        curvePercent: Int = 0, timeoutMs: Long = 12_000
+    ): Boolean = enqueueBlocking(
+        OneShot(x1, y1, x2, y2, durationMs.coerceIn(120, 8_000).toLong(), curvePercent.coerceIn(-35, 35)),
         timeoutMs
     )
 
