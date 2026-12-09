@@ -2647,11 +2647,9 @@ class FloatingService : Service() {
     }
 
     private fun buildUi() {
-        if (!isWideNow() && Engine.prefs(this).getBoolean("floating_cinematic_portrait", true)) {
-            builtWide = false
-            buildPortraitCinematicUi()
-            return
-        }
+        // v1.5.54: Portrait now uses the complete native in-game drawer.
+        // The old cinematic mini-HUD sent Macro/Music/Tools back to MainActivity.
+        Engine.prefs(this).edit().putBoolean("floating_cinematic_portrait", false).apply()
         val me = this
         fun screen() = wm.currentWindowMetrics.bounds
         val density = resources.displayMetrics.density
@@ -2780,7 +2778,7 @@ class FloatingService : Service() {
                 cell("rot", "Rotasi", true) {
                     Engine.run("Kunci rotasi", "settings put system accelerometer_rotation ${if (it) 0 else 1}") },
                 cell("shot", "Shot", false) { shot() },
-                cell("app", "Buka", false) { startActivity(Intent(me, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                cell("openfiles", "File", false) { openFiles() },
                 cell("monitor", "Monitor", true) { showMonitor(it) }))
             addView(row(
                 cell("auto", "Auto FPS", true) { FramePacer.setEnabled(me, it) }))
@@ -2976,14 +2974,10 @@ class FloatingService : Service() {
                 }
                 finishPanelEditing(assistantDownloadUrl)
             })
-            val fileCenterButton = assistantAction("FILE CENTER", {
-                try {
-                    startActivity(Intent(me, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        putExtra("tab", 6)
-                        putExtra("tools_section", "files")
-                    })
-                } catch (t: Throwable) { assistantStatus.text = "File Center gagal dibuka: ${t.message}" }
+            val fileCenterButton = assistantAction("FILE PICKER", {
+                // Android owns the document picker; no Game Turbo Activity is launched.
+                openFiles()
+                assistantStatus.text = "Pemilih berkas Android dibuka."
             })
             val assistantResourceQuery = assistantField("Minecraft Java: mod, shader, pack...")
             val assistantResourceType = Spinner(me).apply {
@@ -4525,6 +4519,294 @@ class FloatingService : Service() {
         styleMenyalaPeriods()
         refreshMenyalaData()
 
+        // IMZZ MUSICX — native overlay controls: search, preview, lyrics and playlist.
+        KtxMusicPlayer.initialize(me)
+        inner.addView(anchoredSection("musicx", "IMZZ MUSICX • CASSETTE / MUSIC DECK"))
+        val musicCard = LinearLayout(me).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = grad(13, 0x33251A0D, 0xEE0B0906.toInt()).apply { setStroke(dp(1), 0x887C592C.toInt()) }
+        }
+        val musicReels = LinearLayout(me).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(3))
+        }
+        val musicReelLeft = txt("◉", 22f, GOLD, true).apply { gravity = Gravity.CENTER }
+        val musicReelRight = txt("◉", 22f, GOLD, true).apply { gravity = Gravity.CENTER }
+        val musicTapeLabel = txt("IMZZ\nMUSICX", 8f, LIGHT, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), 0, dp(10), 0)
+        }
+        musicReels.addView(musicReelLeft, LinearLayout.LayoutParams(dp(48), dp(42)))
+        musicReels.addView(musicTapeLabel, LinearLayout.LayoutParams(0, dp(42), 1f))
+        musicReels.addView(musicReelRight, LinearLayout.LayoutParams(dp(48), dp(42)))
+        val musicSpinLeft = ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 2100L; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+            addUpdateListener { musicReelLeft.rotation = it.animatedValue as Float }
+        }
+        val musicSpinRight = ValueAnimator.ofFloat(360f, 0f).apply {
+            duration = 2100L; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+            addUpdateListener { musicReelRight.rotation = it.animatedValue as Float }
+        }
+        val musicNowTitle = txt("BELUM ADA LAGU DIPILIH", 8.5f, GOLD, true).apply { maxLines = 1 }
+        val musicNowArtist = txt("Cari lagu SoundCloud dari floating window", 7f, DIM).apply { maxLines = 1 }
+        val musicTime = txt("0:00 / 0:00", 7f, LIGHT, true)
+        val musicLyricLine = txt("Lirik lagu aktif akan tampil di sini.", 8f, LIGHT, true).apply {
+            maxLines = 2; setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = grad(8, 0x33271C0E, 0x22100C07)
+        }
+        val musicStatus = txt("IMZZ MUSICX siap • cari, putar, simpan, dan cari lirik.", 6.8f, DIM).apply { maxLines = 2 }
+        val musicQuery = EditText(me).apply {
+            hint = "Judul lagu atau artis"
+            setSingleLine(true)
+            textSize = 9f
+            setTextColor(LIGHT)
+            setHintTextColor(DIM)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            background = grad(8, 0x33251B0E, 0x22100C07).apply { setStroke(dp(1), 0x665C4628) }
+            setPadding(dp(8), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(4); bottomMargin = dp(4) }
+            setOnTouchListener { _, event -> if (event.action == MotionEvent.ACTION_DOWN) panelInputFocus(true); false }
+        }
+        val musicSearchResults = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL }
+        val musicLyricsResults = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL }
+        val musicPlaylistRows = LinearLayout(me).apply { orientation = LinearLayout.VERTICAL }
+
+        fun musicAction(label: String, action: () -> Unit): TextView = txt(label, 6.8f, GOLD, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = grad(7, 0x33291D0D, 0x22110C07).apply { setStroke(dp(1), 0x775C4628) }
+            isClickable = true
+            setOnClickListener { pop(); action() }
+        }
+        fun musicTimeLabel(ms: Int): String {
+            val seconds = ms.coerceAtLeast(0) / 1000
+            return String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60)
+        }
+        fun musicLrcLine(raw: String, atMs: Int): String {
+            if (raw.isBlank()) return "Belum ada lirik untuk lagu ini."
+            val pattern = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?](.*)""")
+            val lines = raw.lines().mapNotNull { line ->
+                val match = pattern.find(line.trim()) ?: return@mapNotNull null
+                val fraction = match.groupValues[3].padEnd(3, '0').take(3).toIntOrNull() ?: 0
+                val stamp = (match.groupValues[1].toInt() * 60 + match.groupValues[2].toInt()) * 1000 + fraction
+                stamp to match.groupValues[4].trim()
+            }.sortedBy { it.first }
+            if (lines.isEmpty()) return raw.lines().firstOrNull { it.isNotBlank() } ?: "♪"
+            return lines.lastOrNull { it.first <= atMs }?.second?.ifBlank { "♪" } ?: "♪"
+        }
+        fun addMusicButtonRow(parent: LinearLayout, vararg labelsAndActions: Pair<String, () -> Unit>) {
+            val buttonRow = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            labelsAndActions.forEachIndexed { index, item ->
+                val button = musicAction(item.first, item.second)
+                val params = LinearLayout.LayoutParams(0, dp(29), 1f)
+                if (index > 0) params.leftMargin = dp(4)
+                buttonRow.addView(button, params)
+            }
+            parent.addView(buttonRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3); bottomMargin = dp(3) })
+        }
+        fun renderMusicPlaylist() {
+            musicPlaylistRows.removeAllViews()
+            if (KtxMusicPlayer.tracks.isEmpty()) {
+                musicPlaylistRows.addView(txt("Playlist masih kosong. Cari lagu lalu tekan + PLAYLIST.", 6.8f, DIM).apply {
+                    setPadding(dp(2), dp(5), dp(2), dp(5))
+                })
+                return
+            }
+            KtxMusicPlayer.tracks.forEachIndexed { index, track ->
+                val itemRow = LinearLayout(me).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), dp(3), dp(2), dp(3))
+                    background = if (index == KtxMusicPlayer.currentIndex) grad(7, 0x55452D10, 0x22201308) else grad(7, 0x221D1810, 0x110A0907)
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+                }
+                val info = LinearLayout(me).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(3), dp(2), dp(3), dp(2))
+                    addView(txt(track.title, 7f, LIGHT, true).apply { maxLines = 1 })
+                    addView(txt(track.artist + if (track.playable) "" else " • SOURCE ONLY", 6f, DIM).apply { maxLines = 1 })
+                    setOnClickListener {
+                        if (track.playable) {
+                            KtxMusicPlayer.play(index)
+                            musicStatus.text = "Memutar ${track.title}."
+                        } else musicStatus.text = "Preview tidak tersedia untuk lagu ini."
+                    }
+                }
+                itemRow.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+                val play = musicAction(if (track.playable) "PLAY" else "OPEN") {
+                    if (track.playable) {
+                        KtxMusicPlayer.play(index)
+                        musicStatus.text = "Memutar ${track.title}."
+                    } else if (track.sourceUrl.isNotBlank()) {
+                        try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(track.sourceUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        catch (_: Throwable) { musicStatus.text = "Sumber lagu tidak bisa dibuka." }
+                    } else musicStatus.text = "Sumber lagu tidak tersedia."
+                }
+                itemRow.addView(play, LinearLayout.LayoutParams(dp(38), dp(27)).apply { leftMargin = dp(2) })
+                val remove = txt("×", 13f, DIM, true).apply {
+                    gravity = Gravity.CENTER
+                    setOnClickListener { KtxMusicPlayer.remove(index); renderMusicPlaylist(); musicStatus.text = "Track dihapus dari playlist." }
+                }
+                itemRow.addView(remove, LinearLayout.LayoutParams(dp(24), dp(27)))
+                musicPlaylistRows.addView(itemRow)
+            }
+        }
+        fun saveMusicHit(hit: RanzSoundCloudHit, playNow: Boolean) {
+            val index = KtxMusicPlayer.addRemoteResult(hit.previewUrl, hit.sourceUrl, hit.title, hit.artist)
+            if (index < 0) {
+                musicStatus.text = "Lagu tidak bisa disimpan dari hasil ini."
+            } else if (playNow && hit.previewUrl != null) {
+                KtxMusicPlayer.play(index)
+                musicStatus.text = "Memutar preview • ${hit.title}"
+            } else if (hit.previewUrl == null) {
+                musicStatus.text = "Lagu disimpan • preview tidak tersedia."
+            } else {
+                musicStatus.text = "${hit.title} ditambahkan ke playlist."
+            }
+            renderMusicPlaylist()
+        }
+
+        val musicPlayerButtons = LinearLayout(me).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        listOf(
+            musicAction("PREV") { KtxMusicPlayer.previous(); musicStatus.text = "Track sebelumnya." },
+            musicAction("PLAY / PAUSE") { KtxMusicPlayer.toggle(); musicStatus.text = "Kontrol pemutar diperbarui." },
+            musicAction("NEXT") { KtxMusicPlayer.next(); musicStatus.text = "Track berikutnya." }
+        ).forEachIndexed { index, button ->
+            val params = LinearLayout.LayoutParams(0, dp(30), 1f)
+            if (index > 0) params.leftMargin = dp(4)
+            musicPlayerButtons.addView(button, params)
+        }
+        val musicSearchButton = musicAction("CARI SOUNDCLOUD") {
+            val query = musicQuery.text.toString().trim()
+            if (query.isBlank()) {
+                musicStatus.text = "Masukkan judul lagu atau artis."
+            } else {
+                musicSearchResults.removeAllViews()
+                musicStatus.text = "Sedang mencari musik..."
+                RanzzajaahMusicApi.searchSoundCloud(query) { result ->
+                    musicSearchResults.removeAllViews()
+                    result.onSuccess { hits ->
+                        musicStatus.text = if (hits.isEmpty()) "Belum ada hasil musik yang cocok." else "${hits.size} hasil musik ditemukan."
+                        hits.take(7).forEach { hit ->
+                            val hitRow = LinearLayout(me).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(4), dp(3), dp(2), dp(3))
+                                background = grad(7, 0x22271B0C, 0x110A0907)
+                                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+                            }
+                            val details = LinearLayout(me).apply {
+                                orientation = LinearLayout.VERTICAL
+                                addView(txt(hit.title, 6.8f, LIGHT, true).apply { maxLines = 2 })
+                                addView(txt(hit.artist, 5.8f, DIM).apply { maxLines = 1 })
+                                addView(txt(if (hit.previewUrl != null) "PREVIEW READY" else "SOURCE ONLY", 5.5f, GOLD, true))
+                            }
+                            hitRow.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                            hitRow.addView(musicAction(if (hit.previewUrl != null) "PLAY" else "SAVE") { saveMusicHit(hit, hit.previewUrl != null) }, LinearLayout.LayoutParams(dp(38), dp(27)).apply { leftMargin = dp(2) })
+                            hitRow.addView(musicAction("＋") { saveMusicHit(hit, false) }, LinearLayout.LayoutParams(dp(30), dp(27)).apply { leftMargin = dp(2) })
+                            musicSearchResults.addView(hitRow)
+                        }
+                        renderMusicPlaylist()
+                    }.onFailure {
+                        musicStatus.text = "Pencarian musik sedang tidak tersedia. Coba lagi."
+                    }
+                }
+            }
+            finishPanelEditing(musicQuery)
+        }
+        val musicLyricsButton = musicAction("CARI LIRIK") {
+            val query = musicQuery.text.toString().trim()
+            if (query.isBlank()) {
+                musicStatus.text = "Masukkan judul lagu atau artis untuk mencari lirik."
+            } else {
+                musicLyricsResults.removeAllViews()
+                musicStatus.text = "Sedang mencari lirik..."
+                RanzzajaahMusicApi.searchLyrics(query) { result ->
+                    musicLyricsResults.removeAllViews()
+                    result.onSuccess { hits ->
+                        musicStatus.text = if (hits.isEmpty()) "Lirik belum ditemukan untuk kata kunci ini." else "${hits.size} hasil lirik ditemukan."
+                        hits.take(6).forEach { hit ->
+                            val lyricRow = LinearLayout(me).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(4), dp(3), dp(2), dp(3))
+                                background = grad(7, 0x22271B0C, 0x110A0907)
+                                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+                            }
+                            val detail = LinearLayout(me).apply {
+                                orientation = LinearLayout.VERTICAL
+                                addView(txt(hit.title, 6.6f, LIGHT, true).apply { maxLines = 1 })
+                                addView(txt(hit.artist.ifBlank { "Lyrics result" }, 5.8f, DIM).apply { maxLines = 1 })
+                                addView(txt(if (hit.synced) "SYNCED LYRICS" else "PLAIN LYRICS", 5.4f, GOLD, true))
+                            }
+                            lyricRow.addView(detail, LinearLayout.LayoutParams(0, -2, 1f))
+                            lyricRow.addView(musicAction("PAKAI") {
+                                if (KtxMusicPlayer.currentIndex >= 0) {
+                                    KtxMusicPlayer.setLyrics(KtxMusicPlayer.currentIndex, hit.lyrics)
+                                    musicStatus.text = if (hit.synced) "Lirik tersinkron diterapkan ke track aktif." else "Lirik diterapkan • timestamp tidak tersedia."
+                                } else musicStatus.text = "Pilih atau putar lagu dari playlist dahulu."
+                            }, LinearLayout.LayoutParams(dp(48), dp(28)))
+                            musicLyricsResults.addView(lyricRow)
+                        }
+                    }.onFailure {
+                        musicStatus.text = "Pencarian lirik sedang tidak tersedia. Coba lagi."
+                    }
+                }
+            }
+            finishPanelEditing(musicQuery)
+        }
+        musicCard.addView(musicReels)
+        musicCard.addView(musicNowTitle)
+        musicCard.addView(musicNowArtist)
+        musicCard.addView(musicTime)
+        musicCard.addView(musicLyricLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(3) })
+        musicCard.addView(musicPlayerButtons)
+        musicCard.addView(musicQuery)
+        addMusicButtonRow(musicCard, "SOUNDCLOUD" to { musicSearchButton.performClick() }, "LYRICS" to { musicLyricsButton.performClick() })
+        musicCard.addView(musicStatus)
+        musicCard.addView(txt("SEARCH RESULTS", 6.2f, GOLD, true).apply { setPadding(0, dp(4), 0, dp(2)) })
+        musicCard.addView(musicSearchResults)
+        musicCard.addView(musicLyricsResults)
+        musicCard.addView(txt("PLAYLIST / LIBRARY", 6.2f, GOLD, true).apply { setPadding(0, dp(5), 0, dp(2)) })
+        musicCard.addView(musicPlaylistRows)
+        inner.addView(musicCard)
+        fun refreshMusicPlayerState() {
+            val track = KtxMusicPlayer.current()
+            musicNowTitle.text = track?.title ?: "BELUM ADA LAGU DIPILIH"
+            musicNowArtist.text = track?.artist ?: "Cari lagu SoundCloud dari floating window"
+            musicTime.text = "${musicTimeLabel(KtxMusicPlayer.positionMs)} / ${musicTimeLabel(KtxMusicPlayer.durationMs)}"
+            musicLyricLine.text = musicLrcLine(track?.lyrics.orEmpty(), KtxMusicPlayer.positionMs)
+            if (KtxMusicPlayer.playing) {
+                if (!musicSpinLeft.isStarted) musicSpinLeft.start()
+                if (!musicSpinRight.isStarted) musicSpinRight.start()
+            } else {
+                if (musicSpinLeft.isStarted) musicSpinLeft.cancel()
+                if (musicSpinRight.isStarted) musicSpinRight.cancel()
+                musicReelLeft.rotation = 0f; musicReelRight.rotation = 0f
+            }
+        }
+        val musicStateTicker = object : Runnable {
+            override fun run() {
+                if (!musicCard.isAttachedToWindow) return
+                refreshMusicPlayerState()
+                h.postDelayed(this, 450L)
+            }
+        }
+        musicCard.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                h.removeCallbacks(musicStateTicker)
+                h.post(musicStateTicker)
+                renderMusicPlaylist()
+            }
+            override fun onViewDetachedFromWindow(view: View) {
+                h.removeCallbacks(musicStateTicker)
+                musicSpinLeft.cancel(); musicSpinRight.cancel()
+            }
+        })
+        renderMusicPlaylist()
+        refreshMusicPlayerState()
+
         val sc = ScrollView(this).apply {
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = false
@@ -4546,7 +4828,7 @@ class FloatingService : Service() {
             background = grad(12, 0x33292D34, 0x2214161B)
         }
         val cosmicNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(3), dp(2), dp(3), dp(2)) }
-        val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "✧ HELP" to "assistant", "⌖ MOUSE" to "mouse", "⌘ PC KEYS" to "keys", "▤ QUICK" to "floating", "▣ MACRO" to "macro", "✧ BUILDER" to "bantu", "◎ TRIGGER" to "trigger", "🔥 MENYALA" to "menyala")
+        val cosmicNavItems = listOf("✦ TURBO" to "turbo", "◉ TOOLS" to "tools", "✧ HELP" to "assistant", "⌖ MOUSE" to "mouse", "⌘ PC KEYS" to "keys", "▤ QUICK" to "floating", "▣ MACRO" to "macro", "✧ BUILDER" to "bantu", "◎ TRIGGER" to "trigger", "♫ MUSICX" to "musicx", "🔥 MENYALA" to "menyala")
         val cosmicNavViews = LinkedHashMap<String, TextView>()
         var selectedNav = "turbo"
         fun styleCosmicNav() {

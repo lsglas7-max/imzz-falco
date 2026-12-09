@@ -57,7 +57,7 @@ import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private data class KtxTrack(
+internal data class KtxTrack(
     val uri: String,
     val title: String,
     val artist: String,
@@ -67,7 +67,7 @@ private data class KtxTrack(
 )
 
 /** Music playback engine for local files and online previews. */
-private object KtxMusicPlayer {
+internal object KtxMusicPlayer {
     val tracks = mutableStateListOf<KtxTrack>()
     var currentIndex by mutableIntStateOf(-1)
         private set
