@@ -2498,7 +2498,7 @@ class FloatingService : Service() {
         content.addView(metrics)
         val divider = View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x00E6B45B, 0xD9E6B45B, 0x00E6B45B))
+                intArrayOf(0x00E6B45B, 0xD9E6B45B.toInt(), 0x00E6B45B))
             layoutParams = LinearLayout.LayoutParams(dp(2), dp(118)).apply { leftMargin = dp(7); rightMargin = dp(7) }
         }
         content.addView(divider)
