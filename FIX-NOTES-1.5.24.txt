@@ -1,0 +1,40 @@
+KOSMIK TURBOX 1.5.24 - PATCH NOTES
+
+1. FLOAT action
+   - FLOAT explicitly sends OPEN_PANEL, including when the foreground service
+     is already alive. This fixes the case where tapping FLOAT did not reopen
+     an existing collapsed panel.
+   - Floating cards now receive taps across the entire card area, not only the
+     icon. Status and operation messages continue to appear in the panel log.
+
+2. Landscape gaming layout
+   - The overlay is split into a left feature panel and right quick-control
+     panel. The center area is left uncovered so the game remains visible and
+     receives touches there.
+   - The panels use a dark/red ROG-inspired palette and compact side controls.
+
+3. Pixel texture / Grafik Kotak
+   - Level OFF and 1-4 are shared between the main Grafik page and floating
+     panel, stored per selected game, and can be changed from the overlay.
+   - The actual ANGLE texture override depends on the phone GPU, Android build,
+     game renderer and driver support. It cannot be guaranteed on every device.
+   - Applying a level may force-stop the selected game so the graphics driver
+     setting can take effect. Save game progress first.
+
+4. File access
+   - FILE first opens the device's default Files app from the main screen or
+     floating quick controls. If no Files app handles that intent, it falls
+     back to Android's document picker / content picker.
+   - No broad access-to-all-files permission is requested.
+
+DEVICE REQUIREMENTS / PERMISSIONS
+   - Android 11 or newer (project minSdk 30).
+   - Grant "Display over other apps" for the floating panel.
+   - Start Shizuku and grant Kosmik TurboX permission for system-level game
+     optimizations. Touch automation features may also require enabling the
+     app's Accessibility service from Android Settings.
+
+BUILD STATUS
+   - Source structure, Android manifest XML and changed Kotlin syntax were
+     checked. A full Android APK build/device runtime test was not performed
+     in this environment because Android SDK/Gradle tooling is unavailable.

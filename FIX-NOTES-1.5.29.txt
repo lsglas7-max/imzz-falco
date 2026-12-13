@@ -1,0 +1,20 @@
+KOSMIK TURBOX v1.5.29 — BUILD HOTFIX
+
+Fixed GitHub Actions compile error:
+- File: app/src/main/java/com/imzyy/kosmikturbox/FloatingService.kt
+- Location: clipboard paste handler (reported around line 2607)
+- Error: Unresolved reference: Context
+- Change: added `import android.content.Context` so `Context.CLIPBOARD_SERVICE` resolves.
+
+Version metadata:
+- versionCode: 34
+- versionName: 1.5.29
+
+Validation performed in this environment:
+- Confirmed the import exists in FloatingService.kt.
+- Confirmed the clipboard call resolves by explicit Android Context import.
+- ZIP integrity check performed after packaging.
+
+Build status:
+- A full `gradle assembleDebug` was not run here because Android SDK/Gradle are not installed in this environment.
+- Run the GitHub Actions workflow to validate the complete Android build.

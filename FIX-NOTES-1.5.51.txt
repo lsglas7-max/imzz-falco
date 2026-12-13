@@ -1,0 +1,17 @@
+Kosmik TurboX v1.5.51 - Gencipta Music Discovery
+
+- Added SoundCloud search using the user-provided Gencipta search endpoint.
+- Added Apple Music search using the user-provided Gencipta v2 search endpoint.
+- Added source selector, online search field, normalized search result cards, and empty/loading states.
+- Supports preview playback when the result explicitly provides a preview/sample URL.
+- Results without a preview open their official SoundCloud or Apple Music page instead of attempting to extract a full track stream.
+- Remote preview tracks can be added to the existing playlist and played through MediaPlayer.
+- Uses flexible JSON response parsing for common array/envelope and nested Apple Music attributes structures.
+- Hides endpoint addresses, raw response bodies, HTTP status codes, exception details, and stack traces from all Music UI states.
+- Replaced visible LRCLIB/API labels with neutral Music/Lyrics labels; automatic lyrics remains an internal separate feature.
+- Sanitized media playback failure text so a provider URL or technical exception is never shown in the UI.
+- No API key or developer credential is embedded or required by the two user-provided search URLs.
+- Endpoint addresses exist in the compiled application and are not a security secret; this change hides them from the UI, not from APK reverse engineering.
+- Version code 56, version name 1.5.51.
+
+Validation note: ZIP/source integrity and static checks only. Gencipta live responses could not be reached in this build environment, so the exact response schema and on-device playback remain to be verified. No Gradle/Android SDK build or device test was performed here.

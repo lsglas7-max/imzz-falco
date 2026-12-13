@@ -1,0 +1,21 @@
+KOSMIK TURBOX v1.5.39 — PC KEY AUTO PRESETS + MACRO BLOCK BUILDER
+
+PC KEYS
+- Added package/label-based game-family presets for Minecraft Bedrock, Minecraft Java launchers, shooters/battle royale, MOBA/arena, racing, and a universal fallback.
+- PAS-KAN builds a package-scoped preset automatically. Touch-mode controls are positioned by the player over the in-game HUD once, then saved for that game; exact coordinates are not guessed because game HUDs and custom layouts vary.
+- Keyboard mode requires Shizuku and a successful InputManager injection check. Touch mode requires the Kosmik Touch Accessibility service. Save/apply is blocked when the selected input engine is unavailable.
+- KeyInjector now only records a key-down after Android accepts the event, keeps failed key-up state available for RELEASE ALL retry, restores mouse button state on rejected injection, and rolls back partial multi-key chords.
+- Failed InputManager injection is reported as failure; the UI does not claim a fake successful shell-keyevent fallback.
+
+MACRO / MACRO BANTU
+- Added a compact, responsive 3-column block palette for KLIK, DOUBLE, MULTI, TAHAN, GESER, MULTI TEKAN, and JEDA.
+- Added clear per-block help, a loop block, and stacked colored action cards with reorder, duplicate, and delete controls.
+- Added a matching Compose block builder and loop controls to the Bantu page, with individually colored palette buttons and an explicit Save action.
+- Added live Touch Engine / Shizuku readiness labels so the user can see which macro runner is available.
+- Existing Macro step format and runner remain compatible with saved slots.
+
+REQUIREMENTS / LIMITS
+- Real PC key injection requires Shizuku permission and a target game that accepts keyboard/mouse events.
+- Touch mappings and macros require the Kosmik Touch Accessibility service, or Shizuku shell fallback for Macro.
+- Game presets are recommendations based on app package/application label. Touch HUD positions must be aligned by the player once per game/profile.
+- Static source checks only; a full Android assembleDebug and real-device input test are still required.

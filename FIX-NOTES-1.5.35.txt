@@ -1,0 +1,25 @@
+KOSMIK TURBOX v1.5.35 — FIXED OWNER CREDENTIAL + LOCAL PURCHASE GATE
+
+OWNER ACCESS
+- Fixed primary Owner username: ImzyyOwnerX.
+- Owner activation accepts only the project Owner credential verifier embedded as a PBKDF2-HMAC-SHA256 verifier; arbitrary Owner usernames and arbitrary first-use passwords are rejected.
+- Entering the fixed Owner username on the normal login form also routes through Owner verification/activation; the dedicated Owner screen remains available.
+- The Owner information screen displays the purchase explanation and WhatsApp Admin links immediately.
+- A successful activation claims the single Owner profile in this installation's private storage. Reopening the Owner screen requires the same fixed credential.
+- Wrong Owner credentials display the Free User / purchase-access explanation and WhatsApp Admin actions.
+- Owner credential change controls are removed; the project Owner credential is fixed for this build.
+- Existing local Owner profile is migrated once to the fixed verifier without deleting its profile, photo, Diamond balance, or Member accounts.
+- Cloudflare Worker, D1, Wrangler, and workers.dev backend files are removed from this offline source.
+
+IMPORTANT SECURITY LIMITATION
+- This is one Owner per app installation, not one Owner globally across all phones.
+- A separate phone has separate local storage and may claim its own local Owner if someone knows the fixed credential.
+- Because the verifier is shipped inside the APK, a technically skilled recipient may reverse engineer or brute-force the offline credential. This local purchase screen is not tamper-proof licensing and does not provide secure paid access distribution.
+- Do not reuse this password for personal accounts or other services. For real paid licenses with revocation and one-person global ownership, a trusted server or signed activation-code system with a separately held private signing key is required.
+
+PRESERVED
+- Free User registration/login, Member accounts, Diamond, daily/playtime rewards, profile photos, Owner member management, feature shop, Audio Enhancer, FPS OSD, File Center, Tools Pembantu, and floating panel.
+
+VERSION
+- versionName: 1.5.35
+- versionCode: 40

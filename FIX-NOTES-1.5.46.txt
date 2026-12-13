@@ -1,0 +1,24 @@
+KOSMIK TURBOX 1.5.46 — TOUCH ENGINE REPAIR / GAME PROFILES
+
+FIXES
+- Removed local macro execution entitlement checks from Macro Bantu, Macro Pads, and PC CODE runner.
+- Added explicit Android Accessibility settings prompt when neither Touch Engine nor Shizuku shell input is ready.
+- Added in-editor TEST TAP and TEST DRAG actions that use AccessibilityService.dispatchGesture and report the callback result.
+- Added a visible Touch Engine activation action in Macro Bantu.
+- Added package binding for each floating M macro pad; legacy pads remain GLOBAL until bound.
+- Macro pads are hidden unless their bound package is foreground, without changing game display settings.
+- Added DRAG TOUCH as a separate macro step: down -> move path -> up, with adjustable duration and curve.
+- PC CODE runner reports Shizuku InputManager readiness; no false success when the system rejects input injection.
+- No wm size, wm density, DPI, screen-resolution, or scaling commands were added.
+
+IMPORTANT PLATFORM REQUIREMENTS
+- Touch TAP/SWIPE/DRAG requires the user to enable “Kosmik TurboX Touch Controls” in Android Accessibility settings. Android does not allow the app to enable this protected service silently.
+- PC KEY uses Shizuku InputManager injection and requires Shizuku permission; the target game must accept keyboard events. The Mobilador switch only enables this PC CODE path; this source contains no official third-party Mobilador API integration.
+- Gesture execution is bounded by Android AccessibilityService.dispatchGesture and the target game's input handling. It automates touch controls; it does not increase FPS or make rendering faster.
+
+VERSION
+- versionCode 51
+- versionName 1.5.46
+
+VALIDATION
+- Source-level consistency checks and ZIP integrity checks only. Full APK build/device test still requires Android SDK, Gradle, Shizuku, and an enabled Accessibility service on the target phone.

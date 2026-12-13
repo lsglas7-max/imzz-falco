@@ -1,0 +1,7 @@
+Kosmik TurboX v1.5.54 — IMZZ GAME DECK
+- Portrait mode now opens the full native FloatingService drawer, not the four-button mini HUD.
+- Full in-game navigation includes Turbo, Tools, Game Assistant, Mouse, PC Keys, Quick Controls, Macro, Macro Bantu, Trigger, Menyala, and IMZZ MUSICX.
+- IMZZ MUSICX overlay includes SoundCloud search, preview playback, playlist save/remove, lyrics search/apply, playback controls, and animated cassette reels.
+- Floating File shortcuts open the Android document picker instead of MainActivity.
+- No orientation lock, DPI change, or resolution change is applied. Android permission and document-picker screens remain system-owned.
+- Fixed Offset import and ARGB Int literal compile issues.

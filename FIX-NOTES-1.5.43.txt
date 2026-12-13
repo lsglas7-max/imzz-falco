@@ -1,0 +1,24 @@
+KOSMIK TURBOX v1.5.43 — AUTO PROFILE SWITCH
+
+1. AUTO PROFILE PER GAME
+- Game Assistant mendapat kontrol Auto Profile yang terpisah dari Auto Detect.
+- Setelah Usage Access diberikan, mengaktifkan Auto Profile otomatis menjalankan pemantau game jika belum aktif.
+- Ketika game dikenali di foreground, Kosmik membaca mode terakhir yang disimpan untuk package tersebut.
+- Mode diterapkan satu kali per sesi deteksi game saat Shizuku aktif. Jika Shizuku belum siap, profil tetap tersimpan dan pemantau akan mencoba lagi pada putaran berikutnya.
+- Menonaktifkan Auto Profile tidak menghentikan Auto Detect yang mungkin masih dipakai fitur lain.
+
+2. PERBAIKAN TARGET MODE
+- Engine mendapat jalur penerapan mode untuk package eksplisit hasil deteksi tanpa mengganti pilihan game manual pengguna.
+- Manual FPS cap hanya dipakai untuk package yang sama dengan target cap tersimpan; cap game lain tidak terbawa ke game yang baru terdeteksi.
+- Auto Profile tidak mematikan pengaturan battery saver global sebagai bagian dari pergantian profil otomatis.
+
+3. KOMPATIBILITAS DAN BATASAN
+- Deteksi foreground memakai Usage Access Android dan service foreground yang sudah ada.
+- Penerapan mode performa memerlukan Shizuku aktif dan izin yang telah diberikan.
+- Android/OEM dapat membatasi service background; pengguna tetap dapat mematikan pemantau kapan saja.
+- Tidak menambahkan akses kernel, kontrol kipas, atau klaim FPS aktual baru.
+
+4. VERSI
+- Version code: 48
+- Version name: 1.5.43
+- Build APK dan uji perangkat fisik perlu dijalankan di lingkungan Android/Gradle.

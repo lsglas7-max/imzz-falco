@@ -1,0 +1,35 @@
+KOSMIK TURBOX v1.5.31 – SHIZUKU GLOBAL AUDIO ENGINE & FEATURE DIAMOND SHOP
+
+Perbaikan Audio Enhancer:
+- Mengganti jalur utama efek audio dari AudioEffect yang dibuat langsung oleh proses aplikasi ke worker app_process yang diluncurkan lewat Shizuku.
+- Worker mencoba mengelola Equalizer, BassBoost, Virtualizer, dan LoudnessEnhancer pada audio session 0/global output mix.
+- Ditambahkan perintah CHECK yang mencoba probe bernilai netral, mengaktifkan efek sementara, memverifikasi hasControl()/enabled, lalu menonaktifkan dan melepasnya sebelum pengguna dapat membeli kontrol audio Pro terkait.
+- Tombol TERAPKAN hanya menampilkan sukses jika worker mengembalikan APPLIED; efek yang ditolak/kehilangan kontrol dilaporkan sebagai gagal/tidak didukung.
+- Worker tetap hidup selama efek digunakan dan dilepas ketika pengguna menekan MATIKAN EFEK.
+- Preset GAME, MUSIC, VOCAL, BASS, dan HARIAN dipertahankan.
+- Basic Bass/Vocal tersedia untuk Member dengan rentang terbatas; rentang 0–100 dapat dibuka terpisah (Bass Pro 50D, Vocal Pro 40D). Owner memiliki rentang penuh.
+- Output gain dibatasi maksimal +3 dB agar tidak mendorong volume berlebihan.
+- Pembelian audio baru ditahan sampai Shizuku CHECK mengonfirmasi efek terkait memiliki kontrol, agar Diamond tidak terpotong pada perangkat yang langsung menolak efek.
+
+Diamond per fitur (one-time unlock lokal):
+- Audio Bass Pro (rentang 0–100): 50 Diamond.
+- Audio Vocal Pro (rentang 0–100): 40 Diamond.
+- Audio Treble: 35 Diamond.
+- Audio Clarity: 45 Diamond.
+- Audio Spatial/Virtualizer: 70 Diamond.
+- Audio Output Gain: 55 Diamond.
+- Macro Advanced: 120 Diamond.
+- Macro Bantu: 90 Diamond.
+- Owner otomatis mendapat semua fitur.
+- Pembelian Audio Pro versi lama tetap terbaca sebagai akses penuh ke semua kontrol Audio.
+- Tab Macro Advanced dan Macro Bantu menampilkan harga berbeda untuk Member Free; eksekusi Macro Bantu memeriksa hak akses akun juga.
+
+Batasan teknis:
+- AudioEffect pada session 0 adalah API deprecated di Android dan kompatibilitas tetap tergantung izin shell, implementasi AudioFlinger, serta efek/driver OEM. Shizuku bukan jaminan semua perangkat mendukung global insert effects.
+- Worker app_process harus diuji pada perangkat nyata. Bila app_process/APK classpath/AudioFlinger menolak, aplikasi melaporkan kegagalan dan tidak mengaku audio sudah ditingkatkan.
+- Cek dukungan hanya indikator kompatibilitas awal; perubahan kepemilikan kontrol oleh aplikasi audio lain dapat terjadi sebelum penerapan.
+- Harga, pembelian, akun, dan saldo Diamond masih lokal pada perangkat, belum tersinkron lintas HP/server.
+- Build APK penuh perlu diverifikasi melalui Android SDK/Gradle di GitHub Actions.
+
+Versi: 1.5.31
+Version Code: 36

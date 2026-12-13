@@ -1,0 +1,55 @@
+KOSMIK TURBOX 1.5.26 - UNIVERSAL GAME ASSISTANT + FLOATING DOWNLOAD + FILE CENTER
+
+1. UNIVERSAL TOOLS PEMBANTU
+   - Keeps automatic foreground game detection through Android Usage Access.
+   - All detected games receive a game profile, original installed app icon,
+     genre-based coach cards, and in-app guide search.
+   - Added extra guidance profiles for simulation, rhythm, platformer,
+     fighting, horror/survival, and puzzle genres, with a general fallback.
+   - Wiki search tries known game community wikis, then a normalized Fandom
+     wiki hostname based on the detected game title, then Indonesian and
+     English Wikipedia as broad fallbacks.
+   - Results are displayed inside Kosmik; no browser is opened by guide search.
+   - Article snippets are kept short and show the source wiki hostname.
+   - Search blocks unsafe weapon/drug/self-harm topic terms.
+   - A wiki may not exist for every title or may block automated requests;
+     genre tips remain available while article search may return no results.
+
+2. FLOATING WINDOW DOWNLOADS
+   - The floating Tools Pembantu section can search the detected game's wiki
+     and render coach tips without leaving the game.
+   - Direct HTTPS file links can be downloaded from the overlay into the
+     app's File Center folder. The overlay does not automatically launch a
+     website or browser for a download.
+   - Added TEMPEL LINK shortcut to paste a copied HTTPS URL into the overlay.
+   - Minecraft Java resource catalog still searches Modrinth for mods,
+     shaders, resource packs, and modpacks; download progress and completion
+     are displayed inside the floating window.
+   - Non-Minecraft games can use their trusted direct HTTPS download URLs in
+     the same floating download field. The app does not claim to have a
+     universal official download catalog for every game.
+   - Direct downloads require a direct file URL, not a normal article or
+     product page URL. The file extension must be supported.
+   - Downloads are size-limited to 512 MB, restricted to HTTPS, manually
+     validate redirect destinations, and reject DNS-resolved private/local
+     network addresses. This is a basic safety filter, not a malware scan.
+
+3. FILE CENTER UPGRADE
+   - Continues to import multiple local files, search/filter collections,
+     extract supported ZIP-based archives, open/share, copy to a selected
+     folder, and delete files kept inside KosmikFileCenter.
+   - Direct download accepts common archives, Minecraft resource formats,
+     source-code formats, documents, media, and common 3D/model formats.
+   - Added MIME labels and visual tags for audio/video/model resource formats.
+   - Files are not automatically installed into games or executed. Review
+     downloaded source files and only open/import files from sources you trust.
+   - ZIP-based extraction keeps file-count, expanded-size, and path traversal
+     checks. 7z/RAR can be stored but are not extracted by the built-in ZIP
+     extractor.
+
+4. BUILD / TEST STATUS
+   - Version metadata: versionCode 31, versionName 1.5.26.
+   - Android SDK/Gradle build environment is not available in this session.
+     The APK has not been built or runtime-tested on a physical device here.
+   - Re-run the included GitHub Actions APK workflow after pushing the source
+     to check the full Android build and catch dependency/compiler issues.
