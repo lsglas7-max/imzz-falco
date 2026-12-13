@@ -3,8 +3,11 @@ package com.imzyy.softnessreboot
 import android.app.ActivityManager
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.ComponentName
+import android.content.ServiceConnection
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -64,6 +67,61 @@ class MainActivity : ComponentActivity() {
     private var selectedGamePackage by mutableStateOf("")
     private var selectedGameLabel by mutableStateOf("Pilih game / aplikasi")
 
+    // Softness-owned Shizuku UserService in Shizuku's delegated shell-identity process.
+    private var shellService: ISoftnessShellService? = null
+    private var userServiceBindingRequested = false
+
+    private val userServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            shellService = service?.let { ISoftnessShellService.Stub.asInterface(it) }
+            statusText = if (shellService != null) {
+                "Softness shell service aktif melalui Shizuku."
+            } else {
+                userServiceBindingRequested = false
+                "Binder Softness tidak valid. Coba hubungkan ulang Shizuku."
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            shellService = null
+            userServiceBindingRequested = false
+            statusText = "Softness shell service terputus."
+        }
+    }
+
+    private fun createUserServiceArgs(): Shizuku.UserServiceArgs =
+        Shizuku.UserServiceArgs(ComponentName(packageName, SoftnessUserService::class.java.name))
+            .daemon(false)
+            .processNameSuffix("softness")
+            .debuggable(BuildConfig.DEBUG)
+            .version(BuildConfig.VERSION_CODE)
+
+    private fun bindShellService() {
+        if (!Shizuku.pingBinder()) {
+            statusText = "Shizuku binder belum aktif."
+            return
+        }
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            statusText = "Berikan izin Shizuku terlebih dahulu."
+            return
+        }
+        if (shellService != null || userServiceBindingRequested) return
+        if (Shizuku.getVersion() < 10) {
+            statusText = "Shizuku API 10 atau lebih baru diperlukan untuk UserService."
+            return
+        }
+        try {
+            userServiceBindingRequested = true
+            Shizuku.bindUserService(createUserServiceArgs(), userServiceConnection)
+            statusText = "Memulai Softness shell service…"
+        } catch (error: Throwable) {
+            userServiceBindingRequested = false
+            shellService = null
+            statusText = "Gagal memulai UserService: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener { refreshShizukuState() }
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         binderAvailable = false
@@ -75,6 +133,7 @@ class MainActivity : ComponentActivity() {
             if (requestCode == SHIZUKU_REQUEST_CODE) {
                 permissionGranted = grantResult == PackageManager.PERMISSION_GRANTED
                 statusText = if (permissionGranted) "Shizuku terhubung dan diizinkan." else "Izin Shizuku ditolak."
+                if (permissionGranted) mainHandler.post { bindShellService() }
             }
         }
 
@@ -182,6 +241,7 @@ class MainActivity : ComponentActivity() {
         Shizuku.addBinderDeadListener(binderDeadListener)
         Shizuku.addRequestPermissionResultListener(permissionResultListener)
         refreshShizukuState()
+        if (permissionGranted) bindShellService()
         loadGameTargets()
         refreshMemoryMetrics()
         mainHandler.post(metricsRunnable)
@@ -196,6 +256,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         mainHandler.removeCallbacks(metricsRunnable)
+        if (userServiceBindingRequested) {
+            try { Shizuku.unbindUserService(createUserServiceArgs(), userServiceConnection, true) } catch (_: Throwable) { }
+        }
+        userServiceBindingRequested = false
+        shellService = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener) }
             catch (_: Throwable) { }
@@ -310,6 +375,7 @@ class MainActivity : ComponentActivity() {
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                 permissionGranted = true
                 statusText = "Izin Shizuku sudah aktif."
+                bindShellService()
             } else {
                 Shizuku.requestPermission(SHIZUKU_REQUEST_CODE)
                 statusText = "Permintaan izin Shizuku dikirim."
@@ -328,6 +394,12 @@ class MainActivity : ComponentActivity() {
             requestShizukuPermission()
             return
         }
+        val service = shellService
+        if (service == null) {
+            bindShellService()
+            statusText = "Softness shell service sedang disiapkan. Tekan tindakan sekali lagi setelah status terhubung."
+            return
+        }
         if (busy) return
         busy = true
         statusText = "$label…"
@@ -335,18 +407,21 @@ class MainActivity : ComponentActivity() {
             var exitCode = -1
             var output = ""
             try {
-                val process = Shizuku.newProcess(arrayOf("sh", "-c", "$command 2>&1"), null, null)
-                output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-                exitCode = process.waitFor()
+                val response = service.execute(command)
+                val firstLine = response.substringBefore('\n')
+                exitCode = firstLine.removePrefix("EXIT_CODE=").toIntOrNull() ?: -1
+                output = response.substringAfter('\n', response)
             } catch (error: Throwable) {
-                output = "${error.message ?: error.javaClass.simpleName}"
+                output = error.message ?: error.javaClass.simpleName
             }
             val success = exitCode == 0
-            val finalOutput = output.take(6000).ifBlank { if (success) "Perintah selesai tanpa keluaran." else "Tidak ada keluaran." }
+            val finalOutput = output.take(6000).ifBlank {
+                if (success) "Perintah selesai tanpa keluaran." else "Tidak ada keluaran."
+            }
             mainHandler.post {
                 busy = false
                 outputText = finalOutput
-                statusText = if (success) "$label selesai." else "$label gagal (exit $exitCode). Firmware mungkin tidak mendukung."
+                statusText = if (success) "$label selesai." else "$label gagal (exit $exitCode). Periksa UserService dan dukungan firmware."
                 onResult?.invoke(success, finalOutput)
                 val mustRestoreForHeat = pendingThermalRestore || thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
                 pendingThermalRestore = false
@@ -354,7 +429,7 @@ class MainActivity : ComponentActivity() {
                     restoreForThermal()
                 }
             }
-        }.apply { name = "Softness-Control-Command" }.start()
+        }.apply { name = "Softness-Control-UserService" }.start()
     }
 
     private fun restoreForThermal() {
