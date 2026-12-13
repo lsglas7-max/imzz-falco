@@ -1,8 +1,0 @@
-89c7202600308122dea75920cd1902976bcd6879dcdc29dd316252e8e414fec7  ./.github/workflows/build-softness.yml
-c9748cd65810dff55178218fb81b459322beece24c2c19a63f9b4ed13a6fae27  ./INTEGRATE-SOFTNESS.sh
-83a2e725b8b8c1da0ee001665ade8aa835758a361eb9ae2cae882776ac683745  ./SOFTNESS-REBOOT-README.md
-a30b84045eaf1e5a70e3f4c3b9ecfc7d4d4038e755fd4bbe68ceba156afe9e1e  ./TERMUX-PUSH.txt
-66d41109fed3ba7cef40943a767f888351f1b15724b8dfbb38ebbe0bd52770c8  ./VERIFY-SOFTNESS.sh
-ce050ba1af5fda8150c9926164c7fa44053c23af70e42ee2b97183837720cb7d  ./softness/build.gradle.kts
-de649acff1567561a163ad6221ce5cb9d83d70bde09f2bae4506a9e11df31702  ./softness/src/main/AndroidManifest.xml
-7215342994b943da7afae4deab45c0e2b4340a9bd1f26681d52124bb49bfb70c  ./softness/src/main/java/com/imzyy/softnessreboot/MainActivity.kt
