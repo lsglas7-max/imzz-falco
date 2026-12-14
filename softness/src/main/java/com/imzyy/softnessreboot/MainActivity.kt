@@ -33,6 +33,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import rikka.shizuku.Shizuku
 import java.util.Locale
+import android.os.SystemClock
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 private val Ink = Color(0xFF070B14)
 private val Navy = Color(0xFF101A2B)
@@ -54,7 +64,11 @@ private data class GameTarget(
 )
 
 class MainActivity : ComponentActivity() {
-    companion object { private const val SHIZUKU_REQUEST_CODE = 7401 }
+    companion object {
+        private const val SHIZUKU_REQUEST_CODE = 7401
+        private const val PERFORMANCE_PACK_URL = "https://raw.githubusercontent.com/lsglas7-max/imzz-falco/main/softness/patches/Softness-Stable-Performance-Pack-v1.0.0.zip"
+        private const val PERFORMANCE_PACK_SHA256 = "ca020b80e5fcedefaea544c69c8b8e2880ee078071a88f4e9d044c2506c94714"
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var binderAvailable by mutableStateOf(false)
@@ -77,6 +91,13 @@ class MainActivity : ComponentActivity() {
     private var displayHzLabel by mutableStateOf("--")
     private var stableFrameTargetFps by mutableIntStateOf(60)
 
+    // First-run, checksum-verified Performance Pack onboarding.
+    private var showPerformancePackSetup by mutableStateOf(false)
+    private var performancePackReady by mutableStateOf(false)
+    private var packDownloading by mutableStateOf(false)
+    private var packDownloadProgress by mutableIntStateOf(0)
+    private var packDownloadStatus by mutableStateOf("Performance Pack belum diunduh.")
+
     // Softness-owned Shizuku UserService in Shizuku's delegated shell-identity process.
     private var shellService: ISoftnessShellService? = null
     private var userServiceBindingRequested = false
@@ -91,7 +112,10 @@ class MainActivity : ComponentActivity() {
                 "Binder Softness tidak valid. Coba hubungkan ulang Shizuku."
             }
             if (shellService != null) {
-                mainHandler.post { applyPendingPostBootProfileIfReady() }
+                mainHandler.post {
+                    applyPendingPostBootProfileIfReady()
+                    applyScheduledPerformancePackIfReady()
+                }
             }
         }
 
@@ -170,6 +194,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val firstRunPackPrefs = getSharedPreferences("softness_performance_pack", MODE_PRIVATE)
+        performancePackReady = firstRunPackPrefs.getBoolean("downloaded", false)
+        showPerformancePackSetup = !firstRunPackPrefs.getBoolean("setup_complete", false) &&
+            !firstRunPackPrefs.getBoolean("setup_skipped", false)
         refreshMemoryMetrics()
         loadGameTargets()
         refreshDisplayRate()
@@ -182,7 +210,22 @@ class MainActivity : ComponentActivity() {
                 surface = Panel,
                 onSurface = Color.White
             )) {
-                SoftnessDashboard(
+                if (showPerformancePackSetup) {
+                    PerformancePackSetupScreen(
+                        packReady = performancePackReady,
+                        downloading = packDownloading,
+                        progress = packDownloadProgress / 100f,
+                        status = packDownloadStatus,
+                        permissionGranted = permissionGranted && binderAvailable,
+                        busy = busy,
+                        onDownload = ::downloadPerformancePack,
+                        onInstallSchedule = ::installPerformanceSchedule,
+                        onDirectReboot = ::installPackAndReboot,
+                        onConnectShizuku = ::requestShizukuPermission,
+                        onOpenDashboard = ::openDashboardWithoutPack
+                    )
+                } else {
+                    SoftnessDashboard(
                     binderAvailable = binderAvailable,
                     permissionGranted = permissionGranted,
                     statusText = statusText,
@@ -249,7 +292,8 @@ class MainActivity : ComponentActivity() {
                     onApplyDetectedGames = ::applyPerformanceToDetectedGames,
                     onDiagnostics = ::runDiagnostics,
                     onReboot = ::startSoftnessRebootSequence
-                )
+                    )
+                }
             }
         }
     }
@@ -645,6 +689,203 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openDashboardWithoutPack() {
+        showPerformancePackSetup = false
+        statusText = "Dashboard dibuka tanpa Performance Pack. Kamu bisa mengunduhnya dari pembukaan berikutnya."
+    }
+
+    private fun downloadPerformancePack() {
+        if (packDownloading) return
+        packDownloading = true
+        packDownloadProgress = 0
+        packDownloadStatus = "Menghubungkan ke server Softness resmi…"
+        Thread {
+            var connection: HttpURLConnection? = null
+            val tempFile = File(cacheDir, "softness-performance-pack-v1.0.0.zip.part")
+            val finalFile = File(filesDir, "softness-performance-pack-v1.0.0.zip")
+            try {
+                connection = (URL(PERFORMANCE_PACK_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Softness-Reboot/1.9.0")
+                    setRequestProperty("Accept", "application/zip")
+                }
+                connection.connect()
+                val code = connection.responseCode
+                if (code !in 200..299) throw IOException("Server merespons HTTP $code")
+                val contentLength = connection.contentLengthLong
+                if (contentLength > 4L * 1024L * 1024L) {
+                    throw IOException("Ukuran paket melewati batas aman 4 MiB.")
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
+                var total = 0L
+                BufferedInputStream(connection.inputStream).use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            if (total > 4L * 1024L * 1024L) {
+                                throw IOException("Paket terlalu besar; unduhan dihentikan.")
+                            }
+                            digest.update(buffer, 0, count)
+                            output.write(buffer, 0, count)
+                            if (contentLength > 0L) {
+                                val percent = ((total * 100L) / contentLength).toInt().coerceIn(0, 99)
+                                mainHandler.post { packDownloadProgress = percent }
+                            }
+                        }
+                        output.fd.sync()
+                    }
+                }
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualSha.equals(PERFORMANCE_PACK_SHA256, ignoreCase = true)) {
+                    throw SecurityException("SHA-256 tidak cocok. File ditolak agar tidak memasang paket yang berubah.")
+                }
+                if (finalFile.exists()) finalFile.delete()
+                if (!tempFile.renameTo(finalFile)) throw IOException("Tidak dapat menyimpan file paket.")
+                extractAndValidatePerformancePack(finalFile)
+                getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
+                    .putBoolean("downloaded", true)
+                    .putString("pack_version", "1.0.0")
+                    .putString("pack_sha256", actualSha)
+                    .apply()
+                mainHandler.post {
+                    performancePackReady = true
+                    packDownloadProgress = 100
+                    packDownloading = false
+                    packDownloadStatus = "Paket berhasil diunduh, checksum cocok, dan konfigurasi terpasang."
+                    statusText = "Performance Pack 1.0.0 siap dipilih."
+                }
+            } catch (error: Throwable) {
+                tempFile.delete()
+                mainHandler.post {
+                    packDownloading = false
+                    packDownloadStatus = "Unduhan gagal: ${error.message ?: error.javaClass.simpleName}"
+                    statusText = packDownloadStatus
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.apply { name = "Softness-Performance-Pack-Download" }.start()
+    }
+
+    private fun extractAndValidatePerformancePack(archive: File) {
+        val allowedEntries = setOf(
+            "manifest.json",
+            "profiles/stable-performance.json",
+            "catalog/official-updates.json",
+            "README.md"
+        )
+        val extracted = mutableSetOf<String>()
+        val destination = File(filesDir, "softness-performance-pack-v1.0.0")
+        if (destination.exists()) destination.deleteRecursively()
+        if (!destination.mkdirs()) throw IOException("Tidak dapat membuat direktori paket.")
+        var totalUncompressed = 0L
+        ZipInputStream(BufferedInputStream(FileInputStream(archive))).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.isDirectory) {
+                    zip.closeEntry()
+                    continue
+                }
+                if (entry.name !in allowedEntries) throw SecurityException("Entri ZIP tidak diizinkan: ${entry.name}")
+                val target = File(destination, entry.name)
+                val canonicalRoot = destination.canonicalPath + File.separator
+                if (!target.canonicalPath.startsWith(canonicalRoot)) throw SecurityException("Path ZIP tidak aman.")
+                target.parentFile?.mkdirs()
+                FileOutputStream(target).use { output ->
+                    val buffer = ByteArray(4096)
+                    while (true) {
+                        val count = zip.read(buffer)
+                        if (count < 0) break
+                        totalUncompressed += count
+                        if (totalUncompressed > 1_048_576L) throw IOException("Isi paket melewati batas 1 MiB.")
+                        output.write(buffer, 0, count)
+                    }
+                }
+                extracted.add(entry.name)
+                zip.closeEntry()
+            }
+        }
+        if (!extracted.containsAll(allowedEntries)) {
+            throw IOException("Paket tidak lengkap: ${allowedEntries - extracted}")
+        }
+        val manifestText = File(destination, "manifest.json").readText()
+        val profileText = File(destination, "profiles/stable-performance.json").readText()
+        if (!manifestText.contains("\"pack_version\": \"1.0.0\"")) throw IOException("Versi manifest tidak dikenal.")
+        if (!profileText.contains("highest_cap_supported_by_display_and_android_profile")) {
+            throw IOException("Profil performa tidak sesuai skema.")
+        }
+    }
+
+    private fun installPerformanceSchedule() {
+        if (!performancePackReady) {
+            packDownloadStatus = "Unduh dan verifikasi Performance Pack terlebih dahulu."
+            return
+        }
+        getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
+            .putBoolean("setup_complete", true)
+            .putBoolean("scheduled_install_enabled", true)
+            .putLong("scheduled_last_boot_marker", Long.MIN_VALUE)
+            .apply()
+        showPerformancePackSetup = false
+        statusText = "Jadwal profil tersimpan. Softness akan menerapkannya ketika Shizuku sudah aktif dan diizinkan."
+        if (permissionGranted && Shizuku.pingBinder()) {
+            if (shellService == null) bindShellService() else applyScheduledPerformancePackIfReady()
+        } else {
+            bindShellService()
+        }
+    }
+
+    private fun installPackAndReboot() {
+        if (!performancePackReady) {
+            packDownloadStatus = "Unduh Performance Pack terlebih dahulu."
+            return
+        }
+        if (!Shizuku.pingBinder()) {
+            statusText = "Shizuku belum aktif. Untuk menerapkan konfigurasi sistem dan reboot, mulai Shizuku dahulu."
+            requestShizukuPermission()
+            return
+        }
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            statusText = "Izin Shizuku dibutuhkan untuk menerapkan konfigurasi sebelum reboot."
+            requestShizukuPermission()
+            return
+        }
+        if (shellService == null) {
+            bindShellService()
+            statusText = "Softness sedang menyiapkan shell service. Tekan reboot sekali lagi setelah terhubung."
+            return
+        }
+        getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
+            .putBoolean("setup_complete", true)
+            .putBoolean("scheduled_install_enabled", true)
+            .apply()
+        showPerformancePackSetup = false
+        startSoftnessRebootSequence()
+    }
+
+    private fun applyScheduledPerformancePackIfReady() {
+        val packPrefs = getSharedPreferences("softness_performance_pack", MODE_PRIVATE)
+        if (!packPrefs.getBoolean("downloaded", false) ||
+            !packPrefs.getBoolean("scheduled_install_enabled", false)) return
+        if (!Shizuku.pingBinder() || !permissionGranted || shellService == null || busy) return
+        val bootMarker = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+        if (packPrefs.getLong("scheduled_last_boot_marker", Long.MIN_VALUE) == bootMarker) return
+        if (latestThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+            statusText = "Jadwal performa menunggu suhu turun di bawah level severe."
+            return
+        }
+        packPrefs.edit().putLong("scheduled_last_boot_marker", bootMarker).apply()
+        statusText = "Jadwal Performance Pack aktif. Menerapkan profil CPU/Game Mode ke paket yang didukung…"
+        loadGameTargets()
+        applyPerformanceToDetectedGames()
+    }
+
     private fun refreshMemoryMetrics() {
         try {
             val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
@@ -803,6 +1044,14 @@ class MainActivity : ComponentActivity() {
             val log = StringBuilder()
             var failed = 0
             var stoppedByHeat = false
+            // System-wide Android CPU policy request; no frequency/voltage writes.
+            try {
+                val cpuResponse = service.execute("cmd power set-fixed-performance-mode-enabled true")
+                val cpuRc = cpuResponse.substringBefore('\n').removePrefix("EXIT_CODE=").toIntOrNull() ?: -1
+                log.append(if (cpuRc == 0) "[OK] CPU Fixed Performance request\n" else "[SKIP] CPU Fixed Performance request (exit $cpuRc)\n")
+            } catch (error: Throwable) {
+                log.append("[SKIP] CPU request — ${error.message ?: error.javaClass.simpleName}\n")
+            }
             for (target in targets) {
                 if (latestThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
                     stoppedByHeat = true
@@ -810,6 +1059,11 @@ class MainActivity : ComponentActivity() {
                     break
                 }
                 try {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        val fpsResponse = service.execute("device_config put game_overlay ${target.packageName} mode=2,fps=${stableFrameTargetFps}")
+                        val fpsRc = fpsResponse.substringBefore('\n').removePrefix("EXIT_CODE=").toIntOrNull() ?: -1
+                        log.append(if (fpsRc == 0) "[FPS OK] ${target.packageName} -> ${stableFrameTargetFps} FPS cap\n" else "[FPS SKIP] ${target.packageName} (exit $fpsRc)\n")
+                    }
                     val response = service.execute("cmd game mode performance ${target.packageName}")
                     val exitCode = response.substringBefore('\n').removePrefix("EXIT_CODE=").toIntOrNull() ?: -1
                     val detail = response.substringAfter('\n', "").lineSequence().firstOrNull().orEmpty()
@@ -841,6 +1095,10 @@ class MainActivity : ComponentActivity() {
             }
 
             val successful = appliedPackages.toSet()
+            if (getSharedPreferences("softness_performance_pack", MODE_PRIVATE).getBoolean("scheduled_install_enabled", false)) {
+                getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
+                    .putLong("scheduled_last_boot_marker", System.currentTimeMillis() - SystemClock.elapsedRealtime()).apply()
+            }
             val finishedHot = stoppedByHeat
             mainHandler.post {
                 busy = false
@@ -1236,6 +1494,69 @@ private fun SoftnessDashboard(
             titleContentColor = Color.White,
             textContentColor = SoftText
         )
+    }
+}
+
+@Composable
+private fun PerformancePackSetupScreen(
+    packReady: Boolean,
+    downloading: Boolean,
+    progress: Float,
+    status: String,
+    permissionGranted: Boolean,
+    busy: Boolean,
+    onDownload: () -> Unit,
+    onInstallSchedule: () -> Unit,
+    onDirectReboot: () -> Unit,
+    onConnectShizuku: () -> Unit,
+    onOpenDashboard: () -> Unit
+) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101E35), Ink, Color(0xFF050810))))) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            HeaderCard(0, false)
+            PremiumPanel("FIRST RUN • STABLE PERFORMANCE PACK", "Verified configuration • CPU / GPU policy • Frame and memory guard") {
+                if (!packReady) {
+                    Text(
+                        "Softness akan mengunduh paket konfigurasi performa resmi milik Softness, memeriksa SHA-256, lalu memasang profil yang kompatibel. Paket ini bukan firmware atau driver GPU; pembaruan besar untuk launcher/emulator tetap diunduh terpisah dari pengembang aslinya.",
+                        color = SoftText, fontSize = 12.sp
+                    )
+                    if (downloading) {
+                        LinearProgressIndicator(progress = progress.coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth().height(8.dp), color = Aqua, trackColor = Color(0xFF26374F))
+                        Text("MENGUNDUH ${(progress * 100).toInt()}%", color = Aqua, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    }
+                    Text(status, color = SoftText, fontSize = 11.sp)
+                    PrimaryAction("DOWNLOAD PERFORMANCE PACK", Modifier.fillMaxWidth(), enabled = !downloading, onClick = onDownload)
+                    SecondaryAction("BUKA DASHBOARD TANPA PACK", Modifier.fillMaxWidth(), enabled = !downloading, onClick = onOpenDashboard)
+                } else {
+                    Text("ANDA SUDAH SIAP", color = Green, fontSize = 23.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                    Text(
+                        "Performance Pack 1.0.0 sudah terunduh, checksum cocok, dan profil konfigurasi sudah terpasang. Pilih pemasangan jadwal atau langsung terapkan profil lalu reboot sistem.",
+                        color = SoftText, fontSize = 12.sp
+                    )
+                    Text(status, color = SoftText, fontSize = 11.sp)
+                    PrimaryAction("INSTALL JADWAL", Modifier.fillMaxWidth(), enabled = !busy, onClick = onInstallSchedule)
+                    Button(
+                        onClick = onDirectReboot,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        enabled = permissionGranted && !busy,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9E475B), contentColor = Color.White, disabledContainerColor = Color(0xFF31445B), disabledContentColor = SoftText)
+                    ) { Text("LANGSUNG REBOOTING SISTEM", fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp) }
+                    if (!permissionGranted) {
+                        Text("Untuk reboot langsung, Shizuku harus aktif dan sudah memberi izin ke Softness.", color = Amber, fontSize = 10.sp)
+                        SecondaryAction("CONNECT SHIZUKU", Modifier.fillMaxWidth(), enabled = !busy, onClick = onConnectShizuku)
+                    }
+                }
+            }
+            PremiumPanel("APA YANG DIPASANG", "Safe non-root performance policy") {
+                Text("• CPU: permintaan Fixed Performance Mode melalui Shizuku, bukan overclock.\n• GPU: Android/OEM Game Mode untuk game yang mendukung.\n• Frame: FPS cap tertinggi yang cocok dengan refresh rate dan profil Android; bukan FPS unlocker.\n• Memory: pemantauan RAM dan Thermal Guard; tidak membunuh aplikasi secara agresif.\n• Renderer: tidak mengganti driver Mali atau file sistem.", color = SoftText, fontSize = 11.sp, lineHeight = 17.sp)
+            }
+            Text("SOFTNESS REBOOT • FIRST-RUN SETUP • Semua intervensi bergantung Android, game, dan firmware.", color = Color(0xFF657890), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
