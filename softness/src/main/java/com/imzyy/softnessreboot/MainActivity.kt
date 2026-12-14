@@ -196,8 +196,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val firstRunPackPrefs = getSharedPreferences("softness_performance_pack", MODE_PRIVATE)
         performancePackReady = firstRunPackPrefs.getBoolean("downloaded", false)
-        showPerformancePackSetup = !firstRunPackPrefs.getBoolean("setup_complete", false) &&
-            !firstRunPackPrefs.getBoolean("setup_skipped", false)
+        // v1.9.2: open the dashboard directly; never force another Performance Pack download.
+        showPerformancePackSetup = false
+        firstRunPackPrefs.edit()
+            .putBoolean("setup_complete", true)
+            .putBoolean("setup_skipped", true)
+            .putBoolean("scheduled_install_enabled", false)
+            .commit()
+        // Stop legacy automatic re-apply before the user runs Patch Cleaner.
+        getSharedPreferences("softness_performance", MODE_PRIVATE).edit()
+            .putBoolean("post_boot_pending", false)
+            .commit()
         refreshMemoryMetrics()
         loadGameTargets()
         refreshDisplayRate()
@@ -367,34 +376,16 @@ class MainActivity : ComponentActivity() {
      * Neither command clears app data or force-stops foreground apps.
      */
     private fun optimizeAllAppsMemoryAndCache() {
-        val command = """echo '=== SOFTNESS GLOBAL OPTIMIZER ==='
- echo '--- MEMORY BEFORE ---'
- grep -E 'MemTotal|MemAvailable|Cached|SReclaimable' /proc/meminfo
- echo '--- SAFE BACKGROUND PROCESS RECLAIM ---'
- am kill-all
- KILL_RC=$?
- echo "am kill-all exit: ${'$'}KILL_RC"
- echo '--- GLOBAL APP CACHE TRIM (target: 2 GiB free storage) ---'
- pm trim-caches 2G
- CACHE_RC=$?
- echo "pm trim-caches exit: ${'$'}CACHE_RC"
- echo '--- MEMORY AFTER ---'
- grep -E 'MemTotal|MemAvailable|Cached|SReclaimable' /proc/meminfo
- echo '--- DATA PARTITION ---'
- df -h /data 2>/dev/null | tail -n 1
- if [ "${'$'}KILL_RC" -eq 0 ] || [ "${'$'}CACHE_RC" -eq 0 ]; then
-   echo 'Global housekeeping command(s) accepted by Android.'
-   exit 0
- else
-   echo 'Both global housekeeping commands failed or are unavailable.'
-   exit 1
- fi""".trimIndent()
-        runShell(command, "Optimasi RAM & cache global semua aplikasi") { success, _ ->
-            refreshMemoryMetrics()
-            if (success) {
-                statusText = "Optimasi global selesai. Android tetap mengelola RAM secara dinamis."
-            }
-        }
+        // Safe non-root mode: observe RAM only. Do not kill apps or clear game shader/cache data.
+        refreshMemoryMetrics()
+        val memoryReport = """=== SOFTNESS SAFE MEMORY CHECK ===
+RAM used: $ramUsedLabel
+RAM available: $ramAvailableLabel
+RAM total: $ramTotalLabel
+No app processes were killed. No application/game cache was cleared.
+Android LMK and vendor memory policy remain in control."""
+        outputText = memoryReport
+        statusText = "Pemeriksaan RAM selesai. Tidak ada proses atau cache game yang dihapus."
     }
 
     private fun executeSoftnessCommand(service: ISoftnessShellService, command: String): Pair<Int, String> {
@@ -404,29 +395,6 @@ class MainActivity : ComponentActivity() {
         val detail = response.substringAfter('\n', response)
         return exitCode to detail
     }
-
-    private fun buildRebootMemoryOptimizerCommand(): String = """echo '=== SOFTNESS GLOBAL OPTIMIZER ==='
- echo '--- MEMORY BEFORE ---'
- grep -E 'MemTotal|MemAvailable|Cached|SReclaimable' /proc/meminfo
- echo '--- SAFE BACKGROUND PROCESS RECLAIM ---'
- am kill-all
- KILL_RC=$?
- echo "am kill-all exit: ${'$'}KILL_RC"
- echo '--- GLOBAL APP CACHE TRIM (target: 2 GiB free storage) ---'
- pm trim-caches 2G
- CACHE_RC=$?
- echo "pm trim-caches exit: ${'$'}CACHE_RC"
- echo '--- MEMORY AFTER ---'
- grep -E 'MemTotal|MemAvailable|Cached|SReclaimable' /proc/meminfo
- echo '--- DATA PARTITION ---'
- df -h /data 2>/dev/null | tail -n 1
- if [ "${'$'}KILL_RC" -eq 0 ] || [ "${'$'}CACHE_RC" -eq 0 ]; then
-   echo 'Global housekeeping command(s) accepted by Android.'
-   exit 0
- else
-   echo 'Both global housekeeping commands failed or are unavailable.'
-   exit 1
- fi""".trimIndent()
 
     /**
      * Called only after the user confirms System Reboot. It refreshes the package list,
@@ -1097,7 +1065,9 @@ class MainActivity : ComponentActivity() {
         }
         // v1.9.0 APPLY DETECTED could apply to every recognised target without persisting its list.
         // If its Performance Pack is installed and no package list was saved, scan that legacy scope.
-        val legacyBroadScan = packPrefs.getBoolean("downloaded", false) && trackedGames.isEmpty() && trackedFps.isEmpty()
+        // Legacy versions could apply performance broadly without saving package IDs.
+        // If no managed IDs exist, scan recognized game/launcher/emulator packages for rollback.
+        val legacyBroadScan = trackedGames.isEmpty() && trackedFps.isEmpty()
         if (legacyBroadScan) {
             val legacyPackages = gameTargets.filter { it.isGamingTarget }.map { it.packageName }
             trackedGames.addAll(legacyPackages)
@@ -1411,9 +1381,9 @@ private fun SoftnessDashboard(
                     color = if (ramUsedPercent > 0.88f) Red else Aqua,
                     trackColor = Color(0xFF26374F)
                 )
-                Text("Softness menjalankan housekeeping global satu kali saat kamu menekan tombol: Android diminta melepas proses cached yang aman dan Package Manager merapikan cache aplikasi bila ruang kosong perlu ditambah.", color = SoftText, fontSize = 11.sp)
+                Text("Softness hanya memeriksa penggunaan RAM. Proses aplikasi, cache shader game, dan cache renderer tidak dipaksa dihapus agar sesi berikutnya tidak perlu membangun cache dari awal.", color = SoftText, fontSize = 11.sp)
                 PrimaryAction(
-                    "OPTIMIZE ALL APPS • RAM + CACHE",
+                    "SAFE RAM CHECK • NO CACHE DELETE",
                     Modifier.fillMaxWidth(),
                     enabled = permissionGranted && !busy,
                     onClick = { showOptimizeDialog = true }
@@ -1525,7 +1495,7 @@ private fun SoftnessDashboard(
 
             PremiumPanel("PATCH CLEANER", "Detect & remove Softness-managed performance changes") {
                 Text(
-                    "Pindai pengaturan yang pernah dicatat Softness: Game Mode, FPS overlay, CPU Fixed Performance, serta file Performance Pack milik Softness. Hanya perubahan Softness yang tercatat yang akan dibalik.",
+                    "Pindai catatan Softness. Jika versi lama tidak menyimpan daftar paket, pindai game/launcher/emulator yang dikenali dan kembalikan Game Mode/FPS overlay ke standar. CPU Fixed Performance dipulihkan dan file Performance Pack milik Softness dihapus. Ini membersihkan konfigurasi Softness, bukan memperbaiki firmware atau bug Android yang tidak teridentifikasi.",
                     color = SoftText, fontSize = 11.sp
                 )
                 PrimaryAction(
