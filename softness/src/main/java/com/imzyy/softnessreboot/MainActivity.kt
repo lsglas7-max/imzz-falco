@@ -253,7 +253,13 @@ class MainActivity : ComponentActivity() {
                             runShell(
                                 "cmd power set-fixed-performance-mode-enabled ${if (enabled) "true" else "false"}",
                                 if (enabled) "CPU performance policy" else "CPU restore normal policy"
-                            ) { success, _ -> if (success) boostActive = enabled }
+                            ) { success, _ ->
+                                if (success) {
+                                    boostActive = enabled
+                                    getSharedPreferences("softness_performance", MODE_PRIVATE).edit()
+                                        .putBoolean("managed_cpu", enabled).apply()
+                                }
+                            }
                         }
                     },
                     onApplyGameMode = {
@@ -264,7 +270,10 @@ class MainActivity : ComponentActivity() {
                             statusText = "Game Mode Performance ditahan karena suhu perangkat tinggi."
                         } else {
                             runShell("cmd game mode performance $pkg", "Mengaktifkan Game Mode Performance untuk $selectedGameLabel") {
-                                    success, _ -> if (success) gameModeActive = true
+                                    success, _ -> if (success) {
+                                        gameModeActive = true
+                                        rememberSoftnessManagedGame(pkg, fpsConfigured = false)
+                                    }
                             }
                         }
                     },
@@ -274,7 +283,10 @@ class MainActivity : ComponentActivity() {
                             statusText = "Pilih game terlebih dahulu."
                         } else {
                             runShell("cmd game mode standard $pkg", "Mengembalikan Game Mode standar untuk $selectedGameLabel") {
-                                    success, _ -> if (success) gameModeActive = false
+                                    success, _ -> if (success) {
+                                        gameModeActive = false
+                                        forgetSoftnessManagedGame(pkg, fpsConfigured = false)
+                                    }
                             }
                         }
                     },
@@ -290,6 +302,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onRefreshGames = ::loadGameTargets,
                     onApplyDetectedGames = ::applyPerformanceToDetectedGames,
+                    onCleanSoftnessPatches = ::cleanSoftnessManagedPatches,
                     onDiagnostics = ::runDiagnostics,
                     onReboot = ::startSoftnessRebootSequence
                     )
@@ -420,14 +433,15 @@ class MainActivity : ComponentActivity() {
      * applies the supported Android performance requests, runs safe housekeeping, stores
      * successful targets for the next launch, and only then sends the reboot command.
      */
+    /** Plain system reboot only. Performance overrides are applied only by explicit manual actions. */
     private fun startSoftnessRebootSequence() {
         if (busy) return
         if (latestThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
-            statusText = "Reboot performance sequence ditahan: suhu perangkat severe. Dinginkan perangkat dahulu."
+            statusText = "Reboot ditahan: suhu perangkat severe. Dinginkan perangkat dahulu."
             return
         }
         if (!Shizuku.pingBinder()) {
-            statusText = "Shizuku belum aktif. Mulai Shizuku dahulu sebelum Softness menyiapkan reboot."
+            statusText = "Shizuku belum aktif. Mulai Shizuku dahulu untuk mengirim perintah reboot."
             return
         }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
@@ -437,144 +451,54 @@ class MainActivity : ComponentActivity() {
         val service = shellService
         if (service == null) {
             bindShellService()
-            statusText = "Softness shell service sedang disiapkan. Tekan reboot lagi setelah Shizuku terhubung."
+            statusText = "Softness shell service sedang disiapkan. Tekan reboot lagi setelah terhubung."
             return
         }
 
         loadGameTargets()
         val targets = gameTargets.filter { it.isGamingTarget }
         busy = true
-        statusText = "PRE-REBOOT: scan ${targets.size} game / launcher / emulator, terapkan performa, optimasi memori…"
+        getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
+            .putBoolean("scheduled_install_enabled", false).apply()
+        statusText = "SOFTNESS NORMAL REBOOT: tidak ada boost atau patch baru yang diterapkan…"
 
         Thread {
-            val log = StringBuilder()
-            val appliedPackages = mutableListOf<String>()
-            var cpuApplied = false
-            val frameTargetFps = stableFrameTargetFps
-            val fpsConfiguredPackages = mutableListOf<String>()
-            var thermalAbort = false
-
-            fun runStep(label: String, command: String): Pair<Int, String> {
-                if (latestThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
-                    thermalAbort = true
-                    log.append("[THERMAL GUARD] $label tidak dijalankan; suhu severe.\n")
-                    return Pair(-2, "Thermal Guard")
-                }
-                return try {
-                    val (rc, detail) = executeSoftnessCommand(service, command)
-                    val firstDetail = detail.lineSequence().firstOrNull().orEmpty()
-                    log.append(if (rc == 0) "[OK] " else "[SKIP/FAILED] ")
-                        .append(label).append(if (firstDetail.isNotBlank()) " — $firstDetail" else "")
-                        .append(" (exit ").append(rc).append(")\n")
-                    rc to detail
-                } catch (error: Throwable) {
-                    log.append("[ERROR] ").append(label).append(" — ")
-                        .append(error.message ?: error.javaClass.simpleName).append('\n')
-                    Pair(-1, error.message ?: error.javaClass.simpleName)
-                }
-            }
-
-            log.append("=== SOFTNESS PRE-REBOOT PERFORMANCE SEQUENCE ===\n")
-            log.append("Detected targets: ").append(targets.size).append('\n')
-            targets.forEach { log.append("[FOUND] ").append(it.label).append(" | ")
-                .append(it.packageName).append(" | ").append(it.type).append(" | ")
-                .append(it.origin).append('\n') }
-
-            val cpuResult = runStep(
-                "ARM CPU / Android Fixed Performance request",
-                "cmd power set-fixed-performance-mode-enabled true"
-            )
-            cpuApplied = cpuResult.first == 0
-
-            for (target in targets) {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    val fpsResult = runStep(
-                        "Android Game Mode stable FPS config: ${target.label} -> ${frameTargetFps} FPS",
-                        "device_config put game_overlay ${target.packageName} mode=2,fps=${frameTargetFps}"
-                    )
-                    if (fpsResult.first == 0) fpsConfiguredPackages.add(target.packageName)
-                } else {
-                    log.append("[INFO] FPS intervention dilewati: Android 13+ diperlukan (${target.packageName}).\n")
-                }
-                if (thermalAbort) break
-                val result = runStep(
-                    "Game Mode Performance: ${target.label} (${target.packageName})",
-                    "cmd game mode performance ${target.packageName}"
-                )
-                if (result.first == 0) appliedPackages.add(target.packageName)
-                if (thermalAbort) break
-            }
-
-            if (!thermalAbort) {
-                runStep("Safe RAM / app-cache housekeeping", buildRebootMemoryOptimizerCommand())
-            }
-
-            if (thermalAbort || latestThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
-                log.append("[ABORT] Reboot tidak dijalankan kerana Thermal Guard aktif.\n")
-                for (pkg in appliedPackages) {
-                    try {
-                        val (rc, _) = executeSoftnessCommand(service, "cmd game mode standard $pkg")
-                        log.append(if (rc == 0) "[RESTORE] $pkg -> standard\n" else "[RESTORE FAILED] $pkg\n")
-                    } catch (_: Throwable) { log.append("[RESTORE ERROR] $pkg\n") }
-                }
-                if (cpuApplied) {
-                    try { executeSoftnessCommand(service, "cmd power set-fixed-performance-mode-enabled false") }
-                    catch (_: Throwable) { log.append("[CPU RESTORE ERROR]\n") }
-                }
-                getSharedPreferences("softness_performance", MODE_PRIVATE).edit()
-                    .putBoolean("post_boot_pending", false).remove("post_boot_targets")
-                    .putBoolean("post_boot_cpu", false).commit()
+            val log = StringBuilder("=== SOFTNESS NORMAL REBOOT ===\n")
+            log.append("Detected game/launcher/emulator packages: ").append(targets.size).append('\n')
+            log.append("[INFO] Tidak menerapkan CPU Fixed Performance otomatis.\n")
+            log.append("[INFO] Tidak membuat FPS overlay baru.\n")
+            log.append("[INFO] Tidak menerapkan Game Mode batch otomatis.\n")
+            log.append("[INFO] Tidak menjalankan am kill-all atau pm trim-caches.\n")
+            log.append("[INFO] Pengaturan lama tetap tersimpan sampai Patch Cleaner membalikkannya.\n")
+            val saved = getSharedPreferences("softness_performance", MODE_PRIVATE).edit()
+                .putBoolean("post_boot_pending", false)
+                .commit()
+            if (!saved) {
+                log.append("[ABORT] Status post-boot tidak dapat disimpan; reboot dibatalkan.\n")
                 mainHandler.post {
                     busy = false
-                    boostActive = false
-                    gameModeActive = false
                     outputText = log.toString().takeLast(6000)
-                    statusText = "Reboot dibatalkan oleh Thermal Guard. Dinginkan perangkat sebelum mencoba lagi."
+                    statusText = "Reboot dibatalkan: status profil tidak berhasil disimpan."
                 }
                 return@Thread
             }
-
-            // Persist only packages for which Android accepted the Game Mode request.
-            // The commit is synchronous so the profile survives the imminent reboot.
-            val prefsSaved = getSharedPreferences("softness_performance", MODE_PRIVATE).edit()
-                .putBoolean("post_boot_pending", true)
-                .putStringSet("post_boot_targets", appliedPackages.toSet())
-                .putStringSet("post_boot_fps_targets", fpsConfiguredPackages.toSet())
-                .putInt("post_boot_frame_target", frameTargetFps)
-                .putBoolean("post_boot_cpu", cpuApplied)
-                .commit()
-            log.append("Post-boot targets saved: ").append(appliedPackages.size)
-                .append("; CPU request: ").append(if (cpuApplied) "accepted" else "not accepted")
-                .append("; storage: ").append(if (prefsSaved) "saved" else "FAILED").append('\n')
-            log.append("[REBOOT] All preparation steps finished; sending reboot command.\n")
-
-            mainHandler.post {
-                outputText = log.toString().takeLast(6000)
-                statusText = "Persiapan selesai. Softness sedang mengirim perintah reboot…"
-            }
-
-            if (!prefsSaved) {
-                log.append("[WARNING] Post-boot profile could not be saved; reboot still proceeds with current requests.\n")
-            }
             try {
                 val (rc, detail) = executeSoftnessCommand(service, "reboot")
-                log.append(if (rc == 0) "[OK] Reboot command accepted.\n" else "[ERROR] Reboot command failed: $detail\n")
+                log.append(if (rc == 0) "[OK] Reboot command accepted.\n" else "[ERROR] Reboot failed: $detail\n")
                 mainHandler.post {
                     busy = false
                     outputText = log.toString().takeLast(6000)
-                    statusText = if (rc == 0) "Perintah reboot diterima. Setelah menyala, aktifkan Shizuku agar profil dapat diterapkan ulang." else "Reboot gagal (exit $rc). Periksa System Console."
-                    if (rc != 0) getSharedPreferences("softness_performance", MODE_PRIVATE).edit()
-                        .putBoolean("post_boot_pending", false).commit()
+                    statusText = if (rc == 0) "Perintah reboot diterima. Tidak ada patch performa baru yang diterapkan." else "Reboot gagal (exit $rc). Periksa System Console."
                 }
             } catch (error: Throwable) {
-                log.append("[ERROR] Reboot command: ").append(error.message ?: error.javaClass.simpleName).append('\n')
+                log.append("[ERROR] Reboot command — ").append(error.message ?: error.javaClass.simpleName).append('\n')
                 mainHandler.post {
                     busy = false
                     outputText = log.toString().takeLast(6000)
                     statusText = "Perintah reboot tidak berhasil dikonfirmasi. Periksa System Console."
                 }
             }
-        }.apply { name = "Softness-PreReboot-Performance" }.start()
+        }.apply { name = "Softness-Normal-Reboot" }.start()
     }
 
     /** Re-applies the saved profile after Shizuku reconnects on the first app launch post-reboot. */
@@ -1041,6 +965,8 @@ class MainActivity : ComponentActivity() {
         statusText = "Menerapkan Game Mode Performance ke ${targets.size} target terdeteksi…"
         Thread {
             val appliedPackages = mutableListOf<String>()
+            val fpsConfiguredPackages = mutableListOf<String>()
+            var cpuRequestAccepted = false
             val log = StringBuilder()
             var failed = 0
             var stoppedByHeat = false
@@ -1048,6 +974,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val cpuResponse = service.execute("cmd power set-fixed-performance-mode-enabled true")
                 val cpuRc = cpuResponse.substringBefore('\n').removePrefix("EXIT_CODE=").toIntOrNull() ?: -1
+                cpuRequestAccepted = cpuRc == 0
                 log.append(if (cpuRc == 0) "[OK] CPU Fixed Performance request\n" else "[SKIP] CPU Fixed Performance request (exit $cpuRc)\n")
             } catch (error: Throwable) {
                 log.append("[SKIP] CPU request — ${error.message ?: error.javaClass.simpleName}\n")
@@ -1062,6 +989,7 @@ class MainActivity : ComponentActivity() {
                     if (Build.VERSION.SDK_INT >= 33) {
                         val fpsResponse = service.execute("device_config put game_overlay ${target.packageName} mode=2,fps=${stableFrameTargetFps}")
                         val fpsRc = fpsResponse.substringBefore('\n').removePrefix("EXIT_CODE=").toIntOrNull() ?: -1
+                        if (fpsRc == 0) fpsConfiguredPackages.add(target.packageName)
                         log.append(if (fpsRc == 0) "[FPS OK] ${target.packageName} -> ${stableFrameTargetFps} FPS cap\n" else "[FPS SKIP] ${target.packageName} (exit $fpsRc)\n")
                     }
                     val response = service.execute("cmd game mode performance ${target.packageName}")
@@ -1095,6 +1023,16 @@ class MainActivity : ComponentActivity() {
             }
 
             val successful = appliedPackages.toSet()
+            val managedPrefs = getSharedPreferences("softness_performance", MODE_PRIVATE)
+            val oldManagedGames = managedPrefs.getStringSet("managed_targets", emptySet())?.toMutableSet() ?: mutableSetOf()
+            oldManagedGames.addAll(successful)
+            val oldManagedFps = managedPrefs.getStringSet("managed_fps_targets", emptySet())?.toMutableSet() ?: mutableSetOf()
+            oldManagedFps.addAll(fpsConfiguredPackages)
+            managedPrefs.edit()
+                .putStringSet("managed_targets", oldManagedGames)
+                .putStringSet("managed_fps_targets", oldManagedFps)
+                .putBoolean("managed_cpu", managedPrefs.getBoolean("managed_cpu", false) || cpuRequestAccepted)
+                .apply()
             if (getSharedPreferences("softness_performance_pack", MODE_PRIVATE).getBoolean("scheduled_install_enabled", false)) {
                 getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
                     .putLong("scheduled_last_boot_marker", System.currentTimeMillis() - SystemClock.elapsedRealtime()).apply()
@@ -1111,6 +1049,176 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }.apply { name = "Softness-GameMode-Batch" }.start()
+    }
+
+    private fun rememberSoftnessManagedGame(pkg: String, fpsConfigured: Boolean) {
+        if (!pkg.matches(Regex("^[A-Za-z0-9._]+$"))) return
+        val prefs = getSharedPreferences("softness_performance", MODE_PRIVATE)
+        val games = prefs.getStringSet("managed_targets", emptySet())?.toMutableSet() ?: mutableSetOf()
+        games.add(pkg)
+        val fps = prefs.getStringSet("managed_fps_targets", emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (fpsConfigured) fps.add(pkg)
+        prefs.edit().putStringSet("managed_targets", games).putStringSet("managed_fps_targets", fps).apply()
+    }
+
+    private fun forgetSoftnessManagedGame(pkg: String, fpsConfigured: Boolean) {
+        val prefs = getSharedPreferences("softness_performance", MODE_PRIVATE)
+        val games = prefs.getStringSet("managed_targets", emptySet())?.toMutableSet() ?: mutableSetOf()
+        val pendingGames = prefs.getStringSet("post_boot_targets", emptySet())?.toMutableSet() ?: mutableSetOf()
+        games.remove(pkg)
+        pendingGames.remove(pkg)
+        val editor = prefs.edit()
+            .putStringSet("managed_targets", games)
+            .putStringSet("post_boot_targets", pendingGames)
+        if (fpsConfigured) {
+            val fps = prefs.getStringSet("managed_fps_targets", emptySet())?.toMutableSet() ?: mutableSetOf()
+            val pendingFps = prefs.getStringSet("post_boot_fps_targets", emptySet())?.toMutableSet() ?: mutableSetOf()
+            fps.remove(pkg)
+            pendingFps.remove(pkg)
+            editor.putStringSet("managed_fps_targets", fps).putStringSet("post_boot_fps_targets", pendingFps)
+        }
+        editor.apply()
+    }
+
+    /** Removes only settings/files recorded as managed by Softness; never sweeps unrelated apps. */
+    private fun cleanSoftnessManagedPatches() {
+        if (busy) return
+        val prefs = getSharedPreferences("softness_performance", MODE_PRIVATE)
+        val packPrefs = getSharedPreferences("softness_performance_pack", MODE_PRIVATE)
+        loadGameTargets()
+        val trackedGames = LinkedHashSet<String>().apply {
+            addAll(prefs.getStringSet("post_boot_targets", emptySet()).orEmpty())
+            addAll(prefs.getStringSet("managed_targets", emptySet()).orEmpty())
+            if (gameModeActive && selectedGamePackage.matches(Regex("^[A-Za-z0-9._]+$"))) add(selectedGamePackage)
+        }
+        val trackedFps = LinkedHashSet<String>().apply {
+            addAll(prefs.getStringSet("post_boot_fps_targets", emptySet()).orEmpty())
+            addAll(prefs.getStringSet("managed_fps_targets", emptySet()).orEmpty())
+        }
+        // v1.9.0 APPLY DETECTED could apply to every recognised target without persisting its list.
+        // If its Performance Pack is installed and no package list was saved, scan that legacy scope.
+        val legacyBroadScan = packPrefs.getBoolean("downloaded", false) && trackedGames.isEmpty() && trackedFps.isEmpty()
+        if (legacyBroadScan) {
+            val legacyPackages = gameTargets.filter { it.isGamingTarget }.map { it.packageName }
+            trackedGames.addAll(legacyPackages)
+            if (Build.VERSION.SDK_INT >= 33) trackedFps.addAll(legacyPackages)
+        }
+        val managedGames = trackedGames.filter { it.matches(Regex("^[A-Za-z0-9._]+$")) }.toSet()
+        val managedFps = trackedFps.filter { it.matches(Regex("^[A-Za-z0-9._]+$")) }.toSet()
+        // Always ask Android to leave Fixed Performance Mode: older manual CPU toggles were not persisted.
+        val cpuManaged = true
+        val needsShell = true
+
+        if (needsShell && (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)) {
+            statusText = "Ditemukan ${managedGames.size} Game Mode, ${managedFps.size} FPS overlay, dan CPU=${if (cpuManaged) "managed" else "normal"}. Hubungkan Shizuku untuk mengembalikan pengaturan sistem; tidak ada perubahan yang dihapus dulu."
+            if (Shizuku.pingBinder()) requestShizukuPermission()
+            return
+        }
+        val service = if (needsShell) shellService else null
+        if (needsShell && service == null) {
+            bindShellService()
+            statusText = "Menyiapkan Shizuku UserService untuk membersihkan patch Softness. Tekan DELETE sekali lagi setelah terhubung."
+            return
+        }
+
+        busy = true
+        getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
+            .putBoolean("scheduled_install_enabled", false).apply()
+        statusText = "Memindai dan menghapus pengaturan performa yang dikelola Softness…"
+        Thread {
+            val log = StringBuilder("=== SOFTNESS PATCH PURGE / ROLLBACK ===\n")
+            log.append("Managed Game Mode targets: ").append(managedGames.size).append('\n')
+            log.append("Managed FPS overlays: ").append(managedFps.size).append('\n')
+            if (legacyBroadScan) log.append("[LEGACY SCAN] v1.9.0 package IDs were not saved; recognised game/launcher/emulator targets are included.\n")
+            val remainingGames = mutableSetOf<String>()
+            val remainingFps = mutableSetOf<String>()
+            var cpuRemaining = cpuManaged
+            var resetGames = 0
+            var resetFps = 0
+            var cpuReset = false
+
+            fun runCleanup(label: String, command: String): Boolean {
+                return try {
+                    val (rc, detail) = if (service != null) executeSoftnessCommand(service, command) else -1 to "Shizuku service unavailable"
+                    val deviceConfigDelete = command.startsWith("device_config delete game_overlay ")
+                    val deleteReportedFailure = detail.contains("Failed to delete", ignoreCase = true)
+                    val ok = rc == 0 && !deleteReportedFailure &&
+                        (!deviceConfigDelete || detail.contains("Successfully deleted", ignoreCase = true) || detail.isBlank())
+                    log.append(if (ok) "[RESTORED] " else "[NOT RESTORED] ")
+                        .append(label).append(if (detail.isNotBlank()) " — ${detail.lineSequence().firstOrNull().orEmpty()}" else "")
+                        .append(" (exit ").append(rc).append(")\n")
+                    ok
+                } catch (error: Throwable) {
+                    log.append("[ERROR] ").append(label).append(" — ").append(error.message ?: error.javaClass.simpleName).append('\n')
+                    false
+                }
+            }
+
+            managedGames.forEach { pkg ->
+                if (runCleanup("Game Mode standard: $pkg", "cmd game mode standard $pkg")) resetGames++ else remainingGames.add(pkg)
+            }
+            managedFps.forEach { pkg ->
+                if (runCleanup("Remove Softness FPS overlay: $pkg", "device_config delete game_overlay $pkg")) resetFps++ else remainingFps.add(pkg)
+            }
+            if (cpuManaged) {
+                cpuReset = runCleanup("Disable Fixed Performance Mode", "cmd power set-fixed-performance-mode-enabled false")
+                cpuRemaining = !cpuReset
+            }
+
+            // Delete only Softness-owned local pack/download files. Do not touch game caches or user data.
+            val localFiles = listOf(
+                File(filesDir, "softness-performance-pack-v1.0.0.zip"),
+                File(filesDir, "softness-performance-pack-v1.0.0"),
+                File(cacheDir, "softness-performance-pack-v1.0.0.zip.part")
+            )
+            var localRemoved = 0
+            var localDeleteFailures = 0
+            localFiles.forEach { file ->
+                if (file.exists()) {
+                    val deleted = try { if (file.isDirectory) file.deleteRecursively() else file.delete() } catch (_: Throwable) { false }
+                    if (deleted) localRemoved++ else {
+                        localDeleteFailures++
+                        log.append("[LOCAL DELETE FAILED] ").append(file.name).append('\n')
+                    }
+                }
+            }
+
+            val editor = prefs.edit()
+                .putBoolean("post_boot_pending", false)
+                .putStringSet("post_boot_targets", remainingGames)
+                .putStringSet("managed_targets", remainingGames)
+                .putStringSet("post_boot_fps_targets", remainingFps)
+                .putStringSet("managed_fps_targets", remainingFps)
+                .putBoolean("post_boot_cpu", cpuRemaining)
+                .putBoolean("managed_cpu", cpuRemaining)
+            editor.commit()
+
+            val allSystemRestored = remainingGames.isEmpty() && remainingFps.isEmpty() && !cpuRemaining && localDeleteFailures == 0
+            if (allSystemRestored) {
+                // Keep first-run dismissed so uninstalling the pack does not immediately re-prompt.
+                getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
+                    .clear().putBoolean("setup_complete", true).putBoolean("setup_skipped", true).putBoolean("downloaded", false).commit()
+            }
+            log.append("Game Mode restored: ").append(resetGames).append('/').append(managedGames.size).append('\n')
+            log.append("FPS overlays removed: ").append(resetFps).append('/').append(managedFps.size).append('\n')
+            log.append("CPU policy restored: ").append(if (cpuReset || !cpuManaged) "yes" else "pending").append('\n')
+            log.append("Softness local pack files removed: ").append(localRemoved)
+                .append("; delete failures: ").append(localDeleteFailures).append('\n')
+            log.append("RAM/app caches were NOT purged; Android retains normal cache warm-up.\n")
+
+            mainHandler.post {
+                busy = false
+                performancePackReady = false
+                boostActive = cpuRemaining
+                gameModeActive = remainingGames.contains(selectedGamePackage)
+                outputText = log.toString().takeLast(6000)
+                statusText = if (allSystemRestored) {
+                    "Patch Softness berhasil dibersihkan. Pengaturan Game Mode/CPU kembali normal; restart manual disarankan."
+                } else {
+                    "Pembersihan sebagian selesai. ${remainingGames.size} Game Mode, ${remainingFps.size} FPS overlay, atau CPU masih perlu dicoba ulang. Periksa System Console."
+                }
+            }
+        }.apply { name = "Softness-Managed-Patch-Purge" }.start()
     }
 
     private fun refreshShizukuState() {
@@ -1248,11 +1356,13 @@ private fun SoftnessDashboard(
     onPackageChange: (String) -> Unit,
     onRefreshGames: () -> Unit,
     onApplyDetectedGames: () -> Unit,
+    onCleanSoftnessPatches: () -> Unit,
     onDiagnostics: () -> Unit,
     onReboot: () -> Unit
 ) {
     var showRebootDialog by remember { mutableStateOf(false) }
     var showOptimizeDialog by remember { mutableStateOf(false) }
+    var showPatchCleanupDialog by remember { mutableStateOf(false) }
     var gameMenuExpanded by remember { mutableStateOf(false) }
     var gameSearchQuery by remember { mutableStateOf("") }
 
@@ -1413,6 +1523,23 @@ private fun SoftnessDashboard(
                 Text("Softness meminta batas atas tertinggi sesuai layar (90 Hz → 90, 120 Hz → 120), bukan menurunkan 90/120 menjadi setengahnya. Ini bukan pengunci atau pengukur FPS; FPS aktual tetap mengikuti kemampuan game, perangkat, dan dukungan Android/OEM.", color = SoftText, fontSize = 10.sp)
             }
 
+            PremiumPanel("PATCH CLEANER", "Detect & remove Softness-managed performance changes") {
+                Text(
+                    "Pindai pengaturan yang pernah dicatat Softness: Game Mode, FPS overlay, CPU Fixed Performance, serta file Performance Pack milik Softness. Hanya perubahan Softness yang tercatat yang akan dibalik.",
+                    color = SoftText, fontSize = 11.sp
+                )
+                PrimaryAction(
+                    "SCAN & DELETE SOFTNESS PATCHES",
+                    Modifier.fillMaxWidth(),
+                    enabled = !busy,
+                    onClick = { showPatchCleanupDialog = true }
+                )
+                Text(
+                    "Tidak menghapus game, save, foto, data aplikasi, driver Mali, firmware, atau cache aplikasi lain. Bug Android/firmware tidak dapat dihapus oleh pembersih konfigurasi ini.",
+                    color = Color(0xFF7F91A9), fontSize = 10.sp
+                )
+            }
+
             PremiumPanel("THERMAL GUARD", "Temperature awareness • Safe operation") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(thermalLabel(thermalStatus).uppercase(Locale.getDefault()), color = thermalColor(thermalStatus), fontSize = 21.sp, fontWeight = FontWeight.Black)
@@ -1495,6 +1622,29 @@ private fun SoftnessDashboard(
             textContentColor = SoftText
         )
     }
+    if (showPatchCleanupDialog) {
+        AlertDialog(
+            onDismissRequest = { showPatchCleanupDialog = false },
+            title = { Text("Hapus semua patch Softness?", fontWeight = FontWeight.Black) },
+            text = {
+                Text(
+                    "Softness akan mendeteksi package yang pernah dikelola, mengembalikan Game Mode ke Standard, menghapus FPS overlay Softness, mematikan Fixed Performance Mode, serta menghapus arsip/config Performance Pack milik Softness. Untuk instalasi v1.9.0 yang tidak menyimpan daftar package, game/launcher/emulator yang dikenali ikut dipindai. Shizuku diperlukan. Data game dan cache pribadi tidak dihapus; perangkat tidak otomatis direboot."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showPatchCleanupDialog = false; onCleanSoftnessPatches() }) {
+                    Text("DELETE SOFTNESS PATCHES", color = Red, fontWeight = FontWeight.Black)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPatchCleanupDialog = false }) { Text("CANCEL") }
+            },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = SoftText
+        )
+    }
+
 }
 
 @Composable
