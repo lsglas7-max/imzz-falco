@@ -11,8 +11,8 @@ android {
         applicationId = "com.imzyy.softnessreboot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 9
+        versionName = "1.7.1"
     }
 
     compileOptions {

@@ -67,6 +67,7 @@ public final class SoftnessUserService extends ISoftnessShellService.Stub {
         if ("cmd power set-fixed-performance-mode-enabled true".equals(c)
                 || "cmd power set-fixed-performance-mode-enabled false".equals(c)) return true;
         if (c.matches("cmd game mode (performance|standard) [A-Za-z0-9._]+")) return true;
+        if (c.matches("device_config put game_overlay [A-Za-z0-9._]+ mode=2,fps=(30|40|45|60|90|120)")) return true;
         if (c.startsWith("echo '=== SOFTNESS GLOBAL OPTIMIZER ==='")
                 && c.contains("am kill-all") && c.contains("pm trim-caches 2G")
                 && c.contains("/proc/meminfo")) return true;
