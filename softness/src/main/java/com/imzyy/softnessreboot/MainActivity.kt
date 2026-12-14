@@ -1049,93 +1049,156 @@ Android LMK and vendor memory policy remain in control."""
     }
 
     /** Removes only settings/files recorded as managed by Softness; never sweeps unrelated apps. */
+    /**
+     * Reset-only cleanup: remove only the exact FPS overlay value previously written by
+     * Softness, disable Softness' fixed-performance request, and delete Softness-local pack
+     * files. The currently selected Android/OEM Game Mode is deliberately NOT changed.
+     */
     private fun cleanSoftnessManagedPatches() {
         if (busy) return
         val prefs = getSharedPreferences("softness_performance", MODE_PRIVATE)
         val packPrefs = getSharedPreferences("softness_performance_pack", MODE_PRIVATE)
         loadGameTargets()
-        val trackedGames = LinkedHashSet<String>().apply {
+
+        val previousGameTargets = LinkedHashSet<String>().apply {
             addAll(prefs.getStringSet("post_boot_targets", emptySet()).orEmpty())
             addAll(prefs.getStringSet("managed_targets", emptySet()).orEmpty())
-            if (gameModeActive && selectedGamePackage.matches(Regex("^[A-Za-z0-9._]+$"))) add(selectedGamePackage)
         }
-        val trackedFps = LinkedHashSet<String>().apply {
+        val fpsCandidates = LinkedHashSet<String>().apply {
             addAll(prefs.getStringSet("post_boot_fps_targets", emptySet()).orEmpty())
             addAll(prefs.getStringSet("managed_fps_targets", emptySet()).orEmpty())
+            // Legacy Softness builds wrote the same FPS overlay while processing game targets.
+            addAll(previousGameTargets)
         }
-        // v1.9.0 APPLY DETECTED could apply to every recognised target without persisting its list.
-        // If its Performance Pack is installed and no package list was saved, scan that legacy scope.
-        // Legacy versions could apply performance broadly without saving package IDs.
-        // If no managed IDs exist, scan recognized game/launcher/emulator packages for rollback.
-        val legacyBroadScan = trackedGames.isEmpty() && trackedFps.isEmpty()
-        if (legacyBroadScan) {
-            val legacyPackages = gameTargets.filter { it.isGamingTarget }.map { it.packageName }
-            trackedGames.addAll(legacyPackages)
-            if (Build.VERSION.SDK_INT >= 33) trackedFps.addAll(legacyPackages)
+        val legacyScan = fpsCandidates.isEmpty()
+        if (legacyScan) {
+            gameTargets.filter { it.isGamingTarget }
+                .mapTo(fpsCandidates) { it.packageName }
         }
-        val managedGames = trackedGames.filter { it.matches(Regex("^[A-Za-z0-9._]+$")) }.toSet()
-        val managedFps = trackedFps.filter { it.matches(Regex("^[A-Za-z0-9._]+$")) }.toSet()
-        // Always ask Android to leave Fixed Performance Mode: older manual CPU toggles were not persisted.
-        val cpuManaged = true
-        val needsShell = true
 
-        if (needsShell && (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)) {
-            statusText = "Ditemukan ${managedGames.size} Game Mode, ${managedFps.size} FPS overlay, dan CPU=${if (cpuManaged) "managed" else "normal"}. Hubungkan Shizuku untuk mengembalikan pengaturan sistem; tidak ada perubahan yang dihapus dulu."
+        // Never treat Samsung Game Booster system components as game packages to clean.
+        // They are OEM services, not user games; leave all of their configuration untouched.
+        val protectedOemPackages = setOf(
+            "com.samsung.android.game.gos",
+            "com.samsung.android.game.gamehome"
+        )
+        val safeFpsTargets = fpsCandidates
+            .filter { it.matches(Regex("^[A-Za-z0-9._]+$")) }
+            .filterNot { it in protectedOemPackages }
+            .toSortedSet()
+
+        if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            statusText = "Ditemukan ${safeFpsTargets.size} kandidat FPS overlay dan satu permintaan CPU Softness. Hubungkan Shizuku untuk reset; belum ada pengaturan yang diubah."
             if (Shizuku.pingBinder()) requestShizukuPermission()
             return
         }
-        val service = if (needsShell) shellService else null
-        if (needsShell && service == null) {
+        val service = shellService
+        if (service == null) {
             bindShellService()
-            statusText = "Menyiapkan Shizuku UserService untuk membersihkan patch Softness. Tekan DELETE sekali lagi setelah terhubung."
+            statusText = "Menyiapkan Shizuku UserService untuk reset Softness. Tekan RESET sekali lagi setelah terhubung."
+            return
+        }
+        if (latestThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+            statusText = "Reset ditahan sementara: suhu perangkat severe. Dinginkan perangkat dahulu."
             return
         }
 
         busy = true
-        getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
-            .putBoolean("scheduled_install_enabled", false).apply()
-        statusText = "Memindai dan menghapus pengaturan performa yang dikelola Softness…"
-        Thread {
-            val log = StringBuilder("=== SOFTNESS PATCH PURGE / ROLLBACK ===\n")
-            log.append("Managed Game Mode targets: ").append(managedGames.size).append('\n')
-            log.append("Managed FPS overlays: ").append(managedFps.size).append('\n')
-            if (legacyBroadScan) log.append("[LEGACY SCAN] v1.9.0 package IDs were not saved; recognised game/launcher/emulator targets are included.\n")
-            val remainingGames = mutableSetOf<String>()
-            val remainingFps = mutableSetOf<String>()
-            var cpuRemaining = cpuManaged
-            var resetGames = 0
-            var resetFps = 0
-            var cpuReset = false
+        packPrefs.edit().putBoolean("scheduled_install_enabled", false).apply()
+        statusText = "Mereset konfigurasi Softness saja; pilihan Game Mode Android tidak disentuh…"
 
-            fun runCleanup(label: String, command: String): Boolean {
-                return try {
-                    val (rc, detail) = if (service != null) executeSoftnessCommand(service, command) else -1 to "Shizuku service unavailable"
-                    val deviceConfigDelete = command.startsWith("device_config delete game_overlay ")
-                    val deleteReportedFailure = detail.contains("Failed to delete", ignoreCase = true)
-                    val ok = rc == 0 && !deleteReportedFailure &&
-                        (!deviceConfigDelete || detail.contains("Successfully deleted", ignoreCase = true) || detail.isBlank())
-                    log.append(if (ok) "[RESTORED] " else "[NOT RESTORED] ")
-                        .append(label).append(if (detail.isNotBlank()) " — ${detail.lineSequence().firstOrNull().orEmpty()}" else "")
-                        .append(" (exit ").append(rc).append(")\n")
-                    ok
+        Thread {
+            val log = StringBuilder("=== SOFTNESS RESET-ONLY CLEANER ===\n")
+            log.append("Game Mode selection: NOT CHANGED\n")
+            log.append("Game Mode command count: 0\n")
+            log.append("FPS overlay candidates: ").append(safeFpsTargets.size).append('\n')
+            if (legacyScan) log.append("[LEGACY SCAN] IDs recovered from recognised game/launcher/emulator apps.\n")
+            (fpsCandidates intersect protectedOemPackages).forEach {
+                log.append("[OEM PROTECTED] Left untouched: ").append(it).append('\n')
+            }
+
+            val remainingFps = mutableSetOf<String>()
+            var resetFps = 0
+            var alreadyClean = 0
+            var foreignConfig = 0
+
+            fun command(command: String): Pair<Int, String> = executeSoftnessCommand(service, command)
+
+            safeFpsTargets.forEach { pkg ->
+                if (latestThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+                    remainingFps.add(pkg)
+                    log.append("[HEAT HOLD] FPS overlay check skipped: ").append(pkg).append('\n')
+                    return@forEach
+                }
+                try {
+                    val (readRc, currentValueRaw) = command("device_config get game_overlay $pkg")
+                    val currentValue = currentValueRaw.trim()
+                    if (readRc != 0) {
+                        remainingFps.add(pkg)
+                        log.append("[CHECK FAILED] ").append(pkg).append(" — ")
+                            .append(currentValue.lineSequence().firstOrNull().orEmpty())
+                            .append(" (exit ").append(readRc).append(")\n")
+                        return@forEach
+                    }
+
+                    if (currentValue.isBlank() || currentValue == "null") {
+                        alreadyClean++
+                        log.append("[ALREADY CLEAN] No game_overlay key: ").append(pkg).append('\n')
+                        return@forEach
+                    }
+
+                    // Only delete the precise value written by Softness v1.7-v1.9.
+                    // Preserve OEM/user values and any overlay containing extra settings.
+                    val isSoftnessValue = currentValue.matches(
+                        Regex("mode=2,fps=(30|40|45|60|90|120)")
+                    )
+                    if (!isSoftnessValue) {
+                        foreignConfig++
+                        log.append("[LEFT UNTOUCHED] Non-Softness game_overlay value for ")
+                            .append(pkg).append(": ").append(currentValue.take(120)).append('\n')
+                        return@forEach
+                    }
+
+                    val (deleteRc, deleteOutput) = command("device_config delete game_overlay $pkg")
+                    val (verifyRc, verifyValueRaw) = command("device_config get game_overlay $pkg")
+                    val verifyValue = verifyValueRaw.trim()
+                    val deleted = verifyRc == 0 && (verifyValue.isBlank() || verifyValue == "null")
+                    if (deleted) {
+                        resetFps++
+                        log.append("[RESET] Removed Softness FPS overlay: ").append(pkg)
+                            .append(if (deleteOutput.isNotBlank()) " — ${deleteOutput.lineSequence().firstOrNull().orEmpty()}" else "")
+                            .append("\n")
+                    } else {
+                        remainingFps.add(pkg)
+                        log.append("[RESET FAILED] ").append(pkg)
+                            .append(" — delete exit ").append(deleteRc)
+                            .append("; verify exit ").append(verifyRc)
+                            .append("; remaining value: ").append(verifyValue.take(120)).append('\n')
+                    }
                 } catch (error: Throwable) {
-                    log.append("[ERROR] ").append(label).append(" — ").append(error.message ?: error.javaClass.simpleName).append('\n')
-                    false
+                    remainingFps.add(pkg)
+                    log.append("[ERROR] FPS reset ").append(pkg).append(" — ")
+                        .append(error.message ?: error.javaClass.simpleName).append('\n')
                 }
             }
 
-            managedGames.forEach { pkg ->
-                if (runCleanup("Game Mode standard: $pkg", "cmd game mode standard $pkg")) resetGames++ else remainingGames.add(pkg)
-            }
-            managedFps.forEach { pkg ->
-                if (runCleanup("Remove Softness FPS overlay: $pkg", "device_config delete game_overlay $pkg")) resetFps++ else remainingFps.add(pkg)
-            }
-            if (cpuManaged) {
-                cpuReset = runCleanup("Disable Fixed Performance Mode", "cmd power set-fixed-performance-mode-enabled false")
+            // The old Softness sequence enabled this system-wide request without preserving
+            // a previous value. Reset it to Android's normal dynamic policy; do not touch Game Mode.
+            var cpuRemaining = true
+            var cpuReset = false
+            try {
+                val (cpuRc, cpuDetail) = command("cmd power set-fixed-performance-mode-enabled false")
+                cpuReset = cpuRc == 0
                 cpuRemaining = !cpuReset
+                log.append(if (cpuReset) "[RESET] Softness Fixed Performance request disabled" else "[RESET FAILED] CPU request")
+                    .append(if (cpuDetail.isNotBlank()) " — ${cpuDetail.lineSequence().firstOrNull().orEmpty()}" else "")
+                    .append(" (exit ").append(cpuRc).append(")\n")
+            } catch (error: Throwable) {
+                cpuRemaining = true
+                log.append("[ERROR] CPU reset — ").append(error.message ?: error.javaClass.simpleName).append('\n')
             }
 
-            // Delete only Softness-owned local pack/download files. Do not touch game caches or user data.
+            // Remove only app-private files created by Softness. Never purge game caches or saves.
             val localFiles = listOf(
                 File(filesDir, "softness-performance-pack-v1.0.0.zip"),
                 File(filesDir, "softness-performance-pack-v1.0.0"),
@@ -1153,42 +1216,49 @@ Android LMK and vendor memory policy remain in control."""
                 }
             }
 
-            val editor = prefs.edit()
+            val bookkeepingSaved = prefs.edit()
                 .putBoolean("post_boot_pending", false)
-                .putStringSet("post_boot_targets", remainingGames)
-                .putStringSet("managed_targets", remainingGames)
+                .putStringSet("post_boot_targets", emptySet())
+                .putStringSet("managed_targets", emptySet())
                 .putStringSet("post_boot_fps_targets", remainingFps)
                 .putStringSet("managed_fps_targets", remainingFps)
                 .putBoolean("post_boot_cpu", cpuRemaining)
                 .putBoolean("managed_cpu", cpuRemaining)
-            editor.commit()
+                .commit()
 
-            val allSystemRestored = remainingGames.isEmpty() && remainingFps.isEmpty() && !cpuRemaining && localDeleteFailures == 0
-            if (allSystemRestored) {
-                // Keep first-run dismissed so uninstalling the pack does not immediately re-prompt.
-                getSharedPreferences("softness_performance_pack", MODE_PRIVATE).edit()
-                    .clear().putBoolean("setup_complete", true).putBoolean("setup_skipped", true).putBoolean("downloaded", false).commit()
+            val resetComplete = remainingFps.isEmpty() && !cpuRemaining && localDeleteFailures == 0 && bookkeepingSaved
+            if (resetComplete) {
+                packPrefs.edit()
+                    .clear()
+                    .putBoolean("setup_complete", true)
+                    .putBoolean("setup_skipped", true)
+                    .putBoolean("downloaded", false)
+                    .commit()
             }
-            log.append("Game Mode restored: ").append(resetGames).append('/').append(managedGames.size).append('\n')
-            log.append("FPS overlays removed: ").append(resetFps).append('/').append(managedFps.size).append('\n')
-            log.append("CPU policy restored: ").append(if (cpuReset || !cpuManaged) "yes" else "pending").append('\n')
+
+            log.append("FPS overlays reset: ").append(resetFps).append("; already clean: ").append(alreadyClean)
+                .append("; foreign/OEM config left untouched: ").append(foreignConfig)
+                .append("; pending: ").append(remainingFps.size).append('\n')
+            log.append("CPU policy reset: ").append(if (cpuReset) "yes" else "pending").append('\n')
+            log.append("Game Mode selection: NOT CHANGED (no mode command was executed).\n")
             log.append("Softness local pack files removed: ").append(localRemoved)
                 .append("; delete failures: ").append(localDeleteFailures).append('\n')
-            log.append("RAM/app caches were NOT purged; Android retains normal cache warm-up.\n")
+            log.append("Game data, shader caches, app caches and user files were NOT deleted.\n")
 
             mainHandler.post {
                 busy = false
                 performancePackReady = false
                 boostActive = cpuRemaining
-                gameModeActive = remainingGames.contains(selectedGamePackage)
+                // UI tracking only; Android's selected Game Mode is deliberately untouched.
+                gameModeActive = false
                 outputText = log.toString().takeLast(6000)
-                statusText = if (allSystemRestored) {
-                    "Patch Softness berhasil dibersihkan. Pengaturan Game Mode/CPU kembali normal; restart manual disarankan."
+                statusText = if (resetComplete) {
+                    "Reset Softness selesai. FPS overlay milik Softness dihapus dan CPU dikembalikan ke kebijakan dinamis. Pilihan Game Mode tidak diubah."
                 } else {
-                    "Pembersihan sebagian selesai. ${remainingGames.size} Game Mode, ${remainingFps.size} FPS overlay, atau CPU masih perlu dicoba ulang. Periksa System Console."
+                    "Reset sebagian selesai. ${remainingFps.size} overlay, CPU, atau penyimpanan status masih perlu diperiksa. Pilihan Game Mode tetap tidak diubah."
                 }
             }
-        }.apply { name = "Softness-Managed-Patch-Purge" }.start()
+        }.apply { name = "Softness-Reset-Only-Cleaner" }.start()
     }
 
     private fun refreshShizukuState() {
@@ -1598,7 +1668,7 @@ private fun SoftnessDashboard(
             title = { Text("Hapus semua patch Softness?", fontWeight = FontWeight.Black) },
             text = {
                 Text(
-                    "Softness akan mendeteksi package yang pernah dikelola, mengembalikan Game Mode ke Standard, menghapus FPS overlay Softness, mematikan Fixed Performance Mode, serta menghapus arsip/config Performance Pack milik Softness. Untuk instalasi v1.9.0 yang tidak menyimpan daftar package, game/launcher/emulator yang dikenali ikut dipindai. Shizuku diperlukan. Data game dan cache pribadi tidak dihapus; perangkat tidak otomatis direboot."
+                    "Softness hanya akan membaca lalu menghapus FPS overlay yang nilainya persis dibuat Softness, mematikan permintaan Fixed Performance milik Softness, dan menghapus file Performance Pack miliknya. Pilihan Game Mode Android/OEM tidak disentuh dan tidak diganti ke Standard atau Performance. Nilai overlay milik OEM/aplikasi lain dibiarkan. Shizuku diperlukan. Data game, shader cache, dan cache aplikasi tidak dihapus."
                 )
             },
             confirmButton = {
