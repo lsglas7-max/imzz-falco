@@ -265,10 +265,10 @@ class MainActivity : ComponentActivity() {
             val savedFps = savedFrameProfile.getInt("post_boot_frame_target", 0)
             val savedCount = savedFrameProfile.getStringSet("post_boot_fps_targets", emptySet())?.size ?: 0
             statusText = "Game Mode/FPS profile tersimpan untuk $savedCount paket (target ${savedFps} FPS). CPU Fixed Performance perlu Shizuku untuk diterapkan ulang."
-            outputText = "=== NON-ROOT POST-BOOT STATUS ===
-Frame profile: ${savedFps} FPS
-Packages configured: $savedCount
-Android GameManager/OEM decides whether the saved per-game intervention remains active."
+            outputText = """=== NON-ROOT POST-BOOT STATUS ===
+                Frame profile: ${savedFps} FPS
+                Packages configured: $savedCount
+                Android GameManager/OEM decides whether the saved per-game intervention remains active.""".trimIndent()
         }
         if (permissionGranted) bindShellService()
         loadGameTargets()
