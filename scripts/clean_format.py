@@ -16,6 +16,7 @@ SUFFIXES = {
 # Do not rewrite or enforce AXIS formatting rules on vendored/upstream sources.
 # GitHub Actions checks out pinned LWJGL under third_party/ before this check.
 EXCLUDED_PARTS = {".git", ".gradle", "build", "dist", "third_party", "vendor"}
+EXCLUDED_FILES = {"app/src/main/assets/third_party_licenses/AMETHYST-LGPL-3.0.txt"}
 
 def collect_files(root: Path = ROOT) -> list[Path]:
     files: list[Path] = []
@@ -23,6 +24,8 @@ def collect_files(root: Path = ROOT) -> list[Path]:
         if not path.is_file() or path.suffix.lower() not in SUFFIXES:
             continue
         if any(part in EXCLUDED_PARTS for part in path.relative_to(root).parts):
+            continue
+        if path.relative_to(root).as_posix() in EXCLUDED_FILES:
             continue
         files.append(path)
     return sorted(files)
