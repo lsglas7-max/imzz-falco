@@ -18,7 +18,7 @@ public class BedrockShaderTemplateConverterTest {
             out.write("void main(){}".getBytes(StandardCharsets.UTF_8));
             out.closeEntry();
             out.putNextEntry(new ZipEntry("assets/minecraft/textures/sky/test.png"));
-            out.write(new byte[]{1,2,3,4});
+            out.write(java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="));
             out.closeEntry();
         }
         return bytes.toByteArray();

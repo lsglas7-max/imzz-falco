@@ -75,7 +75,7 @@ eaa179e19545b426460e1fca830f350e4203829a43868da6a941afc8d4f9ab5f  ./app/src/test
 052307701dee1ec9ba62a6227b1ffc4640448bd40694b4b5e034c9d870229966  ./app/src/test/java/com/imzyyaxis/launcher/AxisOnlineInviteTest.java
 7757431d7eec77ac989e6b3aa6d6a4aff40776280174aba9f4cbdbdff86df5ae  ./app/src/test/java/com/imzyyaxis/launcher/BedrockPackValidatorTest.java
 ad48fd96dbe6e76e6970a8bf6c27161b794d370b2e5b23bf28b4629323779799  ./app/src/test/java/com/imzyyaxis/launcher/BedrockQuickActionsPackGeneratorTest.java
-b29a0774708ce7285dc3345466a5358e849e6edc8d7e15753cf2a2d220951c4c  ./app/src/test/java/com/imzyyaxis/launcher/BedrockShaderTemplateConverterTest.java
+7229e1c01183cb10a44054a307326b599d5b27b59977ac94e536a22400084989  ./app/src/test/java/com/imzyyaxis/launcher/BedrockShaderTemplateConverterTest.java
 9a325ed6940c86b6a92ed38785939ba8a241c2e07337c1dca6a99bc4ea60bec0  ./app/src/test/java/com/imzyyaxis/launcher/MinecraftAssetArchiveValidatorTest.java
 fd271d84dff964856cfca7b4f23a80fc06eeb94b8cc1b4208ef8a7c52cdef743  ./app/src/test/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilderTest.java
 81e9f8aa6ec6730ba9ab53befb3e82874265081daada1cb6cdb3eec226e3677d  ./app/src/test/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizerTest.java
