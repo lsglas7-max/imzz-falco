@@ -468,8 +468,7 @@ final class MinecraftLaunchSpecBuilder {
     }
 
     private static void safePut(JSONArray target, Object value) {
-        try { target.put(value); }
-        catch (org.json.JSONException error) { throw new IllegalArgumentException("Unable to merge Minecraft metadata arguments.", error); }
+        target.put(value);
     }
 
     private static JSONObject cloneJson(JSONObject source) {

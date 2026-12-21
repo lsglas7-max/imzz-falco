@@ -55,7 +55,7 @@ f3f61b132df5e465c23e77d02a74747022d631b678b3de5295aeb13401829ffa  ./app/src/main
 44620f09b830daf078059e6c2731e59c93da97dff79c6480f273cc2fb6f157e7  ./app/src/main/java/com/imzyyaxis/launcher/InstanceBackupManager.java
 088b9be298baf289e0e55ec1556660bc07c72da2211533871099c066c2263910  ./app/src/main/java/com/imzyyaxis/launcher/MainActivity.java
 b83ab6bfec54ade3c0739f2aac14c050d26e6d70723dd5019e875e99c053f8c7  ./app/src/main/java/com/imzyyaxis/launcher/MinecraftAssetArchiveValidator.java
-769b408dc75acb7b1838bb291e3f9c6837bbad3c5566bc8f410f230f278392dc  ./app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
+b901c03f5d3883d7bbd442eed5306c0fbe75f4dd265f4cd3a7ac4fcbb3f89cf6  ./app/src/main/java/com/imzyyaxis/launcher/MinecraftLaunchSpecBuilder.java
 94be196d7d16072d2dc2e18c5957279a4da1f0982b44c4dd6d2f138e7bc1ec6c  ./app/src/main/java/com/imzyyaxis/launcher/MinecraftPerformanceOptimizer.java
 63a885603e37b23dc722311bb5693d14d5bd22b8dfb8a57196d1c76badef409b  ./app/src/main/java/com/imzyyaxis/launcher/MinecraftRuntimeProfile.java
 e2950bd3d81a7bc6d48017ab9b152ee69b068c40bef946e801e58b4aaac56036  ./app/src/main/java/com/imzyyaxis/launcher/MojangGameInstaller.java
