@@ -1,0 +1,14 @@
+IMZYY AXIS LAUNCHER LITE v1.40.0 BEDROCK HUB + LANDSCAPE SOURCE CHECKSUMS
+
+SOURCE-FILES.sha256 contains SHA-256 hashes for every packaged source/documentation
+file except SOURCE-FILES.sha256 itself. Verify after extraction with:
+
+  bash ./scripts/verify_source_checksums.sh
+
+The checksum of the complete ZIP archive is stored in the sibling file with suffix
+.zip.sha256. It is intentionally external because embedding the final archive hash
+inside the archive would change the archive bytes recursively.
+
+This is a source package, not a built APK. Bedrock content is handed to the separately
+installed official Minecraft app. Android APK build, actual Bedrock import confirmation,
+PBR pack rendering and FPS measurement on a supported physical device are still required.

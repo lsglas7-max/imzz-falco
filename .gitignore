@@ -1,0 +1,19 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+__pycache__/
+*.py[cod]
+/tests/axis_input_router_test
+
+# Pinned upstream sources are checked out only during CI native builds.
+/third_party/
+
+# Amethyst's pinned GLFW/JNI backend is built from source by GitHub Actions.
+third_party/amethyst-android/
+app/src/main/jniLibs/
+app/src/main/assets/runtime/axis-amethyst/
+app/src/main/assets/third_party_licenses/AMETHYST-LGPL-3.0.txt
