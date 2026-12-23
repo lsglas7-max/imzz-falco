@@ -1,76 +1,70 @@
-# Netro Launcher Bedrock — v1.3.0
+# Netro Launcher Bedrock — v1.4.0
 
 **Developer By Imzyy**
 
-Netro is a landscape Android companion launcher for installed Minecraft Bedrock-compatible game apps. It does not bundle, modify, or redistribute Minecraft. The launcher identity remains white, charcoal and gray.
+Netro is a landscape Android companion launcher for an installed Minecraft Bedrock-compatible app. The UI uses a white / charcoal palette, the default language is Indonesian, and English can be selected in Tools.
 
-## v1.3.0 — Universal Game Detection & Performance Center
+## v1.4.0 — UI, Floating Utility & Creator Tools
 
-### Universal game detection
+### Launcher UI and identity
+- Refined landscape navigation and spacing for the control-center layout.
+- Added a custom Netro app icon and a visible `N · NETRO · IMZYY DEV` brand treatment.
+- Added **Developer By Imzyy** credit on the home page and in the launcher navigation rail.
+- Added a language switch. Indonesian is the default; English can be selected from the top bar or Tools. Changing the language refreshes the in-game HUD and utility labels too.
+- Added an in-app Guide page that describes major features and compatibility limits.
 
-- Scans installed apps that expose a launcher activity and matches visible app names / package IDs containing Minecraft or Bedrock indicators.
-- Recognizes the standard `com.mojang.minecraftpe` package, common package-name variants, and differently distributed builds when their launcher label or package ID identifies Minecraft / Bedrock.
-- Includes a manual app picker from all launcher apps visible through Android's declared launcher-intent query. This provides a fallback for renamed package IDs.
-- Remembers the selected package and uses it when launching the game or handing `.mcpack`, `.mcaddon`, and `.mcworld` files to Android.
-- Shows visible app label, package ID, version name/code, first install/update date, and installer-package metadata when the OS exposes it.
-- Does not label an installation as genuine or pirated. Installer metadata is informational only and cannot establish licensing or authenticity.
-- Package detection is scoped to launcher activities through `<queries><intent>`; it does not request `QUERY_ALL_PACKAGES`.
+### Minecraft-only floating utility
+- The Accessibility service checks only foreground window-state events against the selected Minecraft package. It ignores `TYPE_WINDOWS_CHANGED`, which can be triggered by the overlay windows themselves and could otherwise close the utility panel. It does not retrieve window text or inspect screen content.
+- When the selected Minecraft app is in front, tap the floating `N` chip to open the draggable Netro Game Utility panel.
+- The panel includes 12 base touch actions plus any custom skill buttons created in Netro. It uses a scrollable button grid so extra controls remain reachable in landscape mode: camera/F5, drop/Q, off-hand, free-look, inventory, jump, sneak, sprint, swap, chat, and previous/next hotbar.
+- Tap each utility tile to replay a single tap at its calibrated target. Long-press a tile to calibrate it. Targets are user-calibrated screen coordinates, not keyboard keycodes.
+- The panel shows the display refresh rate. The actual Minecraft FPS is shown as unavailable because Android does not provide an ordinary companion app with internal FPS telemetry for another app.
+- The panel position is saved locally.
 
-### Minecraft Settings Center
+### Custom skill buttons
+- Add custom labels such as `DASH`, `POWER`, or `SKILL 1`.
+- Custom buttons appear alongside the 12 base HUD controls and are included in saved profile snapshots.
+- Each custom button can be calibrated to an existing touch target in Minecraft or a compatible Bedrock add-on.
+- The button builder does not generate the underlying ability or convert Java bytecode into Bedrock behavior.
 
-- Opens Android's App Info page for the selected game package.
-- Opens Android Display Settings for user-controlled display / refresh options where supported by the device.
-- Provides launch access to the selected game.
-- The actual Minecraft graphics, touch settings, render distance, world settings and private options remain controlled inside Minecraft. Android does not provide a normal companion app with unrestricted write access to another app's private data.
+### Java archive to Bedrock starter add-on
+- Select a user-owned Java `.jar` / `.zip` archive.
+- Extracts PNG assets under `assets/<namespace>/textures/` with archive entry, per-file and total-size limits.
+- Places common block and item textures in Bedrock-style folders and generates starter `terrain_texture.json` / `item_texture.json` atlas files where applicable.
+- Produces a `.mcaddon` containing a resource pack plus a behavior-pack template with sample function placeholders and a porting guide.
+- Includes a JSON conversion report.
 
-### Performance Lab
+**This is a texture extraction and scaffolding workflow, not a full Java mod converter.** Java/Forge/Fabric bytecode, mod events, custom models, entity geometry, animation controllers, recipes, and gameplay logic are not automatically translated. Java GLSL shader packs cannot be installed as-is on Bedrock; use packs made for Bedrock or recreate effects using supported Bedrock capabilities. See [Minecraft edition differences](https://learn.microsoft.com/en-us/minecraft/creator/documents/differencesbetweenbedrockandjava) and [Bedrock resource-pack docs](https://learn.microsoft.com/en-us/minecraft/creator/documents/resourcepack?view=minecraft-bedrock-stable).
 
-- **Smooth:** reduces Netro HUD scale to 0.84 and overlay opacity to 0.62.
-- **Balanced:** uses HUD scale 0.96 and opacity 0.82.
-- **Visual:** uses HUD scale 1.08 and opacity 0.96.
-- Applying a profile refreshes the active Netro accessibility overlay.
-- Includes device model / Android version information and guidance for reducing in-game graphics load (lower render distance, reduce particles, disable expensive visual options, and use lighter packs).
-- These presets optimize Netro's own overlay only; they cannot force Minecraft's FPS, GPU clocks, graphics engine, or hidden app configuration to change.
+## Retained features
+- Automatic and manual game package selection.
+- Version information and Android installer handoff.
+- `.mcpack`, `.mcaddon`, `.mcworld` import handoff to the selected game.
+- Resource / behavior pack manifest inspection, UUID and dependency checks, SHA-256, and import history.
+- Saved HUD profiles, four base layouts, 12 controls, joystick, and per-control calibration.
+- Smooth / Balanced / Visual settings for the Netro overlay only.
 
-## Retained v1.2.0 features
-
-- Saved HUD profiles: create, rename, load, save and delete local control profiles.
-- Four HUD layouts: Classic, Compact, Left-handed and Split.
-- 12 calibrated touch controls and a gesture-based directional joystick.
-- Resource Pack and Behavior Pack / Add-on import entry points.
-- Pack manifest validation, UUID / dependency inspection, SHA-256, and import history.
-- Java archive PNG texture extraction into a basic Bedrock resource-pack scaffold. This is not a full Java mod converter.
-- `.mcpack`, `.mcaddon`, and `.mcworld` handoff to the selected installed game package.
-
-## Package visibility and detection limits
-
-Android 11 and newer filter which installed packages an app can inspect. Netro declares a launcher-intent query and scans visible apps that have a launchable activity. It deliberately does not request broad access to every installed package. If a modified build uses an unrelated app name and package ID, choose it manually from the installed-app picker. Apps without a launcher activity cannot appear in this list.
-
-The installer package reported by Android can be missing, changed, or unavailable. It is not proof of authenticity, ownership or license status. Netro does not bypass package signatures, payment/licensing checks or installation restrictions.
-
-## Performance limits
-
-A normal Android companion launcher cannot directly change another app's private graphics settings or force its GPU/FPS behavior. Netro's Smooth / Balanced / Visual profiles only change Netro overlay size and transparency. For actual Minecraft performance adjustments, change supported graphics options inside the game. The suggested starting points are lower Render Distance, reduced particles, disabling expensive visual settings, and choosing lightweight packs; available settings vary by game version and device.
+## Important Android and game limitations
+- Accessibility overlay gestures send screen taps/swipes. They do not inject keyboard keycodes such as `Q` or `F5` into every Android game. A Q/F5 tile works only when calibrated to a corresponding on-screen control.
+- Android accessibility gesture dispatch may cancel an in-progress gesture when a new gesture is dispatched. The joystick remains a directional swipe on release, not continuous analog input.
+- The actual Minecraft FPS is not available to this companion app. The panel displays display refresh rate separately and does not label it as game FPS.
+- Netro cannot modify Minecraft's private settings, force GPU clocks, or guarantee a higher game FPS. Performance advice and overlay-size presets are provided instead.
+- Installer metadata is informational; it does not prove whether a package is genuine, licensed, or pirated.
+- Private world and pack folders are not directly accessed. Import is handed to Minecraft through Android document intents.
 
 ## Build
-
 1. Open the `NetroLauncherBedrock` folder in Android Studio.
 2. Install Android SDK Platform 35 and JDK 17.
 3. Sync using Android Gradle Plugin 8.7.3 and Kotlin 2.0.21.
-4. Build > Build Bundle(s) / APK(s) > Build APK(s).
-5. Install the generated APK on an Android device.
+4. Build the `:app:assembleDebug` task.
+5. Install the debug APK on an Android device and test with the target Minecraft version.
 
-This source-preparation environment does not include Android SDK / Gradle, so the archive does not contain a compiled APK and has not been tested against a live Minecraft installation. Run `bash scripts/verify-source.sh` for the included source and XML checks. Static checks do not replace a full Android build or device test.
+The source authoring environment did not have Android SDK / Gradle installed, so this ZIP has **not** been compiled into an APK or tested on a live Android device. Run `bash scripts/verify-source.sh` for source and XML checks first; a successful static check is not a substitute for an Android build and device test.
 
-## Source layout
-
-- `app/src/main/java/com/netro/launcher/MainActivity.kt` — launcher UI, game detection / selection, version information, settings shortcuts, performance presets, pack management and imports.
-- `app/src/main/java/com/netro/launcher/NetroAccessibilityService.kt` — 12 floating controls, virtual joystick, calibration, gesture dispatch and HUD scale / opacity settings.
-- `app/src/main/java/com/netro/launcher/NetroProfileStore.kt` — per-profile layout, target and control-state persistence.
-- `app/src/main/AndroidManifest.xml` — package visibility scoped to launcher activities and app entry points.
-- `scripts/verify-source.sh` — source and XML validation checks.
-
-
-## Build hotfix
-
-The v1.3.0 source archive includes the missing `releaseJoystick()` cleanup method in `NetroAccessibilityService.kt`. It resets the joystick touch vector on cancellation and service cleanup without dispatching an extra gesture or clearing the HUD-drag transition state. The source verifier checks that the method is present.
+## Main source files
+- `app/src/main/java/com/netro/launcher/MainActivity.kt` — launcher UI, language, guide, package detection, import management, Java archive extraction and `.mcaddon` scaffolding.
+- `app/src/main/java/com/netro/launcher/NetroAccessibilityService.kt` — floating HUD, game foreground detection, draggable utility window, calibrated controls and joystick.
+- `app/src/main/java/com/netro/launcher/NetroProfileStore.kt` — saved control layouts and snapshots, including custom skill button targets.
+- `app/src/main/res/drawable/ic_netro_launcher.xml` — Netro application icon.
+- `app/src/main/AndroidManifest.xml` — launcher identity and accessibility service declaration.
+- `scripts/verify-source.sh` — static source and XML checks.

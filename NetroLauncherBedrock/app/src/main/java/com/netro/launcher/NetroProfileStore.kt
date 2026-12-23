@@ -151,7 +151,7 @@ object NetroProfileStore {
         ensureInitialized(prefs)
         // Choosing a preset resets only HUD positions; per-control calibration targets remain intact.
         val editor = prefs.edit().putString(KEY_LAYOUT, layout)
-        NetroControls.items.forEach {
+        NetroControls.allItems(prefs).forEach {
             editor.putFloat(NetroControls.positionX(it.id), -1f)
                 .putFloat(NetroControls.positionY(it.id), -1f)
         }
@@ -173,7 +173,7 @@ object NetroProfileStore {
 
     private fun captureSnapshot(prefs: SharedPreferences): JSONObject {
         val snapshot = JSONObject()
-        NetroControls.items.forEach { control ->
+        NetroControls.allItems(prefs).forEach { control ->
             snapshot.put(NetroControls.positionX(control.id), prefs.getFloat(NetroControls.positionX(control.id), -1f))
             snapshot.put(NetroControls.positionY(control.id), prefs.getFloat(NetroControls.positionY(control.id), -1f))
             snapshot.put(NetroControls.targetX(control.id), prefs.getFloat(NetroControls.targetX(control.id), -1f))
@@ -188,7 +188,7 @@ object NetroProfileStore {
 
     private fun applySnapshot(prefs: SharedPreferences, snapshot: JSONObject) {
         val editor = prefs.edit()
-        NetroControls.items.forEach { control ->
+        NetroControls.allItems(prefs).forEach { control ->
             listOf(
                 NetroControls.positionX(control.id), NetroControls.positionY(control.id),
                 NetroControls.targetX(control.id), NetroControls.targetY(control.id)

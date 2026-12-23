@@ -17,12 +17,15 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.view.accessibility.AccessibilityEvent
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
+import org.json.JSONArray
+import org.json.JSONObject
 
 object NetroControls {
     data class Control(val id: String, val label: String, val shortLabel: String)
@@ -46,10 +49,45 @@ object NetroControls {
     const val KEY_OVERLAY = "overlay_enabled"
     const val KEY_HUD_SCALE = "hud_scale"
     const val KEY_HUD_OPACITY = "hud_opacity"
+    const val KEY_CUSTOM_CONTROLS = "netro_custom_skill_controls_v1"
+    const val KEY_UTILITY_X = "netro_utility_x"
+    const val KEY_UTILITY_Y = "netro_utility_y"
     fun targetX(id: String) = "target_${id}_x"
     fun targetY(id: String) = "target_${id}_y"
     fun positionX(id: String) = "position_${id}_x"
     fun positionY(id: String) = "position_${id}_y"
+
+    fun customItems(prefs: android.content.SharedPreferences): List<Control> = try {
+        val array = JSONArray(prefs.getString(KEY_CUSTOM_CONTROLS, "[]") ?: "[]")
+        (0 until array.length()).mapNotNull { i ->
+            val item = array.optJSONObject(i) ?: return@mapNotNull null
+            val id = item.optString("id").takeIf { it.matches(Regex("skill_[a-z0-9_]{1,30}")) } ?: return@mapNotNull null
+            val label = item.optString("label").trim().take(24).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val short = item.optString("short").trim().uppercase().take(7).ifBlank { "SKILL" }
+            Control(id, label, short)
+        }
+    } catch (_: Exception) { emptyList() }
+
+    fun allItems(prefs: android.content.SharedPreferences): List<Control> = items + customItems(prefs)
+
+    fun addCustomControl(prefs: android.content.SharedPreferences, label: String, shortLabel: String): Control? {
+        val safeLabel = label.trim().take(24)
+        if (safeLabel.isBlank()) return null
+        val slug = safeLabel.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24).ifBlank { "custom" }
+        val id = "skill_$slug"
+        if (allItems(prefs).any { it.id == id }) return null
+        val control = Control(id, safeLabel, shortLabel.trim().uppercase().take(7).ifBlank { "SKILL" })
+        val array = try { JSONArray(prefs.getString(KEY_CUSTOM_CONTROLS, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+        array.put(JSONObject().put("id", control.id).put("label", control.label).put("short", control.shortLabel))
+        prefs.edit().putString(KEY_CUSTOM_CONTROLS, array.toString()).apply()
+        return control
+    }
+
+    fun removeCustomControl(prefs: android.content.SharedPreferences, id: String) {
+        val updated = JSONArray()
+        customItems(prefs).filterNot { it.id == id }.forEach { updated.put(JSONObject().put("id", it.id).put("label", it.label).put("short", it.shortLabel)) }
+        prefs.edit().putString(KEY_CUSTOM_CONTROLS, updated.toString()).remove(targetX(id)).remove(targetY(id)).remove(positionX(id)).remove(positionY(id)).apply()
+    }
 }
 
 /**
@@ -70,6 +108,10 @@ class NetroAccessibilityService : AccessibilityService() {
     private val buttonViews = linkedMapOf<String, TextView>()
     private val buttonParams = linkedMapOf<String, WindowManager.LayoutParams>()
     private var launcherChip: TextView? = null
+    private var utilityPanel: LinearLayout? = null
+    private var utilityPanelParams: WindowManager.LayoutParams? = null
+    private var utilityFpsStatus: TextView? = null
+    private var gameForeground = false
     private var joystickView: VirtualJoystickView? = null
     private var joystickParams: WindowManager.LayoutParams? = null
     private var calibrationLayer: FrameLayout? = null
@@ -96,8 +138,21 @@ class NetroAccessibilityService : AccessibilityService() {
         if (prefs.getBoolean(NetroControls.KEY_OVERLAY, false)) handler.post { showOverlay() }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() { releaseJoystick() }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        // Window-state events identify the foreground app. Avoid WINDOWS_CHANGED:
+        // accessibility overlays themselves can emit it and make the utility hide itself.
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val eventPackage = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
+        val selectedPackage = prefs.getString("active_minecraft_package", "com.mojang.minecraftpe") ?: "com.mojang.minecraftpe"
+        val isGame = eventPackage == selectedPackage
+        handler.post {
+            gameForeground = isGame
+            if (isGame && prefs.getBoolean(NetroControls.KEY_OVERLAY, false) && !overlayAdded) showOverlay()
+            if (!isGame) removeUtilityPanel()
+        }
+    }
+    override fun onInterrupt() { releaseJoystick(); removeUtilityPanel() }
 
     override fun onDestroy() {
         releaseJoystick()
@@ -129,7 +184,7 @@ class NetroAccessibilityService : AccessibilityService() {
     }
 
     fun startCalibration(controlId: String) {
-        if (NetroControls.items.none { it.id == controlId }) return
+        if (NetroControls.allItems(prefs).none { it.id == controlId }) return
         handler.post { showCalibration(controlId) }
     }
 
@@ -161,9 +216,9 @@ class NetroAccessibilityService : AccessibilityService() {
             background = rounded(0xEE25292E.toInt(), 18)
             setPadding(hudDp(12), hudDp(8), hudDp(12), hudDp(8))
             alpha = hudOpacity()
-            contentDescription = "Tampilkan atau sembunyikan tombol Netro"
-            setOnClickListener { toggleControls() }
-            setOnLongClickListener { setOverlayEnabled(false); true }
+            contentDescription = uiText("Buka Utilitas Game Netro. Tahan untuk menampilkan atau menyembunyikan HUD.", "Open Netro Game Utility. Long-press to show or hide the HUD.")
+            setOnClickListener { toggleUtilityPanel() }
+            setOnLongClickListener { toggleControls(); true }
         }
         launcherChip = chip
         val p = overlayParams(hudDp(88), hudDp(38)).apply {
@@ -171,6 +226,141 @@ class NetroAccessibilityService : AccessibilityService() {
             y = hudDp(12)
         }
         windowManager.addView(chip, p)
+    }
+
+    private fun toggleUtilityPanel() {
+        if (!gameForeground) {
+            Toast.makeText(this, "Buka Minecraft yang dipilih terlebih dahulu untuk memakai Game Utility.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (utilityPanel != null) removeUtilityPanel() else addUtilityPanel()
+    }
+
+    private fun addUtilityPanel() {
+        if (!::windowManager.isInitialized || utilityPanel != null || !gameForeground) return
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(9), dp(10), dp(10))
+            background = rounded(0xF225292E.toInt(), 16, 0x66FFFFFF.toInt())
+            elevation = dp(8).toFloat()
+        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val title = TextView(this).apply {
+            text = uiText("N  NETRO UTILITAS GAME", "N  NETRO GAME UTILITY")
+            textSize = 10f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            setTextColor(0xFFFFFFFF.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, dp(30), 1f))
+        val close = TextView(this).apply {
+            text = "×"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            setOnClickListener { removeUtilityPanel() }
+        }
+        header.addView(close, LinearLayout.LayoutParams(dp(30), dp(30)))
+        panel.addView(header)
+        utilityFpsStatus = TextView(this).apply {
+            text = fpsStatusText()
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFFD6DADE.toInt())
+            setPadding(dp(2), dp(2), dp(2), dp(7))
+            setOnClickListener { Toast.makeText(this@NetroAccessibilityService, uiText("FPS internal Minecraft tidak tersedia melalui API Android umum. Angka Hz adalah refresh rate layar.", "Minecraft's internal FPS is not exposed by the ordinary Android API. The Hz value is the display refresh rate."), Toast.LENGTH_LONG).show() }
+        }
+        panel.addView(utilityFpsStatus)
+        val utilityControls = NetroControls.allItems(prefs)
+        val controlScroll = android.widget.ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val controlGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        utilityControls.chunked(4).forEach { rowControls ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rowControls.forEach { control ->
+                val button = TextView(this).apply {
+                    text = control.shortLabel
+                    textSize = 9f
+                    typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setTextColor(0xFFFFFFFF.toInt())
+                    background = rounded(0xFF424850.toInt(), 9, 0x66777777)
+                    contentDescription = uiText(
+                        "${control.label}. Ketuk untuk menjalankan target sentuh terkalibrasi; tahan untuk kalibrasi.",
+                        "${control.label}. Tap to run the calibrated touch target; long-press to calibrate."
+                    )
+                    setOnClickListener { dispatchControl(control.id) }
+                    setOnLongClickListener { showCalibration(control.id); true }
+                }
+                row.addView(button, LinearLayout.LayoutParams(0, dp(37), 1f).apply { rightMargin = dp(4); bottomMargin = dp(4) })
+            }
+            if (rowControls.size < 4) {
+                repeat(4 - rowControls.size) { row.addView(View(this), LinearLayout.LayoutParams(0, dp(37), 1f)) }
+            }
+            controlGrid.addView(row)
+        }
+        controlScroll.addView(controlGrid)
+        panel.addView(controlScroll, LinearLayout.LayoutParams(-1, dp(218)))
+        val hint = TextView(this).apply {
+            text = uiText(
+                "KETUK = JALANKAN  •  TAHAN = KALIBRASI",
+                "TAP = RUN  •  HOLD = CALIBRATE"
+            )
+            textSize = 8f
+            setTextColor(0xFFCFD3D8.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, 0)
+        }
+        panel.addView(hint)
+        val x = prefs.getInt(NetroControls.KEY_UTILITY_X, dp(12)).coerceIn(0, (screenWidth() - dp(292)).coerceAtLeast(0))
+        val y = prefs.getInt(NetroControls.KEY_UTILITY_Y, dp(58)).coerceIn(0, (screenHeight() - dp(220)).coerceAtLeast(0))
+        val params = overlayParams(dp(282), -2).apply { this.x = x; this.y = y }
+        header.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { utilityDragX = event.rawX; utilityDragY = event.rawY; utilityStartX = params.x; utilityStartY = params.y; true }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = (utilityStartX + event.rawX - utilityDragX).toInt().coerceIn(0, (screenWidth() - dp(282)).coerceAtLeast(0))
+                    params.y = (utilityStartY + event.rawY - utilityDragY).toInt().coerceIn(0, (screenHeight() - dp(220)).coerceAtLeast(0))
+                    try { windowManager.updateViewLayout(panel, params) } catch (_: Exception) { }
+                    true
+                }
+                MotionEvent.ACTION_UP -> { prefs.edit().putInt(NetroControls.KEY_UTILITY_X, params.x).putInt(NetroControls.KEY_UTILITY_Y, params.y).apply(); true }
+                else -> true
+            }
+        }
+        try {
+            windowManager.addView(panel, params)
+            utilityPanel = panel
+            utilityPanelParams = params
+        } catch (_: Exception) {
+            Toast.makeText(this, "Panel Utility tidak dapat dibuka. Pastikan layanan Netro aktif.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private var utilityDragX = 0f
+    private var utilityDragY = 0f
+    private var utilityStartX = 0
+    private var utilityStartY = 0
+
+    private fun uiText(indonesian: String, english: String): String =
+        if ((prefs.getString("netro_language", "id") ?: "id") == "en") english else indonesian
+
+    private fun fpsStatusText(): String {
+        val refresh = try { windowManager.defaultDisplay.refreshRate } catch (_: Exception) { 0f }
+        val refreshLabel = if (refresh > 0f) "${refresh.toInt()} Hz" else "—"
+        return uiText(
+            "FPS GAME: —  •  REFRESH LAYAR: $refreshLabel",
+            "GAME FPS: —  •  DISPLAY REFRESH: $refreshLabel"
+        )
+    }
+
+    private fun removeUtilityPanel() {
+        utilityPanel?.let { try { windowManager.removeView(it) } catch (_: Exception) { } }
+        utilityPanel = null
+        utilityPanelParams = null
+        utilityFpsStatus = null
     }
 
     private fun addControlButtons() {
@@ -182,13 +372,14 @@ class NetroAccessibilityService : AccessibilityService() {
         val height = hudDp(if (compact) 36 else if (split) 42 else 44)
         val gap = hudDp(if (compact) 5 else 7)
         val columns = if (compact) 4 else 3
-        val rows = ceil(NetroControls.items.size.toDouble() / columns).toInt()
+        val controls = NetroControls.allItems(prefs)
+        val rows = ceil(controls.size.toDouble() / columns).toInt()
         val clusterWidth = columns * width + (columns - 1) * gap
         val clusterHeight = rows * height + (rows - 1) * gap
         val maxX = (screenWidth() - width).coerceAtLeast(0)
         val maxY = (screenHeight() - height).coerceAtLeast(0)
 
-        NetroControls.items.forEachIndexed { index, control ->
+        controls.forEachIndexed { index, control ->
             val col = index % columns
             val row = index / columns
             val defaultX = if (leftHanded) dp(14) + col * (width + gap)
@@ -421,14 +612,17 @@ class NetroAccessibilityService : AccessibilityService() {
         if (!::windowManager.isInitialized) return
         removeCalibration()
         val isJoystick = controlId == "joystick"
-        val info = if (isJoystick) "VIRTUAL JOYSTICK CENTER" else NetroControls.items.firstOrNull { it.id == controlId }?.label ?: controlId
+        val info = if (isJoystick) uiText("TITIK TENGAH JOYSTICK VIRTUAL", "VIRTUAL JOYSTICK CENTER") else NetroControls.allItems(prefs).firstOrNull { it.id == controlId }?.label ?: controlId
         val layer = FrameLayout(this).apply {
             setBackgroundColor(0x880D1117.toInt())
             isClickable = true
             isFocusable = true
         }
         val message = TextView(this).apply {
-            text = "NETRO CONTROL CALIBRATION\n\nTap the exact center of the Minecraft ${if (isJoystick) "movement joystick" else "touch control"} for:\n$info\n\nTap anywhere to save this target.\nPress Back to cancel."
+            text = uiText(
+                "KALIBRASI KONTROL NETRO\n\nKetuk titik tengah kontrol ${if (isJoystick) "joystick gerak" else "sentuh"} Minecraft yang tepat:\n$info\n\nKetuk layar untuk menyimpan target.\nTekan Kembali untuk membatalkan.",
+                "NETRO CONTROL CALIBRATION\n\nTap the exact center of the Minecraft ${if (isJoystick) "movement joystick" else "touch control"} for:\n$info\n\nTap anywhere to save this target.\nPress Back to cancel."
+            )
             textSize = 15f
             gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
@@ -490,7 +684,7 @@ class NetroAccessibilityService : AccessibilityService() {
     private fun toggleControls() {
         if (controlsVisible) {
             removeControlViews()
-            launcherChip?.text = "N  SHOW HUD"
+            launcherChip?.text = uiText("N  TAMPILKAN HUD", "N  SHOW HUD")
             controlsVisible = false
         } else {
             controlsVisible = true
@@ -519,6 +713,7 @@ class NetroAccessibilityService : AccessibilityService() {
     }
 
     private fun removeOverlayViewsOnly() {
+        removeUtilityPanel()
         removeControlViews()
         launcherChip?.let { try { windowManager.removeView(it) } catch (_: Exception) { } }
         launcherChip = null

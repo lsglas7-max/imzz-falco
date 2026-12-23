@@ -11,8 +11,8 @@ android {
         applicationId = "com.netro.launcher"
         minSdk = 23
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 6
+        versionName = "1.4.0"
     }
 
     compileOptions {
