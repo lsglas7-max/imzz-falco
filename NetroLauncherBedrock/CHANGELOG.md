@@ -20,3 +20,9 @@
 - Performance presets tune Netro's overlay only. They do not force Minecraft FPS, GPU clocks, renderer settings or hidden game configuration to change.
 - Minecraft graphics and world settings must be adjusted inside the selected game. Netro provides shortcuts to Android App Info and Display Settings, not direct access to private Minecraft settings files.
 - A source-level audit is not a substitute for a full Android build and device test. This archive has not been compiled or tested against a live Minecraft installation in this environment.
+
+
+### Build hotfix
+- Added the missing `releaseJoystick()` method referenced by lifecycle and joystick touch handlers.
+- Reset joystick vector/state safely on cancellation and service cleanup.
+- Added a source-verifier assertion to prevent this missing-method regression.

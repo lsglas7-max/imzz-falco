@@ -33,6 +33,7 @@ done
 grep -q 'dispatchGesture' "$HUD" || fail "tap/gesture dispatch missing"
 grep -q 'showCalibration' "$HUD" || fail "touch calibration missing"
 grep -q 'dispatchJoystickFlick' "$HUD" || fail "directional joystick gesture missing"
+grep -q 'private fun releaseJoystick()' "$HUD" || fail "joystick cleanup method missing"
 grep -q 'VirtualJoystickView' "$HUD" || fail "virtual joystick view missing"
 grep -q 'startJoystickCalibration' "$HUD" || fail "joystick calibration entry missing"
 pass "12 touch controls, calibration and virtual joystick code are present"

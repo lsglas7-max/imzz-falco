@@ -69,3 +69,8 @@ This source-preparation environment does not include Android SDK / Gradle, so th
 - `app/src/main/java/com/netro/launcher/NetroProfileStore.kt` — per-profile layout, target and control-state persistence.
 - `app/src/main/AndroidManifest.xml` — package visibility scoped to launcher activities and app entry points.
 - `scripts/verify-source.sh` — source and XML validation checks.
+
+
+## Build hotfix
+
+The v1.3.0 source archive includes the missing `releaseJoystick()` cleanup method in `NetroAccessibilityService.kt`. It resets the joystick touch vector on cancellation and service cleanup without dispatching an extra gesture or clearing the HUD-drag transition state. The source verifier checks that the method is present.

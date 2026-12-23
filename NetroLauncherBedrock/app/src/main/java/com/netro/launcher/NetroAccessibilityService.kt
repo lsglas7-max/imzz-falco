@@ -263,6 +263,19 @@ class NetroAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Clears the virtual joystick's local touch state without dispatching a new
+     * gesture. This is used for ACTION_CANCEL and service/lifecycle cleanup.
+     * Keep joystickMovingWindow unchanged because this method is also called
+     * when a long press transitions from steering to moving the HUD panel.
+     */
+    private fun releaseJoystick() {
+        joystickTouching = false
+        joystickDesiredX = 0f
+        joystickDesiredY = 0f
+        joystickView?.setVector(0f, 0f)
+    }
+
     private fun addJoystick() {
         val size = hudDp(when (prefs.getString(NetroProfileStore.KEY_LAYOUT, "classic")) {
             "compact" -> 126
