@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Netro Launcher Bedrock</string>
+    <string name="netro_accessibility_description">Netro displays optional in-game touch controls and a virtual joystick using user-calibrated touchscreen gestures. It does not read window text, capture screenshots, or send data over the network.</string>
+</resources>
