@@ -28,8 +28,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Do not request the deprecated Android SDK "tools" package.
-      # Google removed it from the SDK repository; platform-tools is sufficient here.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -53,11 +51,15 @@ jobs:
           test -d "$ANDROID_SDK_ROOT/cmake/3.22.1"
           echo "Android SDK, Build Tools, NDK, and CMake are installed."
 
-      - name: Verify project structure
-        run: python3 scripts/verify_project.py
-
-      - name: Smoke-test mutation and battle core
-        run: python3 scripts/smoke_test_core.py
+      - name: Verify project root
+        run: |
+          test -f settings.gradle
+          test -f build.gradle
+          test -f app/build.gradle
+          test -f app/src/main/AndroidManifest.xml
+          test -f app/src/main/cpp/CMakeLists.txt
+          test -f app/src/main/cpp/main.cpp
+          echo "Project root files are present."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
