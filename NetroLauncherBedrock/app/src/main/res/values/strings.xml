@@ -1,4 +1,0 @@
-<resources>
-    <string name="app_name">Netro Launcher Bedrock</string>
-    <string name="netro_accessibility_description">Netro menampilkan kontrol sentuh dan panel utilitas opsional di atas Minecraft yang dipilih. Tombol hanya mengirim tap/swipe pada target yang dikalibrasi pengguna. Layanan tidak membaca teks jendela, merekam layar, atau mengirim data ke server.</string>
-</resources>
