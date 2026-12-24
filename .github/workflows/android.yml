@@ -8,9 +8,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mutant-arena-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
 
     steps:
       - name: Checkout source
@@ -22,15 +28,30 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Do not request the deprecated Android SDK "tools" package.
+      # Google removed it from the SDK repository; platform-tools is sufficient here.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
 
       - name: Install Android build components
         run: |
-          sdkmanager "platforms;android-35" \
+          sdkmanager --install \
+            "platforms;android-35" \
             "build-tools;35.0.0" \
             "ndk;27.0.12077973" \
             "cmake;3.22.1"
+
+      - name: Verify Android SDK components
+        run: |
+          test -d "$ANDROID_SDK_ROOT/platforms/android-35"
+          test -d "$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          test -d "$ANDROID_SDK_ROOT/ndk/27.0.12077973"
+          test -d "$ANDROID_SDK_ROOT/cmake/3.22.1"
+          echo "Android SDK, Build Tools, NDK, and CMake are installed."
 
       - name: Verify project structure
         run: python3 scripts/verify_project.py
@@ -44,7 +65,7 @@ jobs:
           gradle-version: '8.13'
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
