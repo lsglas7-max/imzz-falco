@@ -1,4 +1,4 @@
-name: Build IMZYY Mutant Arena APK
+name: Build Android APK
 
 on:
   push:
@@ -14,12 +14,12 @@ concurrency:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build IMZYY Mutant Arena APK
     runs-on: ubuntu-22.04
     timeout-minutes: 45
 
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -45,21 +45,92 @@ jobs:
 
       - name: Verify Android SDK components
         run: |
+          set -euo pipefail
           test -d "$ANDROID_SDK_ROOT/platforms/android-35"
           test -d "$ANDROID_SDK_ROOT/build-tools/35.0.0"
           test -d "$ANDROID_SDK_ROOT/ndk/27.0.12077973"
           test -d "$ANDROID_SDK_ROOT/cmake/3.22.1"
           echo "Android SDK, Build Tools, NDK, and CMake are installed."
 
-      - name: Verify project root
+      - name: Find or extract game source
+        shell: bash
         run: |
-          test -f settings.gradle
-          test -f build.gradle
-          test -f app/build.gradle
-          test -f app/src/main/AndroidManifest.xml
-          test -f app/src/main/cpp/CMakeLists.txt
-          test -f app/src/main/cpp/main.cpp
-          echo "Project root files are present."
+          set -euo pipefail
+
+          find_project_root() {
+            local settings_file candidate
+            while IFS= read -r -d '' settings_file; do
+              candidate="${settings_file%/*}"
+
+              if [[ ! -f "$candidate/build.gradle" && ! -f "$candidate/build.gradle.kts" ]]; then
+                continue
+              fi
+              if [[ ! -f "$candidate/app/build.gradle" && ! -f "$candidate/app/build.gradle.kts" ]]; then
+                continue
+              fi
+              if [[ ! -f "$candidate/app/src/main/AndroidManifest.xml" ]]; then
+                continue
+              fi
+              if [[ ! -f "$candidate/app/src/main/cpp/CMakeLists.txt" || ! -f "$candidate/app/src/main/cpp/main.cpp" ]]; then
+                continue
+              fi
+
+              printf '%s\n' "$candidate"
+              return 0
+            done < <(
+              find "$GITHUB_WORKSPACE" -type f \
+                \( -name settings.gradle -o -name settings.gradle.kts \) \
+                -not -path '*/.git/*' \
+                -not -path '*/.gradle/*' \
+                -print0
+            )
+            return 1
+          }
+
+          PROJECT_ROOT="$(find_project_root || true)"
+
+          if [[ -z "$PROJECT_ROOT" ]]; then
+            ARCHIVE="$GITHUB_WORKSPACE/IMZYY-MUTANT-ARENA-v1.5.1-ANIMATION-UPGRADE.zip"
+
+            if [[ ! -f "$ARCHIVE" ]]; then
+              echo "::error::Game source was not found and the expected ZIP is missing: $(basename "$ARCHIVE")"
+              echo "Repository files (first 200):"
+              find "$GITHUB_WORKSPACE" -maxdepth 4 -type f | sort | head -n 200
+              exit 1
+            fi
+
+            echo "No extracted Gradle project was found. Extracting the uploaded game ZIP..."
+            mkdir -p "$GITHUB_WORKSPACE/.ci-source"
+            unzip -oq "$ARCHIVE" -d "$GITHUB_WORKSPACE/.ci-source"
+            PROJECT_ROOT="$(find_project_root || true)"
+          fi
+
+          if [[ -z "$PROJECT_ROOT" ]]; then
+            echo "::error::The ZIP was extracted, but no valid Android project root was found."
+            echo "Expected settings.gradle, build.gradle, app/build.gradle, AndroidManifest.xml, CMakeLists.txt, and main.cpp."
+            find "$GITHUB_WORKSPACE/.ci-source" -maxdepth 6 -type f | sort | head -n 200 || true
+            exit 1
+          fi
+
+          PROJECT_DIR="${PROJECT_ROOT#"$GITHUB_WORKSPACE"/}"
+          if [[ "$PROJECT_ROOT" == "$GITHUB_WORKSPACE" ]]; then
+            PROJECT_DIR="."
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "::notice::Game project root detected: $PROJECT_DIR"
+          echo "Project root contents:"
+          ls -la "$PROJECT_ROOT"
+
+      - name: Verify project structure and assets
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          python3 scripts/verify_project.py
+
+      - name: Smoke-test mutation and battle core
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          python3 scripts/smoke_test_core.py
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -67,12 +138,14 @@ jobs:
           gradle-version: '8.13'
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: IMZYY-MUTANT-ARENA-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
