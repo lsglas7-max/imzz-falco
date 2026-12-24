@@ -1,0 +1,159 @@
+name: Build IMZYY Mutant Arena APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutant-arena-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build IMZYY Mutant Arena APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android build components
+        run: |
+          set -euo pipefail
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.0.12077973" \
+            "cmake;3.22.1"
+
+      - name: Verify Android SDK components
+        run: |
+          set -euo pipefail
+          test -d "$ANDROID_SDK_ROOT/platforms/android-35"
+          test -d "$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          test -d "$ANDROID_SDK_ROOT/ndk/27.0.12077973"
+          test -d "$ANDROID_SDK_ROOT/cmake/3.22.1"
+          echo "Android SDK, Build Tools, NDK, and CMake are installed."
+
+      - name: Find or extract game source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          find_project_root() {
+            local settings_file candidate
+            while IFS= read -r -d '' settings_file; do
+              candidate="${settings_file%/*}"
+              [[ -f "$candidate/build.gradle" || -f "$candidate/build.gradle.kts" ]] || continue
+              [[ -f "$candidate/app/build.gradle" || -f "$candidate/app/build.gradle.kts" ]] || continue
+              [[ -f "$candidate/app/src/main/AndroidManifest.xml" ]] || continue
+              [[ -f "$candidate/app/src/main/cpp/CMakeLists.txt" && -f "$candidate/app/src/main/cpp/main.cpp" ]] || continue
+              printf '%s\n' "$candidate"
+              return 0
+            done < <(find "$GITHUB_WORKSPACE" -type f \
+              \( -name settings.gradle -o -name settings.gradle.kts \) \
+              -not -path '*/.git/*' -not -path '*/.gradle/*' -print0)
+            return 1
+          }
+
+          PROJECT_ROOT="$(find_project_root || true)"
+          if [[ -z "$PROJECT_ROOT" ]]; then
+            ARCHIVE="$GITHUB_WORKSPACE/IMZYY-MUTANT-ARENA-v1.5.3-NDK-FIX.zip"
+            if [[ ! -f "$ARCHIVE" ]]; then
+              echo "::error::Missing fixed source archive: $(basename "$ARCHIVE")"
+              find "$GITHUB_WORKSPACE" -maxdepth 3 -type f | sort | head -n 200
+              exit 1
+            fi
+            rm -rf "$GITHUB_WORKSPACE/.ci-source"
+            mkdir -p "$GITHUB_WORKSPACE/.ci-source"
+            unzip -oq "$ARCHIVE" -d "$GITHUB_WORKSPACE/.ci-source"
+            PROJECT_ROOT="$(find_project_root || true)"
+          fi
+
+          if [[ -z "$PROJECT_ROOT" ]]; then
+            echo "::error::Could not locate the extracted Android Gradle project."
+            find "$GITHUB_WORKSPACE/.ci-source" -maxdepth 6 -type f | sort | head -n 200 || true
+            exit 1
+          fi
+
+          PROJECT_DIR="${PROJECT_ROOT#"$GITHUB_WORKSPACE"/}"
+          [[ "$PROJECT_ROOT" != "$GITHUB_WORKSPACE" ]] || PROJECT_DIR="."
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "::notice::Game project root detected: $PROJECT_DIR"
+          ls -la "$PROJECT_ROOT"
+
+      - name: Verify project structure and assets
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          python3 scripts/verify_project.py
+
+      - name: Smoke-test mutation and battle core
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          python3 scripts/smoke_test_core.py
+
+      - name: Compile native source with Android NDK Clang
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          NDK="$ANDROID_SDK_ROOT/ndk/27.0.12077973"
+          CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
+          GLUE="$NDK/sources/android/native_app_glue"
+          test -x "$CLANG"
+          test -f "$GLUE/android_native_app_glue.h"
+          for TARGET in aarch64-linux-android23 armv7a-linux-androideabi23; do
+            echo "Compiling main.cpp for $TARGET with Android NDK r27..."
+            "$CLANG" --target="$TARGET" -std=c++17 -fexceptions -frtti \
+              -Wall -Wextra -Wpedantic -Werror=return-type -fPIC -c \
+              -I "$GLUE" app/src/main/cpp/main.cpp \
+              -o "$RUNNER_TEMP/main-${TARGET}.o"
+          done
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Build debug APK
+        run: |
+          cd "$GITHUB_WORKSPACE/$PROJECT_DIR"
+          gradle :app:assembleDebug --no-daemon --stacktrace --info
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: IMZYY-MUTANT-ARENA-v1.5.3-debug
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload native build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IMZYY-MUTANT-ARENA-native-build-diagnostics
+          path: |
+            ${{ env.PROJECT_DIR }}/app/.cxx/**/build_output.txt
+            ${{ env.PROJECT_DIR }}/app/.cxx/**/CMakeOutput.log
+            ${{ env.PROJECT_DIR }}/app/.cxx/**/CMakeError.log
+            ${{ env.PROJECT_DIR }}/app/build/outputs/logs/**
+          if-no-files-found: ignore
+          retention-days: 7
