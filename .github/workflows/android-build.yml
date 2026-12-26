@@ -66,9 +66,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f Imzz-Helium-Launcher-0.3.4-NUX-Source.zip
+          test -f Imzz-Helium-Launcher-0.3.5-NUX-Source.zip
           mkdir -p source
-          unzip -q Imzz-Helium-Launcher-0.3.4-NUX-Source.zip -d source
+          unzip -q Imzz-Helium-Launcher-0.3.5-NUX-Source.zip -d source
           test -f source/Imzz-Helium-Launcher/build-imzz-helium.sh
 
       - name: Build APK
