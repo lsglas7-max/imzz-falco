@@ -31,23 +31,50 @@ jobs:
         with:
           python-version: '3.12'
 
+      # This action already accepts the Android SDK licenses and installs platform-tools.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK platform
+      - name: Install Android 17 SDK platform (API 37.0)
+        shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platform-tools" "platforms;android-37"
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          echo "Android SDK root: $SDK_ROOT"
+
+          # API 37 is published as android-37.0, not android-37.
+          sdkmanager --sdk_root="$SDK_ROOT" --install "platforms;android-37.0"
+
+          PLATFORM_DIR="$SDK_ROOT/platforms/android-37.0"
+          test -f "$PLATFORM_DIR/android.jar" || {
+            echo "Android 17 platform was not installed correctly: $PLATFORM_DIR/android.jar missing" >&2
+            exit 1
+          }
+
+          # AGP's compileSdk = 37 lookup expects platforms/android-37.
+          # Keep the official android-37.0 directory and add a compatibility alias.
+          if [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
+            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+          fi
+
+          test -f "$SDK_ROOT/platforms/android-37/android.jar"
+          echo "Installed Android platform directories:"
+          ls -ld "$SDK_ROOT/platforms/android-37" "$SDK_ROOT/platforms/android-37.0"
 
       - name: Extract Helium source archive
+        shell: bash
         run: |
+          set -euo pipefail
           test -f Imzz-Helium-Launcher-0.3.4-NUX-Source.zip
           mkdir -p source
           unzip -q Imzz-Helium-Launcher-0.3.4-NUX-Source.zip -d source
           test -f source/Imzz-Helium-Launcher/build-imzz-helium.sh
 
       - name: Build APK
+        shell: bash
         run: |
+          set -euo pipefail
           chmod +x source/Imzz-Helium-Launcher/build-imzz-helium.sh
           ./source/Imzz-Helium-Launcher/build-imzz-helium.sh
 
