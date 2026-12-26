@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build Imzz Helium 0.4.0 debug APK
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
@@ -50,11 +50,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f Imzz-Helium-Launcher-0.3.9-NUX-Source.zip
+          test -f Imzz-Helium-Launcher-0.4.0-Source.zip
           mkdir -p source
-          unzip -q Imzz-Helium-Launcher-0.3.9-NUX-Source.zip -d source
+          unzip -q Imzz-Helium-Launcher-0.4.0-Source.zip -d source
           test -f source/Imzz-Helium-Launcher/build-imzz-helium.sh
           test -f source/Imzz-Helium-Launcher/tools/apply_nux_patch.py
+
+      - name: Run Helium source regression checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile source/Imzz-Helium-Launcher/tools/*.py
+          python source/Imzz-Helium-Launcher/tools/test_helium_hardening.py
+          bash -n source/Imzz-Helium-Launcher/build-imzz-helium.sh
 
       - name: Build APK
         shell: bash
@@ -66,7 +74,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Imzz-Helium-Launcher-0.3.9-debug
+          name: Imzz-Helium-Launcher-0.4.0-debug
           path: source/Imzz-Helium-Launcher/build-output/Imzz-Helium-Launcher-debug.apk
           if-no-files-found: error
           retention-days: 14
