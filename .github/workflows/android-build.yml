@@ -31,7 +31,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      # This action already accepts the Android SDK licenses and installs platform-tools.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
@@ -39,36 +38,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
-          echo "Android SDK root: $SDK_ROOT"
-
-          # API 37 is published as android-37.0, not android-37.
           sdkmanager --sdk_root="$SDK_ROOT" --install "platforms;android-37.0"
-
-          PLATFORM_DIR="$SDK_ROOT/platforms/android-37.0"
-          test -f "$PLATFORM_DIR/android.jar" || {
-            echo "Android 17 platform was not installed correctly: $PLATFORM_DIR/android.jar missing" >&2
-            exit 1
-          }
-
-          # AGP's compileSdk = 37 lookup expects platforms/android-37.
-          # Keep the official android-37.0 directory and add a compatibility alias.
+          test -f "$SDK_ROOT/platforms/android-37.0/android.jar"
           if [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
             ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
           fi
-
           test -f "$SDK_ROOT/platforms/android-37/android.jar"
-          echo "Installed Android platform directories:"
-          ls -ld "$SDK_ROOT/platforms/android-37" "$SDK_ROOT/platforms/android-37.0"
 
       - name: Extract Helium source archive
         shell: bash
         run: |
           set -euo pipefail
-          test -f Imzz-Helium-Launcher-0.3.5-NUX-Source.zip
+          test -f Imzz-Helium-Launcher-0.3.8-NUX-Source.zip
           mkdir -p source
-          unzip -q Imzz-Helium-Launcher-0.3.5-NUX-Source.zip -d source
+          unzip -q Imzz-Helium-Launcher-0.3.8-NUX-Source.zip -d source
           test -f source/Imzz-Helium-Launcher/build-imzz-helium.sh
 
       - name: Build APK
@@ -81,7 +65,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Imzz-Helium-Launcher-debug
+          name: Imzz-Helium-Launcher-0.3.8-debug
           path: source/Imzz-Helium-Launcher/build-output/Imzz-Helium-Launcher-debug.apk
           if-no-files-found: error
           retention-days: 14
